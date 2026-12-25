@@ -197,6 +197,96 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
         ));
     }
     left = left.push(log_toggle(state, t));
+    if let Some(crate::state::workspaces::BruMigrationDialog::Progress {
+        folders,
+        folder_index,
+        stage,
+        done,
+        total,
+        current,
+        ..
+    }) = &state.bru_migration_dialog
+    {
+        let stage_text = match stage {
+            nyawit_store::collection_folder::BruMigrationStage::Scanning => "Scanning .bru",
+            nyawit_store::collection_folder::BruMigrationStage::Reading => "Reading .bru",
+            nyawit_store::collection_folder::BruMigrationStage::WritingYaml => "Writing YAML",
+            nyawit_store::collection_folder::BruMigrationStage::RemovingBru => "Removing .bru",
+            nyawit_store::collection_folder::BruMigrationStage::Verifying => "Verifying",
+        };
+        let label = if folders.len() > 1 {
+            format!(
+                "{stage_text} ({}/{}) {done}/{total}",
+                folder_index + 1,
+                folders.len()
+            )
+        } else {
+            format!("{stage_text} {done}/{total}")
+        };
+        let denom = (*total).max(1) as f32;
+        let frac = (*done).min((*total).max(1)) as f32 / denom;
+        let bar_w = 64.0;
+        let fill_w = (bar_w * frac).max(if *done > 0 { 2.0 } else { 0.0 });
+        let mini_bar = container(
+            container(Space::new().width(fill_w).height(4.0)).style(move |_| container::Style {
+                background: Some(Background::Color(t.accent_fill)),
+                border: iced::Border {
+                    radius: 2.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        )
+        .width(bar_w)
+        .height(4.0)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.hover)),
+            border: iced::Border {
+                radius: 2.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let cancel_btn = iced::widget::button(
+            text("Cancel").size(TEXT_CAPTION).color(t.error_fill),
+        )
+        .padding([1.0, 6.0])
+        .style(move |_, status| {
+            let hovered = matches!(
+                status,
+                iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
+            );
+            iced::widget::button::Style {
+                background: hovered.then_some(Background::Color(t.error_soft)),
+                text_color: t.error_fill,
+                border: iced::Border {
+                    color: iced::Color {
+                        a: 0.4,
+                        ..t.error_fill
+                    },
+                    width: HAIRLINE,
+                    radius: RADIUS_SM.into(),
+                },
+                ..Default::default()
+            }
+        })
+        .on_press(Message::Workspace(
+            crate::message::WorkspaceMsg::BruMigrationCancelled,
+        ));
+        let mut pill = row![mini_bar, text(label).size(TEXT_CAPTION).font(MONO).color(t.text)]
+            .spacing(SPACE_XS + 2.0)
+            .align_y(Alignment::Center);
+        if !current.is_empty() {
+            pill = pill.push(
+                text(current.clone())
+                    .size(TEXT_CAPTION)
+                    .font(MONO)
+                    .color(t.text_subtle),
+            );
+        }
+        pill = pill.push(cancel_btn);
+        left = left.push(pill);
+    }
     if let Some(error) = &state.storage_error {
         left = left.push(status_line(error, Tone::Error, t));
     }
@@ -397,31 +487,112 @@ fn version_cluster<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Messag
     .into()
 }
 
-/// One notification in the panel: the tone icon, then the whole
-/// message wrapped to the panel width. Unlike the status-bar toast
-/// (`status_line`, one clipped line plus a hover), nothing here is
-/// truncated — a long message simply takes more lines.
-fn notification_line<'a>(msg: &'a str, t: &'a Tokens) -> Element<'a, Message> {
-    let (color, glyph) = match tone_of(msg) {
-        Tone::Progress => (t.text_muted, icons::timer()),
-        Tone::Success => (t.status.success, icons::check()),
-        Tone::Warning => (t.status.warning, icons::alert()),
-        Tone::Error => (t.status.error, icons::alert()),
+/// One GitHub release/announcement card inside the notifications panel.
+fn notification_line<'a>(
+    notification: &'a crate::app::Notification,
+    t: &'static Tokens,
+) -> Element<'a, Message> {
+    use crate::app::NotificationKind;
+    let badge_color = match notification.kind {
+        NotificationKind::Info => t.accent_text,
+        NotificationKind::Warning => t.status.warning,
+        NotificationKind::Security => t.error_fill,
     };
-    row![
-        container(glyph.size(TEXT_SM).color(color)).padding(Padding {
-            top: 2.0,
-            ..Padding::ZERO
-        }),
-        text(msg.to_owned())
+    let badge_bg = match notification.kind {
+        NotificationKind::Info => t.accent_soft,
+        NotificationKind::Warning => iced::Color {
+            a: 0.14,
+            ..t.status.warning
+        },
+        NotificationKind::Security => t.error_soft,
+    };
+    let kind_badge = container(
+        text(notification.kind.label())
+            .size(TEXT_CAPTION - 1.0)
+            .font(crate::ui::theme::UI_FONT_MEDIUM)
+            .color(badge_color),
+    )
+    .padding([1.0, 6.0])
+    .style(move |_| container::Style {
+        background: Some(Background::Color(badge_bg)),
+        border: iced::Border {
+            color: iced::Color {
+                a: 0.4,
+                ..badge_color
+            },
+            width: HAIRLINE,
+            radius: 999.0.into(),
+        },
+        ..Default::default()
+    });
+    let mut head = row![
+        icons::sparkles_element(TEXT_SM, badge_color),
+        kind_badge,
+        text(notification.title.clone())
             .size(TEXT_SM)
+            .font(crate::ui::theme::UI_FONT_MEDIUM)
             .color(t.text)
-            .width(Length::Fill)
-            .wrapping(iced_core::text::Wrapping::WordOrGlyph),
+            .width(Length::Fill),
     ]
     .spacing(SPACE_XS + 2.0)
-    .align_y(Alignment::Start)
-    .into()
+    .align_y(Alignment::Center);
+    if !notification.published_at.is_empty() {
+        head = head.push(
+            text(notification.published_at.clone())
+                .size(TEXT_CAPTION)
+                .color(t.text_subtle),
+        );
+    }
+    let mut card_col = column![head].spacing(SPACE_XS);
+    if !notification.body.is_empty() {
+        card_col = card_col.push(
+            text(notification.body.clone())
+                .size(TEXT_CAPTION)
+                .color(t.text_muted)
+                .width(Length::Fill)
+                .wrapping(iced_core::text::Wrapping::WordOrGlyph),
+        );
+    }
+    if let Some(url) = &notification.url {
+        let open_url = url.clone();
+        card_col = card_col.push(
+            text("View on GitHub ↗")
+                .size(TEXT_CAPTION)
+                .color(t.accent_text),
+        );
+        return iced::widget::button(card_col)
+            .on_press(Message::App(AppMsg::OpenNotificationUrl(open_url)))
+            .width(Length::Fill)
+            .padding([SPACE_MD, SPACE_MD])
+            .style(move |_, status| {
+                use iced::widget::button::Status;
+                let hovered = matches!(status, Status::Hovered | Status::Pressed);
+                iced::widget::button::Style {
+                    background: Some(Background::Color(if hovered { t.hover } else { t.surface })),
+                    text_color: t.text,
+                    border: iced::Border {
+                        color: if hovered { t.accent_fill } else { t.border },
+                        width: HAIRLINE,
+                        radius: RADIUS_SM.into(),
+                    },
+                    ..Default::default()
+                }
+            })
+            .into();
+    }
+    container(card_col)
+        .width(Length::Fill)
+        .padding([SPACE_MD, SPACE_MD])
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.surface)),
+            border: iced::Border {
+                color: t.border,
+                width: HAIRLINE,
+                radius: RADIUS_SM.into(),
+            },
+            ..Default::default()
+        })
+        .into()
 }
 
 /// The card both bottom-right panels share: 360 wide, raised,
@@ -441,11 +612,13 @@ fn status_panel_card<'a>(
                 width: HAIRLINE,
                 radius: RADIUS_LG.into(),
             },
-            shadow: iced::Shadow {
-                color: t.shadow,
-                offset: iced::Vector::new(0.0, 4.0),
-                blur_radius: 16.0,
-            },
+            // No blurred shadow: the tiny-skia fallback renderer
+            // draws a quad's shadow pixmap without the damage clip
+            // mask, so every partial redraw darkens the panel
+            // interior that was not repainted (the env-menu
+            // footer and palette list turned black over time).
+            // Elevation reads from the border and raised surface.
+            shadow: iced::Shadow::default(),
             ..Default::default()
         })
         .into()
@@ -479,41 +652,105 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
     // Update state and its action.
     #[cfg(feature = "self-update")]
     {
-        use crate::app::UpdateState;
+        use crate::app::{InstallStage, UpdateState};
         use crate::ui::components::Surface;
         use crate::ui::components::button::{Size, Variant, button_on};
-        let (line, action): (String, Option<(&str, UpdateMsg)>) = match &state.update {
+        let format_mb = |bytes: u64| format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0));
+        let (line, action, progress, release_url): (
+            String,
+            Option<(&str, UpdateMsg)>,
+            Option<f32>,
+            Option<String>,
+        ) = match &state.update {
             UpdateState::Idle => (
-                crate::i18n::tr("Check for a newer release.").to_owned(),
+                match &state.chrome.update_check_error {
+                    Some(err) => format!("Update check failed: {err}"),
+                    None => crate::i18n::tr("Check for a newer release.").to_owned(),
+                },
                 Some(("Check for updates", UpdateMsg::Check)),
+                None,
+                None,
             ),
-            UpdateState::Checking => (crate::i18n::tr("Checking for updates…").to_owned(), None),
-            UpdateState::Available(info) => (
-                crate::i18n::tr_format(
-                    "Nyawit API {version} is available.",
-                    &[("version", info.version.clone())],
+            UpdateState::Checking => (
+                crate::i18n::tr("Checking GitHub for updates…").to_owned(),
+                None,
+                None,
+                None,
+            ),
+            UpdateState::Available(info) => {
+                let size_note = info
+                    .size
+                    .map(|b| format!(" ({})", format_mb(b)))
+                    .unwrap_or_default();
+                (
+                    format!("Nyawit API {} is available{size_note}.", info.version),
+                    Some(("Download & install", UpdateMsg::Install)),
+                    None,
+                    info.html_url.clone(),
+                )
+            }
+            UpdateState::Installing(stage) => match stage {
+                InstallStage::Downloading { downloaded, total } => match total {
+                    Some(total) if *total > 0 => {
+                        let ratio = (*downloaded as f32 / *total as f32).clamp(0.0, 1.0);
+                        let pct = (ratio * 100.0).round() as u32;
+                        (
+                            format!(
+                                "Downloading update… {pct}% ({} / {})",
+                                format_mb(*downloaded),
+                                format_mb(*total)
+                            ),
+                            None,
+                            Some(ratio),
+                            None,
+                        )
+                    }
+                    _ => (
+                        format!("Downloading update… {}", format_mb(*downloaded)),
+                        None,
+                        None,
+                        None,
+                    ),
+                },
+                InstallStage::Verifying => (
+                    "Verifying SHA-256 checksum…".to_owned(),
+                    None,
+                    Some(1.0),
+                    None,
                 ),
-                Some(("Download and install", UpdateMsg::Install)),
-            ),
-            UpdateState::Installing => (crate::i18n::tr("Downloading update…").to_owned(), None),
+                InstallStage::Replacing => (
+                    "Installing update…".to_owned(),
+                    None,
+                    Some(1.0),
+                    None,
+                ),
+            },
             UpdateState::Ready(version) => (
                 crate::i18n::tr_format(
                     "Nyawit API {version} is installed.",
                     &[("version", version.clone())],
                 ),
                 Some(("Restart to update", UpdateMsg::Restart)),
+                Some(1.0),
+                None,
             ),
             UpdateState::RolledBack => (
                 "Rolled back to the previous version.".to_owned(),
                 Some(("Restart to roll back", UpdateMsg::Restart)),
+                None,
+                None,
             ),
             UpdateState::UpToDate => (
                 crate::i18n::tr("You are on the latest version.").to_owned(),
                 Some(("Check again", UpdateMsg::Check)),
+                None,
+                None,
             ),
             UpdateState::Failed(err) => (
                 crate::i18n::tr_format("Update failed: {error}", &[("error", err.clone())]),
-                Some(("Check for updates", UpdateMsg::Check)),
+                Some(("Retry", UpdateMsg::Check)),
+                None,
+                None,
             ),
         };
         let mut update_row = row![
@@ -535,6 +772,80 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
             );
         }
         body = body.push(update_row);
+        if let Some(ratio) = progress {
+            let filled = ((ratio * 100.0).round() as u16).min(100);
+            let remaining = 100 - filled;
+            let mut bar = row![].height(Length::Fixed(6.0)).width(Length::Fill);
+            if filled > 0 {
+                bar = bar.push(
+                    container(Space::new().width(Length::Fill).height(Length::Fixed(6.0)))
+                        .width(Length::FillPortion(filled))
+                        .style(move |_| container::Style {
+                            background: Some(Background::Color(t.accent_fill)),
+                            border: iced::Border {
+                                radius: 999.0.into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        }),
+                );
+            }
+            if remaining > 0 {
+                bar = bar.push(Space::new().width(Length::FillPortion(remaining)));
+            }
+            body = body.push(
+                container(bar)
+                    .width(Length::Fill)
+                    .height(Length::Fixed(6.0))
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(t.border)),
+                        border: iced::Border {
+                            radius: 999.0.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }),
+            );
+        }
+        if let Some(url) = release_url {
+            body = body.push(
+                iced::widget::button(
+                    text("View release notes on GitHub ↗")
+                        .size(TEXT_CAPTION)
+                        .color(t.accent_text),
+                )
+                .padding(0)
+                .style(move |_, _| iced::widget::button::Style {
+                    text_color: t.accent_text,
+                    ..Default::default()
+                })
+                .on_press(Message::App(AppMsg::OpenNotificationUrl(url))),
+            );
+        }
+        if crate::services::update::previous_binary().is_some()
+            && !matches!(
+                state.update,
+                UpdateState::Checking | UpdateState::Installing(_) | UpdateState::RolledBack
+            )
+        {
+            body = body.push(
+                row![
+                    text("Previous version available")
+                        .size(TEXT_CAPTION)
+                        .color(t.text_muted),
+                    Space::new().width(Length::Fill),
+                    button_on(
+                        t,
+                        Surface::Raised,
+                        "Roll back",
+                        Variant::Ghost,
+                        Size::Compact,
+                    )
+                    .on_press(Message::Update(UpdateMsg::Rollback)),
+                ]
+                .align_y(Alignment::Center),
+            );
+        }
     }
     #[cfg(not(feature = "self-update"))]
     let _ = state;
@@ -542,28 +853,36 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
     status_panel_card(body, t)
 }
 
-/// The notifications panel above the bottom-right cluster: the
-/// recent notifications, newest first. Version and updates live in
-/// their own panel.
-pub(super) fn notifications_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
+/// The notifications panel above the bottom-right cluster: GitHub releases
+/// and announcements, Bruno-style. Local transient toasts stay in the status bar.
+pub(super) fn notifications_panel<'a>(
+    state: &'a AppState,
+    t: &'static Tokens,
+) -> Element<'a, Message> {
     use crate::ui::components::Surface;
     use crate::ui::components::button::{Size, Variant, button_on};
 
     let mut header = row![
         text(if state.notifications.is_empty() {
-            crate::i18n::tr("Notifications").to_owned()
+            "Releases & News".to_owned()
         } else {
-            crate::i18n::tr_format(
-                "Notifications ({count})",
-                &[("count", state.notifications.len().to_string())],
-            )
+            format!("Releases & News ({})", state.notifications.len())
         })
         .size(TEXT_MD)
         .font(crate::ui::theme::UI_FONT_MEDIUM)
         .color(t.text),
         Space::new().width(Length::Fill),
+        tooltip(
+            t,
+            icon_button(t, icons::refresh(), IconSize::Small).on_press_maybe(
+                (!state.notifications_loading)
+                    .then_some(Message::App(AppMsg::RefreshNotifications)),
+            ),
+            "Refresh from GitHub",
+            None,
+        ),
     ]
-    .spacing(SPACE_MD)
+    .spacing(SPACE_XS)
     .align_y(Alignment::Center);
     if !state.notifications.is_empty() {
         header = header.push(
@@ -576,24 +895,41 @@ pub(super) fn notifications_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Ele
             .on_press(Message::App(AppMsg::ToggleNotificationsPanel)),
     );
     let mut body = column![header].spacing(SPACE_MD);
-    if state.notifications.is_empty() {
+    if state.notifications_loading && state.notifications.is_empty() {
         body = body.push(
-            text(crate::i18n::tr("No notifications yet."))
+            text("Fetching announcements from GitHub…")
+                .size(TEXT_SM)
+                .color(t.text_muted),
+        );
+    } else if let Some(err) = &state.notifications_error
+        && state.notifications.is_empty()
+    {
+        body = body.push(
+            column![
+                text(format!("Could not load GitHub notifications: {err}"))
+                    .size(TEXT_SM)
+                    .color(t.status.error)
+                    .wrapping(iced_core::text::Wrapping::WordOrGlyph),
+                button_on(t, Surface::Raised, "Retry", Variant::Secondary, Size::Compact)
+                    .on_press(Message::App(AppMsg::RefreshNotifications)),
+            ]
+            .spacing(SPACE_XS),
+        );
+    } else if state.notifications.is_empty() {
+        body = body.push(
+            text("No announcements or releases from GitHub yet.")
                 .size(TEXT_SM)
                 .color(t.text_muted),
         );
     } else {
-        // Every kept notification, full text wrapped inside the panel,
-        // scrolling past a cap instead of growing off the window or
-        // silently hiding all but the newest eight.
-        let mut list = column![].spacing(SPACE_MD);
-        for notification in state.notifications.iter().rev() {
-            list = list.push(notification_line(&notification.text, t));
+        let mut list = column![].spacing(SPACE_XS + 2.0);
+        for notification in &state.notifications {
+            list = list.push(notification_line(notification, t));
         }
         if state.notifications.len() > 3 {
             body = body.push(
                 crate::ui::components::scroll::vertical(t, list)
-                    .height(Length::Fixed(300.0))
+                    .height(Length::Fixed(340.0))
                     .width(Length::Fill),
             );
         } else {

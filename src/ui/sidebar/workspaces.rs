@@ -37,15 +37,25 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         .height(CONTROL_LG)
         .padding(Padding::from([0.0, SPACE_MD]))
         .style(move |_, status| trigger_style(t, status, open));
-    let trigger = tooltip(t, trigger, "Switch workspace", None);
+    // Name and path on separate lines: one long line ran the bubble
+    // to its width cap and, anchored at the window's left edge,
+    // read as overflowing off-screen.
+    let tip = format!("{}\n{}", active.name, state.workspace_dir.display());
     let panel = open.then(|| menu(state, t));
-    container(menu::popover(
+    let popover = menu::popover(
         trigger,
         panel,
         Align::Start,
         Message::App(AppMsg::MenuDismissed),
-    ))
-    .into()
+    );
+    // No trigger tooltip while the menu is open, for the same
+    // reason as the environment dropdown: the bubble floats where
+    // the panel opens and paints over its top rows.
+    if open {
+        container(popover).into()
+    } else {
+        container(tooltip(t, popover, tip, None)).into()
+    }
 }
 
 fn trigger_style(
@@ -102,36 +112,14 @@ fn menu(state: &AppState, t: &'static Tokens) -> Element<'static, Message> {
     rows = rows
         .push(container(separator()).padding([SPACE_XS, 0.0]))
         .push(new_workspace_row(t))
-        .push(git_row(
+        .push(action_row(
             t,
             "Open workspace…",
             WorkspaceMsg::OpenFolderRequested,
-        ))
-        .push(container(separator()).padding([SPACE_XS, 0.0]))
-        .push(git_row(
-            t,
-            "Git: init collection repo",
-            WorkspaceMsg::GitInit,
-        ))
-        .push(git_row(
-            t,
-            "Git: init workspace repo",
-            WorkspaceMsg::GitInitWorkspace,
-        ))
-        .push(git_row(
-            t,
-            "Git: commit collection",
-            WorkspaceMsg::GitCommit,
-        ))
-        .push(git_row(t, "Git: pull collection", WorkspaceMsg::GitPull))
-        .push(git_row(t, "Git: push collection", WorkspaceMsg::GitPush))
-        .push(git_row(
-            t,
-            "Git: resolve merge conflicts…",
-            WorkspaceMsg::ConflictsOpened,
         ));
-    // The rows can outgrow a short window (many workspaces, folders and
-    // the git actions below them): scroll inside the popover's height
+    // The switcher is workspace business only; Git actions live in
+    // the Git panel. The rows can outgrow a short window (many
+    // workspaces): scroll inside the popover's height
     // cap instead of spilling past the window's bottom edge.
     container(crate::ui::components::scroll::vertical(
         t,
@@ -152,8 +140,7 @@ fn workspace_row(
     active: bool,
     deletable: bool,
 ) -> Element<'static, Message> {
-    let mut content = row![
-        icons::folder_element(ICON_MD, t.on_raised.text_muted),
+    let mut name_col = column![
         text(workspace.name.clone())
             .size(TEXT_SM + 1.0)
             .font(if active {
@@ -162,8 +149,26 @@ fn workspace_row(
                 crate::ui::theme::UI_FONT
             })
             .color(t.text)
-            .width(Length::Fill)
             .wrapping(iced_core::text::Wrapping::None),
+    ]
+    .spacing(1.0)
+    .width(Length::Fill);
+    if workspace.dir.is_absolute() {
+        let folder = workspace
+            .dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| workspace.dir.display().to_string());
+        name_col = name_col.push(
+            text(folder)
+                .size(TEXT_CAPTION)
+                .color(t.on_raised.text_muted)
+                .wrapping(iced_core::text::Wrapping::None),
+        );
+    }
+    let mut content = row![
+        icons::folder_element(ICON_MD, t.on_raised.text_muted),
+        name_col,
     ]
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);
@@ -251,7 +256,7 @@ fn new_workspace_row(t: &'static Tokens) -> Element<'static, Message> {
         .into()
 }
 
-fn git_row(t: &'static Tokens, label: &str, msg: WorkspaceMsg) -> Element<'static, Message> {
+fn action_row(t: &'static Tokens, label: &str, msg: WorkspaceMsg) -> Element<'static, Message> {
     let content = row![
         icons::folder_element(ICON_MD, t.on_raised.text_muted),
         text(label.to_owned()).size(TEXT_SM + 1.0).color(t.text),

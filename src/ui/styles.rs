@@ -101,8 +101,8 @@ pub fn chip(_theme: &iced::Theme) -> iced::widget::container::Style {
 
 // ── Tooltips ──────────────────────────────────────────────────────────────────
 
-/// The bubble every hover tooltip sits in: raised surface, hairline border,
-/// soft shadow. Without a container style a tooltip draws bare text straight
+/// The bubble every hover tooltip sits in: raised surface, hairline border.
+/// Without a container style a tooltip draws bare text straight
 /// over whatever is underneath it.
 pub fn tooltip_bubble(_theme: &iced::Theme) -> iced::widget::container::Style {
     iced::widget::container::Style {
@@ -113,14 +113,9 @@ pub fn tooltip_bubble(_theme: &iced::Theme) -> iced::widget::container::Style {
             width: 1.0,
             radius: crate::ui::theme::RADIUS_SM.into(),
         },
-        shadow: iced::Shadow {
-            color: Color {
-                a: if Palette::is_dark() { 0.45 } else { 0.18 },
-                ..Color::BLACK
-            },
-            offset: iced::Vector::new(0.0, 2.0),
-            blur_radius: 8.0,
-        },
+        // No blurred shadow: see `menu::panel_style` — the tiny-skia
+        // fallback draws quad shadows without the damage clip mask.
+        shadow: iced::Shadow::default(),
         ..Default::default()
     }
 }

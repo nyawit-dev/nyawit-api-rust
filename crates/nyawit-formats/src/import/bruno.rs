@@ -1199,6 +1199,7 @@ impl YamlImporter {
             parent_id: parent_id.unwrap_or(&self.collection_id).to_owned(),
             parent_is_collection: parent_id.is_none(),
             name,
+            display_name: String::new(),
             sort_order,
             docs,
             description,
@@ -2483,7 +2484,7 @@ fn yaml_items(groups: &[ImportedGroup], requests: &[SavedRequest]) -> Vec<Value>
             (Some(group), _) => {
                 let mut item = json!({
                     "info": info_value(
-                        &group.name,
+                        group.label(),
                         Some("folder"),
                         Some(seq),
                         &group.tags,

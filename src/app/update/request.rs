@@ -80,16 +80,9 @@ fn generate_code(
             .ok_or_else(|| format!("Codegen extension {ext_id} is not active or healthy."))?;
         let ext = nyawit_extensions::load_codegen_from_dir(&dir, ext_id, granted)
             .map_err(|e| format!("Failed to load codegen extension {ext_id}: {e}"))?;
-        let mut secret_values: Vec<String> = Vec::new();
-        if let Some(env) = &env {
-            for (name, value) in &env.variables {
-                if !value.is_empty()
-                    && (env.var_secret(name) || nyawit_core::secrets::is_credential_name(name))
-                {
-                    secret_values.push(value.clone());
-                }
-            }
-        }
+        let (mut secret_values, credential_names) =
+            crate::app::request_ops::auth_secret_values(&resolved.auth);
+        secret_values.extend(crate::app::request_ops::env_secret_values(env.as_ref()));
         let secret_refs: Vec<&str> = secret_values.iter().map(String::as_str).collect();
         let req = nyawit_extensions::CodegenRequest {
             method: resolved.method.as_str().to_owned(),
@@ -106,6 +99,7 @@ fn generate_code(
                 }
                 _ => None,
             },
+            credential_names,
         };
         return ext
             .generate_code(&req, &secret_refs)
@@ -1111,12 +1105,14 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                 tab.method = m;
                 tab.modified = true;
             }
+            state.chrome.open_menu = None;
         }
         RequestMsg::CustomMethodOpened => {
             tab.custom_method_open = true;
             if tab.custom_method_input.is_empty() && tab.method.is_custom() {
                 tab.custom_method_input = tab.method.as_str().to_owned();
             }
+            state.chrome.open_menu = None;
         }
         RequestMsg::CustomMethodChanged(text) => {
             // Kept verbatim while typing; a valid token becomes the
@@ -1444,6 +1440,7 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             return super::app_msg::focus_url_bar(state);
         }
         RequestMsg::ProtocolChanged(kind) => {
+            state.chrome.open_menu = None;
             if tab.ws.connected || tab.ws.connecting || tab.sse.connected || tab.sse.connecting {
                 // A live stream belongs to the old protocol; converting
                 // under it would leave the feed lying about its URL.
@@ -1500,6 +1497,7 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             return task;
         }
         RequestMsg::SwitchTab(i) => {
+            state.chrome.open_menu = None;
             state.tabs.switch_to(i);
             return Task::none();
         }
@@ -1902,17 +1900,38 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             let collection_id = tab.saved_as.as_ref().map(|(id, _)| id.clone());
             let env = state.scoped_env_for(collection_id.as_deref());
             let tab = state.tabs.active_tab_mut();
-            tab.ws.url = nyawit_core::template::resolve_url(&tab.url, env.as_ref());
-            tab.ws.connecting = true;
-            tab.ws.connected = false;
-            tab.ws.notice = None;
-            tab.ws.messages.clear();
+            match resolve_stream_url_and_headers(tab, env.as_ref()) {
+                Ok((url, headers)) => {
+                    tab.ws.url = url;
+                    tab.ws.headers = headers;
+                    tab.ws.connecting = true;
+                    tab.ws.connected = false;
+                    tab.ws.notice = None;
+                    tab.ws.reconnect_count = 0;
+                    tab.ws.messages.clear();
+                }
+                Err(err) => {
+                    tab.ws.connecting = false;
+                    tab.ws.connected = false;
+                    tab.ws.notice = Some(err);
+                }
+            }
         }
         RequestMsg::WsDisconnect => {
             tab.ws.outgoing_tx = None;
             tab.ws.connected = false;
             tab.ws.connecting = false;
             tab.ws.notice = None;
+        }
+        RequestMsg::WsClear => {
+            tab.ws.messages.clear();
+        }
+        RequestMsg::WsTabSelected(ws_tab) => {
+            tab.ws.active_tab = ws_tab;
+        }
+        RequestMsg::CopyText(text) => {
+            state.status_message = Some("Copied!".to_owned());
+            return iced::clipboard::write(text);
         }
         RequestMsg::WsSend => {
             if let Some(tx) = tab.ws.outgoing_tx.clone() {
@@ -2100,6 +2119,7 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             return iced::clipboard::write::<Message>(cmd);
         }
         RequestMsg::BodyTypeChanged(b) => {
+            state.chrome.open_menu = None;
             if tab.body_type != b {
                 // urlencoded cannot carry files. The fields stay
                 // (switching back to form-data restores them) and the
@@ -2602,6 +2622,49 @@ fn line_escape(s: &str) -> Option<char> {
         "%25" => Some('%'),
         _ => None,
     }
+}
+
+/// Resolve a WebSocket or SSE tab's handshake URL and headers against `env`,
+/// including enabled header rows and every auth scheme supported by
+/// `nyawit_http::auth::handshake_auth_headers` (Bearer, Basic, ApiKey, Cookie,
+/// JWT, OAuth2, AWS SigV4, OAuth1, NTLM Type 1) plus API Key in query params.
+pub(super) fn resolve_stream_url_and_headers(
+    tab: &RequestTabState,
+    env: Option<&nyawit_core::domain::environment::AppEnvironment>,
+) -> Result<(String, Vec<(String, String)>), String> {
+    use nyawit_core::domain::model::Auth;
+    use nyawit_core::domain::request::ApiKeyLocation;
+
+    let mut url = nyawit_core::template::resolve_url(&tab.url, env);
+    let user_headers: Vec<(String, String)> = tab
+        .headers
+        .iter()
+        .filter(|h| h.enabled && !h.key.trim().is_empty())
+        .map(|h| {
+            (
+                nyawit_core::template::substitute(&h.key, env),
+                nyawit_core::template::substitute(&h.value, env),
+            )
+        })
+        .collect();
+    let auth = tab.to_request().resolve(env).auth;
+    if let Auth::ApiKey {
+        name,
+        value,
+        location: ApiKeyLocation::Query,
+    } = &auth
+        && !name.trim().is_empty()
+    {
+        let sep = if url.contains('?') { '&' } else { '?' };
+        url.push(sep);
+        url.push_str(&nyawit_core::url::percent_encode(name));
+        url.push('=');
+        url.push_str(&nyawit_core::url::percent_encode(value));
+    }
+    let headers =
+        nyawit_http::auth::handshake_auth_headers("GET", &url, &user_headers, &auth)
+            .map_err(|e| e.to_string())?;
+    Ok((url, headers))
 }
 
 #[cfg(test)]
@@ -4554,10 +4617,11 @@ mod close_tab_tests {
 
     #[test]
     fn a_restart_does_not_save_pending_edits() {
-        // There is no autosave and no save-on-exit: an edit that was
-        // never saved with Ctrl+S is not written to any request file.
-        // The session snapshot restores the tab with its pending edit,
-        // still marked unsaved, as in Bruno.
+        // Neither the session autosave nor save-on-exit writes request
+        // files: an edit that was never saved with Ctrl+S is not
+        // written to any request file. The session snapshot restores
+        // the tab with its pending edit, still marked unsaved, as in
+        // Bruno.
         let dir = TempDir::new("close-after-restart");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         let edit = Message::Request(RequestMsg::UrlChanged("https://typed.test".into()));

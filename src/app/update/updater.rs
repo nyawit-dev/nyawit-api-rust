@@ -1,10 +1,11 @@
 use std::convert::Infallible;
 
+use futures_util::SinkExt as _;
 use iced::Task;
 
-use crate::app::{AppState, UpdateState};
+use crate::app::{AppState, InstallStage, UpdateState};
 use crate::message::{Message, UpdateMsg};
-use crate::services::update;
+use crate::services::update::{self, InstallEvent};
 
 pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
     if matches!(msg, UpdateMsg::Checked(Ok(_))) {
@@ -15,7 +16,7 @@ pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
             if matches!(
                 state.update,
                 UpdateState::Checking
-                    | UpdateState::Installing
+                    | UpdateState::Installing(_)
                     | UpdateState::Ready(_)
                     | UpdateState::RolledBack
             ) {
@@ -42,17 +43,55 @@ pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
                 return Task::none();
             };
             let info = info.clone();
-            state.update = UpdateState::Installing;
-            return Task::perform(update::install(info, env!("CARGO_PKG_VERSION")), |res| {
-                Message::Update(UpdateMsg::Installed(res))
+            let total = info.size;
+            state.update = UpdateState::Installing(InstallStage::Downloading {
+                downloaded: 0,
+                total,
             });
+            return Task::run(
+                iced::stream::channel(
+                    64,
+                    move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+                        let mut tx = output.clone();
+                        let res = update::install_with_progress(
+                            info,
+                            env!("CARGO_PKG_VERSION"),
+                            move |event| {
+                                let _ = tx.try_send(Message::Update(UpdateMsg::Progress(event)));
+                            },
+                        )
+                        .await;
+                        let _ = output
+                            .send(Message::Update(UpdateMsg::Installed(res)))
+                            .await;
+                    },
+                ),
+                |msg| msg,
+            );
         }
+        UpdateMsg::Progress(event) => match event {
+            InstallEvent::Downloading { downloaded, total } => {
+                state.update = UpdateState::Installing(InstallStage::Downloading {
+                    downloaded,
+                    total,
+                });
+            }
+            InstallEvent::Verifying => {
+                state.update = UpdateState::Installing(InstallStage::Verifying);
+            }
+            InstallEvent::Replacing => {
+                state.update = UpdateState::Installing(InstallStage::Replacing);
+            }
+            InstallEvent::Finished(res) => {
+                return handle(state, UpdateMsg::Installed(res));
+            }
+        },
         UpdateMsg::Installed(Ok(version)) => state.update = UpdateState::Ready(version),
         UpdateMsg::Installed(Err(e)) => state.update = UpdateState::Failed(e),
         UpdateMsg::Rollback => {
             if matches!(
                 state.update,
-                UpdateState::Checking | UpdateState::Installing
+                UpdateState::Checking | UpdateState::Installing(_)
             ) {
                 return Task::none();
             }

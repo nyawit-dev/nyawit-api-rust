@@ -7,15 +7,18 @@ use crate::state::session::AppSession;
 use super::AppState;
 
 /// Hands the session to the storage thread, which serializes and writes it
-/// off the UI thread. Called only by the manual save
-/// (`AppMsg::SaveSession`) and a few explicit toggles — never by a timer
-/// and never on exit: like Bruno, nothing reaches disk until the user
-/// saves. The dirty flag clears now and is set again if the write fails
-/// (`AppMsg::StoreFailed`), so the next manual save retries. Without a
-/// writable store there is nothing to retry, and the status line already
-/// says why.
+/// off the UI thread. Called by the manual save (`AppMsg::SaveSession`)
+/// and a few explicit transitions (a workspace switch) — the only path
+/// that also writes the workspace/request files, which still reach disk
+/// only when the user saves, like Bruno. The periodic autosave
+/// ([`autosave_session`]) writes the session snapshot alone, so unsaved
+/// tabs survive the process being killed. The dirty flags clear now and
+/// are set again if the write fails (`AppMsg::StoreFailed`), so the next
+/// manual save (or autosave tick) retries. Without a writable store
+/// there is nothing to retry, and the status line already says why.
 pub(crate) fn persist_session(state: &mut AppState) {
     state.session_dirty = false;
+    state.session_autosave_pending = false;
     // The workspace folder's YAML files are the source of truth; a save
     // keeps them in step, writing only the files that changed.
     super::boot::persist_workspace_folders(state);
@@ -33,6 +36,26 @@ fn write_session(state: &AppState) {
         move |store| store.save_session(&session),
         |e| Message::App(AppMsg::StoreFailed(e)),
     );
+}
+
+/// The periodic autosave tick (`AppMsg::SessionAutosaveTick`, every
+/// few seconds while [`AppState::session_autosave_pending`] holds):
+/// writes the session snapshot alone — open tabs (unsaved and protocol
+/// drafts included) and settings — so they survive the process being
+/// killed, not just a clean close. It never writes workspace/request
+/// files, and it deliberately leaves `session_dirty` set: a manual
+/// save is still owed for those files, and clearing the flag here
+/// would make Ctrl+Shift+S claim there is nothing to save while a
+/// request file on disk is stale. Only the autosave flag clears, so
+/// an idle-but-dirty session is not re-serialized on every tick; a
+/// failed write re-arms both flags via `AppMsg::StoreFailed` and the
+/// next tick retries.
+pub(crate) fn autosave_session(state: &mut AppState) {
+    if !state.session_autosave_pending {
+        return;
+    }
+    state.session_autosave_pending = false;
+    write_session(state);
 }
 
 /// For when the process is about to end (window close, restart into
@@ -106,6 +129,9 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         extension_enabled: state.extension_enabled.clone(),
         extension_grants: state.extension_grants.clone(),
         extension_ui: state.extension_ui.clone(),
+        dismissed_notifications: sorted_keys(&state.dismissed_notifications),
+        expanded_tree: sorted_keys(&state.sidebar.expanded),
+        expanded_examples: sorted_keys(&state.sidebar.expanded_examples),
     }
 }
 
@@ -121,8 +147,48 @@ fn sorted_keys(keys: &std::collections::HashSet<String>) -> Vec<String> {
 
 pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     state.productivity.favorites = sess.favorite_requests.iter().cloned().collect();
+    state.dismissed_notifications = sess.dismissed_notifications.iter().cloned().collect();
     state.productivity.pinned = sess.pinned_requests.iter().cloned().collect();
     state.productivity.chain.clone_from(&sess.request_chain);
+    // The tree as it was left. This runs at boot (and on a workspace
+    // switch, after the old expansion was cleared), before any rename
+    // or move can remap ids — and `boot::remap_ids` rewrites these two
+    // sets along with every other id reference, so a restored
+    // expansion follows its folder through later renames. Ids naming
+    // rows that no longer exist are harmless: the tree only ever looks
+    // its own rows up in the sets.
+    state.sidebar.expanded = sess.expanded_tree.iter().cloned().collect();
+    state.sidebar.expanded_examples = sess.expanded_examples.iter().cloned().collect();
+    // A restored-expanded folder in a folder collection may not have
+    // its level in memory yet (boot reads shallow): load those levels
+    // now, or the row would reopen expanded over an empty-folder
+    // placeholder and only a collapse/re-expand click would fill it.
+    // Loading one level can reveal a deeper restored-expanded folder,
+    // so repeat until no expanded row is still unloaded. Each pass
+    // loads at least one level or stops, and the boot placeholder
+    // (no collections yet) is a no-op — the real load restores again.
+    loop {
+        let unloaded: Vec<String> = state
+            .sidebar
+            .expanded
+            .iter()
+            .filter(|id| state.lazy.unloaded_groups.contains(*id))
+            .cloned()
+            .collect();
+        if unloaded.is_empty() {
+            break;
+        }
+        for id in &unloaded {
+            crate::app::lazy::load_group_level(state, id);
+        }
+        // A level that failed to read stays unloaded; don't spin on it.
+        if unloaded
+            .iter()
+            .all(|id| state.lazy.unloaded_groups.contains(id))
+        {
+            break;
+        }
+    }
     // Only ids the catalog knows, under their current manifest ids: a
     // hand-edited session (or one from a build with other built-ins)
     // must not resurrect switches for extensions this build does not
@@ -545,6 +611,46 @@ mod round_trip_tests {
         crate::i18n::set_locale("en");
     }
 
+    #[test]
+    fn expanded_tree_and_examples_survive_a_restart() {
+        let dir = TempDir::new("expanded-tree");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        state.sidebar.expanded.insert("folder-b".into());
+        state.sidebar.expanded.insert("col-a".into());
+        state.sidebar.expanded_examples.insert("req-c".into());
+
+        let sess = session_from_state(&state);
+        assert_eq!(sess.expanded_tree, ["col-a", "folder-b"], "saved sorted");
+        assert_eq!(sess.expanded_examples, ["req-c"]);
+        drop(state);
+
+        // What boot does with the saved session.
+        let dir = TempDir::new("expanded-tree-restored");
+        let mut restored = crate::app::boot::load(dir.path().to_path_buf());
+        restore_settings(&mut restored, &sess);
+        assert_eq!(
+            restored.sidebar.expanded,
+            ["col-a".to_owned(), "folder-b".to_owned()]
+                .into_iter()
+                .collect()
+        );
+        assert_eq!(
+            restored.sidebar.expanded_examples,
+            ["req-c".to_owned()].into_iter().collect()
+        );
+
+        // A later rename/move remaps the restored expansion with
+        // every other id reference.
+        let map = std::collections::HashMap::from([
+            ("folder-b".to_owned(), "folder-renamed".to_owned()),
+            ("req-c".to_owned(), "req-renamed".to_owned()),
+        ]);
+        crate::app::boot::remap_ids(&mut restored, &map);
+        assert!(restored.sidebar.expanded.contains("folder-renamed"));
+        assert!(!restored.sidebar.expanded.contains("folder-b"));
+        assert!(restored.sidebar.expanded_examples.contains("req-renamed"));
+    }
+
     fn restored(sess: &AppSession) -> crate::app::WindowPrefs {
         window_prefs(sess)
     }
@@ -743,6 +849,85 @@ mod manual_save_tests {
             ),
             "status: {:?}",
             state.status_message
+        );
+    }
+
+    #[test]
+    fn the_autosave_tick_writes_the_session_but_no_workspace_files() {
+        fn workspace_files(
+            dir: &std::path::Path,
+        ) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+            fn walk(
+                dir: &std::path::Path,
+                out: &mut std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>,
+            ) {
+                for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        walk(&path, out);
+                    } else if path.file_name().is_none_or(|name| name != "session.json") {
+                        out.insert(path.clone(), std::fs::read(&path).unwrap_or_default());
+                    }
+                }
+            }
+            let mut out = std::collections::BTreeMap::new();
+            walk(dir, &mut out);
+            out
+        }
+
+        let dir = TempDir::new("session-autosave");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        let task = crate::app::update::update(
+            &mut state,
+            Message::Sidebar(crate::message::SidebarMsg::NewCollection),
+        );
+        crate::app::settle(&mut state, task);
+        assert_eq!(state.collections.len(), 1);
+        // An edit only a manual save may write to the collection file,
+        // plus an unsaved tab and a setting for the snapshot.
+        state.collections[0].name = "Renamed In Memory".into();
+        state
+            .tabs
+            .active_tab_mut()
+            .set_url("ws://unsaved.test/socket".into());
+        set_timeout(&mut state, "2468");
+        assert!(state.session_dirty && state.session_autosave_pending);
+        let before = workspace_files(&state.workspace_dir);
+        assert!(!before.is_empty(), "the collection folder is on disk");
+
+        let task =
+            crate::app::update::update(&mut state, Message::App(AppMsg::SessionAutosaveTick));
+        crate::app::settle(&mut state, task);
+
+        // The snapshot landed — setting and unsaved tab alike — so a
+        // killed process would restore them.
+        assert_eq!(saved_timeout(&state), Some(2468));
+        let saved = storage::load_session(&state.db()).unwrap().unwrap();
+        assert_eq!(saved.tabs[0].url, "ws://unsaved.test/socket");
+        // But no workspace/request file was written, and the manual
+        // save is still owed for them.
+        assert_eq!(workspace_files(&state.workspace_dir), before);
+        assert!(state.session_dirty, "a manual save is still owed");
+        assert!(!state.session_autosave_pending, "the tick spent its batch");
+
+        // A tick with nothing pending writes nothing, even though a
+        // manual save is still owed.
+        state.default_timeout_ms = 9999;
+        let task =
+            crate::app::update::update(&mut state, Message::App(AppMsg::SessionAutosaveTick));
+        crate::app::settle(&mut state, task);
+        assert_eq!(saved_timeout(&state), Some(2468), "no rewrite per tick");
+
+        // The manual save then writes the workspace files and clears
+        // the debt.
+        state.default_timeout_ms = 2468;
+        manual_save(&mut state);
+        assert!(!state.session_dirty && !state.session_autosave_pending);
+        assert!(
+            workspace_files(&state.workspace_dir)
+                .values()
+                .any(|bytes| String::from_utf8_lossy(bytes).contains("Renamed In Memory")),
+            "the manual save wrote the collection file"
         );
     }
 

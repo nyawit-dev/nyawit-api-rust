@@ -614,7 +614,43 @@ impl NyawitEditor {
                 if self.read_only && msg.edits_content() {
                     return Task::none();
                 }
-                let effect = self.state.apply(action.clone());
+                // Typing a bracket or quote over a selection replaces
+                // the selection, as in Bruno/Postman. The library
+                // instead auto-surrounds the selection, so Ctrl+A then
+                // typing `{"text": ...}` in the gRPC editor produced
+                // `{{}"text": ...}` — select-all looked broken.
+                // Auto-close stays on for an empty cursor.
+                let typed = match action {
+                    Action::InsertChar(ch) => Some(*ch),
+                    Action::Insert(text) => {
+                        let mut chars = text.chars();
+                        match (chars.next(), chars.next()) {
+                            (Some(ch), None) => Some(ch),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                let replace_selection = typed.is_some_and(|ch| {
+                    matches!(ch, '{' | '[' | '(' | '"' | '\'' | '`')
+                        && self
+                            .state
+                            .selections()
+                            .iter()
+                            .any(|selection| !selection.is_empty())
+                });
+                let effect = if replace_selection {
+                    let mut settings = self.state.settings();
+                    let auto_close = settings.auto_close_brackets;
+                    settings.auto_close_brackets = false;
+                    self.state.set_settings(settings);
+                    let effect = self.state.apply(action.clone());
+                    settings.auto_close_brackets = auto_close;
+                    self.state.set_settings(settings);
+                    effect
+                } else {
+                    self.state.apply(action.clone())
+                };
                 if effect.text_changed {
                     self.refresh_spans();
                     self.refresh_folds();
@@ -1080,12 +1116,14 @@ where
             }
             Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key,
+                physical_key,
                 modifiers,
                 text: typed,
                 ..
             }) if self.editor.focused => {
                 if let Some(msg) = key_message(
                     key,
+                    *physical_key,
                     *modifiers,
                     typed.as_deref(),
                     self.editor.read_only,
@@ -1100,9 +1138,28 @@ where
     }
 }
 
+/// A command chord by its physical key's Latin letter, for layouts
+/// where the logical key is not that letter (Ctrl+A must still
+/// select all, as the history chords already arrange).
+fn command_letter(
+    key: &Key,
+    physical: iced::keyboard::key::Physical,
+    read_only: bool,
+) -> Option<Msg> {
+    match key.to_latin(physical)?.to_ascii_lowercase() {
+        'a' => Some(Msg::Action(Action::SelectAll)),
+        'c' => Some(Msg::Copy),
+        'x' if !read_only => Some(Msg::Cut),
+        'v' if !read_only => Some(Msg::Paste(String::new())),
+        'f' => Some(Msg::OpenSearch),
+        _ => None,
+    }
+}
+
 /// Terjemahan tombol keyboard menjadi pesan editor.
 fn key_message(
     key: &Key,
+    physical: iced::keyboard::key::Physical,
     modifiers: Modifiers,
     typed: Option<&str>,
     read_only: bool,
@@ -1157,7 +1214,7 @@ fn key_message(
             "c" => Some(Msg::Copy),
             "x" if !read_only => Some(Msg::Cut),
             "v" if !read_only => Some(Msg::Paste(String::new())),
-            "a" => Some(Msg::Action(Action::SelectAll)),
+            "a" | "\u{1}" => Some(Msg::Action(Action::SelectAll)),
             "z" if !read_only => Some(Msg::Action(if extend {
                 Action::Redo
             } else {
@@ -1171,8 +1228,9 @@ fn key_message(
                 Msg::FindNext
             }),
             "/" if !read_only => Some(Msg::Action(Action::ToggleLineComment)),
-            _ => None,
+            _ => command_letter(key, physical, read_only),
         },
+        _ if command => command_letter(key, physical, read_only),
         _ if !read_only && !command && !modifiers.alt() => typed
             .filter(|t| !t.is_empty() && t.chars().all(|c| !c.is_control()))
             .map(|t| Msg::Action(Action::Insert(t.to_owned()))),
@@ -1192,6 +1250,38 @@ mod tests {
         assert_eq!(editor.content(), "set_env(\"a\", 1)");
         let _ = editor.update(&Msg::Action(Action::Undo));
         assert_eq!(editor.content(), "test(\"ok\", true)");
+    }
+
+    #[test]
+    fn ctrl_a_selects_all_by_logical_or_physical_key() {
+        use iced::keyboard::key::{Code, Physical};
+        let cmd = if cfg!(target_os = "macos") {
+            Modifiers::LOGO
+        } else {
+            Modifiers::CTRL
+        };
+        let logical = key_message(
+            &Key::Character("a".into()),
+            Physical::Code(Code::KeyA),
+            cmd,
+            None,
+            false,
+            false,
+        );
+        assert_eq!(logical, Some(Msg::Action(Action::SelectAll)));
+        // A layout whose A key reports another character still selects.
+        let physical = key_message(
+            &Key::Character("ф".into()),
+            Physical::Code(Code::KeyA),
+            cmd,
+            None,
+            false,
+            false,
+        );
+        assert_eq!(physical, Some(Msg::Action(Action::SelectAll)));
+        let mut editor = NyawitEditor::new("{\"a\": 1}", "json", false);
+        let _ = editor.update(&Msg::Action(Action::SelectAll));
+        assert_eq!(editor.state.selected_text(), "{\"a\": 1}");
     }
 
     #[test]
@@ -1320,5 +1410,94 @@ mod tests {
         assert!(!Msg::Paste(String::new()).edits_content());
         assert!(Msg::Scrolled { dx: 0.0, dy: 1.0 }.is_pointer_only());
         assert!(!Msg::Action(Action::MoveLeft { extend: false }).edits_content());
+    }
+
+    /// The gRPC request editor sequence from the GUI test: click into
+    /// the `{}` editor, Ctrl+A, type a replacement object. The typed
+    /// text must replace the whole selection, not land inside the
+    /// old braces.
+    #[test]
+    fn click_ctrl_a_then_typing_replaces_the_whole_editor() {
+        use iced::advanced::renderer::{Headless, Style};
+        use iced::keyboard::key::{Code, Physical};
+        use iced::{Pixels, Point, Size, mouse};
+        use iced_runtime::user_interface::{Cache, UserInterface};
+
+        let mut editor = NyawitEditor::new("{}", "json", false);
+        let mut renderer = iced::futures::executor::block_on(
+            <iced::Renderer as Headless>::new(
+                crate::ui::theme::UI_FONT,
+                Pixels(16.0),
+                Some("tiny-skia"),
+            ),
+        )
+        .expect("software renderer");
+        let theme = crate::ui::theme::Palette::iced_theme_for(0);
+        let style = Style {
+            text_color: Color::WHITE,
+        };
+        let size = Size::new(600.0, 300.0);
+        let mut cache = Cache::default();
+        let cmd = if cfg!(target_os = "macos") {
+            Modifiers::LOGO
+        } else {
+            Modifiers::CTRL
+        };
+        let key = |key: Key, physical: Physical, modifiers: Modifiers, text: Option<&str>| {
+            Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                key,
+                modified_key: Key::Unidentified,
+                physical_key: physical,
+                location: iced::keyboard::Location::Standard,
+                modifiers,
+                text: text.map(Into::into),
+                repeat: false,
+            })
+        };
+        let mut frames: Vec<Vec<Event>> = vec![
+            vec![
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ],
+            vec![key(
+                Key::Character("a".into()),
+                Physical::Code(Code::KeyA),
+                cmd,
+                None,
+            )],
+        ];
+        for ch in "{\"text\": \"halo-grpc\"}".chars() {
+            frames.push(vec![key(
+                Key::Character(ch.to_string().into()),
+                Physical::Unidentified(iced::keyboard::key::NativeCode::Unidentified),
+                Modifiers::empty(),
+                Some(&ch.to_string()),
+            )]);
+        }
+        for events in frames {
+            let mut messages: Vec<Msg> = Vec::new();
+            {
+                let mut ui = UserInterface::build(editor.view(), size, cache, &mut renderer);
+                let _ = ui.update(
+                    &events,
+                    mouse::Cursor::Available(Point::new(120.0, 20.0)),
+                    &mut renderer,
+                    &mut iced::advanced::clipboard::Null,
+                    &mut messages,
+                );
+                ui.draw(
+                    &mut renderer,
+                    &theme,
+                    &style,
+                    mouse::Cursor::Available(Point::new(120.0, 20.0)),
+                );
+                cache = ui.into_cache();
+            }
+            for message in &messages {
+                let _ = editor.update(message);
+            }
+        }
+        assert!(editor.focused, "click must focus the editor");
+        assert_eq!(editor.content(), "{\"text\": \"halo-grpc\"}");
     }
 }

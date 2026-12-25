@@ -120,7 +120,7 @@ fn suggestions<'a>(row: usize, id: &str, open: bool, t: &'a Tokens) -> Element<'
                 .into()
             })
             .collect();
-        menu::panel(t, entries, MENU_WIDTH)
+        menu::scrollable_panel(t, entries, MENU_WIDTH)
     });
     menu::popover(
         trigger,

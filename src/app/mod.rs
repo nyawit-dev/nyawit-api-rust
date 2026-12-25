@@ -164,9 +164,18 @@ pub struct AppState {
     pub workspace_dir: PathBuf,
     /// The open workspace dialog (create, rename or delete), if any.
     pub workspace_dialog: Option<crate::state::workspaces::WorkspaceDialog>,
-    /// The `.bru` migration dialog (ask, progress, unsupported or
-    /// failed), while a project opening waits on it.
+    /// The `.bru` migration state carrier (rendered as compact inline banners
+    /// + status bar progress, never a blocking modal).
     pub bru_migration_dialog: Option<crate::state::workspaces::BruMigrationDialog>,
+    /// Per-project legacy `.bru` migration status (`NotAsked`, `Dismissed`,
+    /// `Migrating`, `Done`, `Failed`), keyed by folder path.
+    pub bru_migration_states:
+        std::collections::BTreeMap<PathBuf, crate::state::workspaces::BruMigrationStatus>,
+    /// True when the user explicitly opened the full `.bru` migration detail
+    /// dialog from a collection's badge or `…` menu.
+    pub bru_migration_detail_open: bool,
+    /// Cancellation flag for the currently running background `.bru` migration.
+    pub bru_migration_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// `.bru` folders the user chose to open without migrating this
     /// session: reloads do not ask again, and saves into them ask
     /// before migrating instead of migrating silently.
@@ -192,8 +201,16 @@ pub struct AppState {
     pub status_message: Option<String>,
     /// Recent notifications for the bottom-right notifications
     /// panel, newest last. Status toasts and update events land
-    /// here so they can be read after the toast itself has faded.
+    /// Announcements & releases fetched from GitHub.
     pub notifications: Vec<Notification>,
+    /// Notification IDs dismissed via Clear (persisted so cleared items never reappear).
+    pub dismissed_notifications: HashSet<String>,
+    /// True once the GitHub notifications feed has completed at least one fetch.
+    pub notifications_fetched: bool,
+    /// True while fetching the GitHub notifications feed.
+    pub notifications_loading: bool,
+    /// Last error from fetching the GitHub notifications feed, if any.
+    pub notifications_error: Option<String>,
     /// The bottom-right version panel (detail & updates) is open.
     pub version_panel_open: bool,
     /// The bottom-right notifications panel is open. Separate from
@@ -349,10 +366,17 @@ pub struct AppState {
     /// Settings → Shortcuts, if any. Not persisted.
     pub keybinding_capture: Option<String>,
 
-    /// The session has changes not yet handed to the store. Saves are
-    /// manual (Ctrl+Shift+S / palette); this flag says a manual save —
-    /// or the exit flush — still owes a write.
+    /// The session has changes a manual save (Ctrl+Shift+S / palette)
+    /// — or the exit flush — still owes a write for, workspace and
+    /// request files included. The periodic session autosave does not
+    /// clear it: it writes the snapshot alone, never those files.
     pub session_dirty: bool,
+    /// Edits are waiting for the periodic session-snapshot autosave
+    /// (`AppMsg::SessionAutosaveTick`). Set together with
+    /// `session_dirty`, cleared by the autosave (or a manual save), so
+    /// the tick serializes the tabs once per batch of edits instead of
+    /// every interval for as long as a manual save stays owed.
+    pub session_autosave_pending: bool,
     /// The workspace is still loading in the background (boot shows the
     /// window first); input is held and a loading indicator shows until
     /// `BootLoaded` replaces this placeholder state.
@@ -365,6 +389,10 @@ pub struct AppState {
     /// reporting the app's own writes as external edits. A `Cell` so the
     /// write paths (`&AppState`) can bump it too.
     pub watch_generation: std::cell::Cell<u64>,
+    /// Until this instant, watcher reloads stay silent: the writes
+    /// boot (and a workspace switch) make itself must not be
+    /// announced as "files changed on disk" every start.
+    pub watcher_silent_until: Option<std::time::Instant>,
     /// Bumped by `update` for every message that can change the
     /// collections tree; the tree cache keys on it instead of hashing
     /// every collection/group/request on every view build.
@@ -400,11 +428,55 @@ pub struct GlobalSearchState {
     pub status: Option<String>,
 }
 
-/// One entry in the bottom-right notifications list.
-#[derive(Debug, Clone)]
+/// Severity/category badge for a GitHub-backed notification entry.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NotificationKind {
+    #[default]
+    Info,
+    Warning,
+    Security,
+}
+
+impl NotificationKind {
+    pub fn parse_loose(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "warning" | "warn" => Self::Warning,
+            "security" | "critical" | "alert" => Self::Security,
+            _ => Self::Info,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Info => "Info",
+            Self::Warning => "Warning",
+            Self::Security => "Security",
+        }
+    }
+}
+
+/// One announcement/release entry fetched from GitHub.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Notification {
-    pub text: String,
+    pub id: String,
+    #[serde(default)]
+    pub kind: NotificationKind,
+    pub title: String,
+    pub body: String,
+    pub published_at: String,
+    pub url: Option<String>,
+    #[serde(default)]
     pub read: bool,
+}
+
+/// Live stage of an in-progress update installation.
+#[cfg(feature = "self-update")]
+#[derive(Debug, Clone)]
+pub enum InstallStage {
+    Downloading { downloaded: u64, total: Option<u64> },
+    Verifying,
+    Replacing,
 }
 
 /// State machine for the self-update flow. Only compiled with the
@@ -416,7 +488,7 @@ pub enum UpdateState {
     Idle,
     Checking,
     Available(crate::services::update::UpdateInfo),
-    Installing,
+    Installing(InstallStage),
     /// Installed `version`; awaiting a restart to take effect.
     Ready(String),
     /// Rolled back to the previous binary; awaiting a restart.
@@ -479,7 +551,7 @@ impl AppState {
             || self.tools_dialog.is_some()
             || self.import_dialog_open
             || self.workspace_dialog.is_some()
-            || self.bru_migration_dialog.is_some()
+            || (self.bru_migration_detail_open && self.bru_migration_dialog.is_some())
             || self.collab_dialog.is_some()
             || self.settings_page.is_some()
             || self.sidebar.create_collection.is_some()
@@ -573,10 +645,11 @@ impl AppState {
         out
     }
 
-    /// All installed, enabled (respecting Safe Mode), healthy extensions that
-    /// carry `capability` (primary `kind` or `capabilities`) and whose
-    /// recorded grant matches every permission in their manifest on disk.
-    /// Sorted by id for deterministic order.
+    /// All installed, enabled (respecting Safe Mode), healthy,
+    /// non-quarantined extensions that carry `capability`
+    /// (primary `kind` or `capabilities`) and whose manifest on
+    /// disk stays inside the recorded grant (kind, capabilities
+    /// and permissions). Sorted by id for deterministic order.
     fn active_capability_extensions(
         &self,
         capability: nyawit_extensions::ExtensionKind,
@@ -589,28 +662,88 @@ impl AppState {
             .iter()
             .filter(|record| self.extension_ui.installed.effective_enabled(&record.id))
             .filter_map(|record| {
-                if !nyawit_extensions::check_installed_payload(&dir, record).is_healthy() {
+                if nyawit_extensions::is_extension_quarantined(&record.id)
+                    || !nyawit_extensions::check_installed_payload(&dir, record).is_healthy()
+                {
                     return None;
                 }
                 let manifest = nyawit_extensions::Manifest::from_path(
                     &dir.join(&record.id).join("extension.toml"),
                 )
                 .ok()?;
-                if !manifest.has_capability(capability) {
+                if !manifest.has_capability(capability)
+                    || !record.manifest_within_grant(&manifest)
+                {
                     return None;
                 }
-                let mut declared = manifest.permissions.clone();
-                let mut granted = record.granted_permissions.clone();
-                declared.sort();
-                granted.sort();
-                if granted != declared {
-                    return None;
-                }
-                Some((record.id.clone(), granted))
+                Some((record.id.clone(), record.granted_permissions.clone()))
             })
             .collect();
         active.sort_by(|a, b| a.0.cmp(&b.0));
         active
+    }
+
+    /// Enabled extensions carrying `capability` that cannot run:
+    /// quarantined, corrupt payload, unreadable manifest, or a
+    /// manifest wider than the recorded grant. Safe mode and a
+    /// stored off switch are the user's own choice and never
+    /// count as broken. Callers on a send path must fail closed
+    /// on these instead of silently sending unsigned /
+    /// untransformed / with a literal dynamic token.
+    pub(crate) fn broken_capability_extensions(
+        &self,
+        capability: nyawit_extensions::ExtensionKind,
+    ) -> Vec<(String, String)> {
+        if self.extension_ui.installed.safe_mode() {
+            return Vec::new();
+        }
+        let dir = self.data_dir.join("extensions");
+        let mut broken: Vec<(String, String)> = self
+            .extension_ui
+            .installed
+            .extensions()
+            .iter()
+            .filter(|record| record.enabled)
+            .filter_map(|record| {
+                let manifest = nyawit_extensions::Manifest::from_path(
+                    &dir.join(&record.id).join("extension.toml"),
+                )
+                .ok();
+                let carries = manifest
+                    .as_ref()
+                    .is_some_and(|manifest| manifest.has_capability(capability))
+                    || (manifest.is_none() && record.kind == capability);
+                if !carries {
+                    return None;
+                }
+                if nyawit_extensions::is_extension_quarantined(&record.id) {
+                    let reason = nyawit_extensions::extension_quarantine_reason(&record.id)
+                        .unwrap_or_else(|| "repeated failures".to_owned());
+                    return Some((
+                        record.id.clone(),
+                        format!("quarantined after repeated failures ({reason})"),
+                    ));
+                }
+                if let Some(reason) =
+                    nyawit_extensions::check_installed_payload(&dir, record).corrupt_reason()
+                {
+                    return Some((record.id.clone(), reason.to_owned()));
+                }
+                match manifest {
+                    None => Some((
+                        record.id.clone(),
+                        "its manifest is missing or unreadable".to_owned(),
+                    )),
+                    Some(manifest) if !record.manifest_within_grant(&manifest) => Some((
+                        record.id.clone(),
+                        "its manifest declares capabilities or permissions that were never granted; approve it again in Extensions".to_owned(),
+                    )),
+                    Some(_) => None,
+                }
+            })
+            .collect();
+        broken.sort_by(|a, b| a.0.cmp(&b.0));
+        broken
     }
 
     /// All active `auth`-capable extensions.
@@ -988,6 +1121,9 @@ impl AppState {
         }
 
         let tab = self.tabs.active_tab();
+        if tab.is_grpc() {
+            return tab.grpc.request_editor.has_keyboard_focus();
+        }
         let request_panel_focused = match tab.active_request_tab {
             RequestTab::Body => {
                 tab.body_editor.has_keyboard_focus()

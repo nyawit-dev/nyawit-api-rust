@@ -1,5 +1,11 @@
 # Analisis Kesenjangan Ekstensi: Menuju Kapabilitas Setara VS Code
 
+> **Catatan keputusan (2026-12-25): SDK ekstensi dibatalkan.** Pemilik
+> proyek memutuskan tanpa SDK sama sekali: stub `crates/nyawit-extension-api`
+> dan contoh yang bergantung padanya sudah dihapus. Kontraknya WIT terbuka
+> + CLI packaging/validator; lihat `EXTENSION-STANDARD.md` §6 dan §13.
+> Sebutan SDK di dokumen historis ini bukan rencana aktif.
+
 Dokumen ini merangkum **apa yang sudah beres setelah update terbaru**, **temuan/bug yang masih belum memenuhi syarat**, dan **apa saja yang masih kurang / perlu ditambahkan** agar sistem ekstensi di Nyawit API bisa bekerja sekuat ekstensi VS Code.
 
 - **Basis analisis:** codebase hingga commit `2db42e3` (termasuk `5c70cc7` dan `20c5152`).

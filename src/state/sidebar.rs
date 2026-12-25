@@ -223,7 +223,8 @@ impl CreateCollectionDialog {
     /// Bruno's folder-name derivation: the name as typed, with the
     /// characters a folder name cannot hold replaced by `-`.
     pub fn derive_folder_name(name: &str) -> String {
-        name.chars()
+        let cleaned = name
+            .chars()
             .map(|c| {
                 if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
                     || c.is_control()
@@ -235,8 +236,39 @@ impl CreateCollectionDialog {
             })
             .collect::<String>()
             .trim()
-            .trim_matches('.')
-            .to_owned()
+            .trim_matches(['.', ' '])
+            .to_owned();
+        // Avoid Windows reserved device names so collection creation never fails on disk.
+        let stem = cleaned.split('.').next().unwrap_or(&cleaned).to_ascii_uppercase();
+        if matches!(
+            stem.as_str(),
+            "CON"
+                | "PRN"
+                | "AUX"
+                | "NUL"
+                | "COM1"
+                | "COM2"
+                | "COM3"
+                | "COM4"
+                | "COM5"
+                | "COM6"
+                | "COM7"
+                | "COM8"
+                | "COM9"
+                | "LPT1"
+                | "LPT2"
+                | "LPT3"
+                | "LPT4"
+                | "LPT5"
+                | "LPT6"
+                | "LPT7"
+                | "LPT8"
+                | "LPT9"
+        ) {
+            format!("{cleaned}-col")
+        } else {
+            cleaned
+        }
     }
 
     /// Why Create would refuse right now, in Bruno's words where it has
@@ -557,6 +589,16 @@ impl VarRow {
     }
 }
 
+/// Filter applied to the Environment Compare table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EnvCompareFilter {
+    #[default]
+    All,
+    Changed,
+    OnlyLeft,
+    OnlyRight,
+}
+
 #[derive(Debug, Clone)]
 pub struct SidebarState {
     pub panel: SidebarPanel,
@@ -583,6 +625,8 @@ pub struct SidebarState {
     /// area, if any. Cleared when the editor closes or the compared
     /// environment goes away.
     pub env_compare: Option<String>,
+    /// Active filter chip in the Environment Compare page.
+    pub env_compare_filter: EnvCompareFilter,
     /// Open "Compare environment" picker dialog: `(source_env_id, query)`.
     pub env_compare_picker: Option<(String, String)>,
     /// The History panel's search text (method, URL or status).
@@ -647,6 +691,12 @@ pub struct SidebarState {
     /// How far the collections tree is scrolled; it builds only the rows
     /// near there.
     pub tree_scroll: f32,
+    /// How far the environments sidebar list is scrolled (for virtualization).
+    pub env_scroll: f32,
+    /// Scroll offset of the main-area environment variable table.
+    pub env_editor_scroll: f32,
+    /// Scroll offset of the Compare Environment table.
+    pub env_compare_scroll: f32,
     pub history_cache: RefCell<HistoryCache>,
     pub folder_dialog: Option<FolderDialog>,
     pub create_collection: Option<CreateCollectionDialog>,
@@ -690,6 +740,7 @@ impl SidebarState {
         self.env_editing = None;
         self.env_edit_rows.clear();
         self.env_compare = None;
+        self.env_compare_filter = EnvCompareFilter::All;
         self.env_compare_picker = None;
         self.coll_editing = None;
         self.coll_edit_rows.clear();
@@ -826,6 +877,7 @@ impl Default for SidebarState {
             env_editing: None,
             env_edit_rows: Vec::new(),
             env_compare: None,
+            env_compare_filter: EnvCompareFilter::All,
             env_compare_picker: None,
             history_query: String::new(),
             extension_query: String::new(),
@@ -853,6 +905,9 @@ impl Default for SidebarState {
             git_removed_names: HashMap::new(),
             tree_cache: RefCell::default(),
             tree_scroll: 0.0,
+            env_scroll: 0.0,
+            env_editor_scroll: 0.0,
+            env_compare_scroll: 0.0,
             history_cache: RefCell::default(),
             folder_dialog: None,
             create_collection: None,

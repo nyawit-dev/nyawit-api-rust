@@ -133,6 +133,7 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
                 WsConn {
                     tab_id: t.id.clone(),
                     url: t.ws.url.clone(),
+                    headers: t.ws.headers.clone(),
                 },
                 ws_stream,
             )
@@ -200,14 +201,25 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     // `update::shift_click_extends_selection`.
     let mut all = vec![kbd, event::listen_with(modifier_changes)];
 
-    // No autosave timer: the session is saved manually (Ctrl+Shift+S /
-    // palette, see `global_keys`) or flushed on exit. A periodic tick used
-    // to re-serialise every tab — including a full `content()` copy of all
-    // four code editors per tab — plus a SQLite write, whenever the dirty
-    // flag was set, and the deny-list dirty marking set that flag for all
-    // kinds of non-edits (opening Settings, a response landing, a cursor
-    // move). `state.session_dirty` now only records that a manual save
-    // (or the exit flush) is owed.
+    // Session autosave: while edits wait for it, a slow tick writes the
+    // session snapshot alone (tabs + settings, never workspace/request
+    // files — those still save manually, Ctrl+Shift+S / palette, see
+    // `global_keys`), so unsaved tabs survive the process being killed
+    // and not just the exit flush. The old autosave tick ran every
+    // 250 ms and re-serialised every tab — a full `content()` copy of
+    // all four code editors per tab — plus a SQLite write, for as long
+    // as the dirty flag stood, and deny-list dirty marking set that
+    // flag for all kinds of non-edits. This one is subscribed only
+    // while `session_autosave_pending` holds (set with the dirty flag,
+    // cleared by the tick's write), so it serializes once per batch of
+    // edits, at most every few seconds, and costs nothing while idle
+    // or while only a manual save is owed.
+    if state.session_autosave_pending {
+        all.push(
+            iced::time::every(std::time::Duration::from_secs(5))
+                .map(|_| Message::App(AppMsg::SessionAutosaveTick)),
+        );
+    }
     if let Some(store) = &state.store {
         all.push(store.failures());
     }
@@ -217,6 +229,7 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     set_code_editor_focused(code_editor_focused);
     set_context_menu_open(state.sidebar.context_menu.is_some());
     all.push(event::listen_with(tab_key));
+    all.push(event::listen_with(file_drop_events));
     // While a collections-tree row is pressed or dragged, make sure the
     // gesture ends: the row widget reports the release itself, but this also
     // catches one it can't see (the row left the tree mid-drag, an overlay
@@ -312,16 +325,22 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
 struct WsConn {
     tab_id: String,
     url: String,
+    headers: Vec<(String, String)>,
 }
 
 fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<> {
     let url = conn.url.clone();
+    let headers = conn.headers.clone();
     let tab_id = conn.tab_id.clone();
     iced::stream::channel(
         256,
         move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
-            use crate::services::websocket::WsEvent;
-            let (handle, mut rx) = match websocket::connect(url).await {
+            use crate::services::websocket::{WsEvent, WsOptions};
+            let options = WsOptions {
+                headers,
+                ..WsOptions::default()
+            };
+            let (handle, mut rx) = match websocket::connect_with_options(url, options).await {
                 Ok(pair) => pair,
                 Err(error) => {
                     let _ = output
@@ -802,6 +821,22 @@ type KeyListener = fn(Event, event::Status, window::Id) -> Option<Message>;
 
 /// The only key handling under a modal: the modal's own widgets take the
 /// keys, and the window can still be closed.
+/// OS drag-and-drop onto the window: routes dropped files/folders through
+/// `ImportMsg::FileDropped` so `.bru` collections open via the banner flow
+/// and single `.bru`/JSON/YAML files import as a read-only copy.
+fn file_drop_events(
+    event: Event,
+    _status: event::Status,
+    _window_id: window::Id,
+) -> Option<Message> {
+    if let Event::Window(window::Event::FileDropped(path)) = event {
+        return Some(Message::Import(crate::message::ImportMsg::FileDropped(
+            path,
+        )));
+    }
+    None
+}
+
 fn window_keys(event: Event, _status: event::Status, window_id: window::Id) -> Option<Message> {
     matches!(event, Event::Window(window::Event::CloseRequested)).then_some(Message::App(
         crate::message::AppMsg::WindowCloseRequested(window_id),
@@ -813,14 +848,32 @@ fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Op
     if let Event::Window(window::Event::CloseRequested) = event {
         return window_keys(event, status, window_id);
     }
-    // A widget took the key: a field being typed in, or the key guard.
-    if status == event::Status::Captured || shortcuts::capture_active() {
+    if shortcuts::capture_active() {
         return None;
     }
     let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
         return None;
     };
     let bound = |id: &str| shortcuts::active_matches(id, &key, modifiers);
+    // Escape (the close-dialog chord) works even when a field took the
+    // key: the rename field itself captures it, which used to leave an
+    // inline rename — and any open menu behind a focused field — with
+    // no way out but Enter or a click. Cancelling is a no-op when
+    // nothing is open, as in `palette_keys`.
+    if bound("close_dialog") {
+        return Some(Message::Sidebar(crate::message::SidebarMsg::CancelRename));
+    }
+    // The command palette chord is global, as in VS Code: a focused
+    // field or code editor capturing Ctrl+K must not leave the
+    // palette dead (the key guard and typing scopes already let it
+    // through; editors outside them capture every key they see).
+    if bound("command_palette") {
+        return Some(Message::Palette(PaletteMsg::Open));
+    }
+    // A widget took the key: a field being typed in, or the key guard.
+    if status == event::Status::Captured {
+        return None;
+    }
     if CONTEXT_MENU_OPEN.with(std::cell::Cell::get) {
         for action in [
             "tree_new_request",
@@ -867,10 +920,6 @@ fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Op
         Some(Message::Layout(crate::message::LayoutMsg::ZoomReset))
     } else if let Some(index) = shortcuts::switch_tab_index(&key, modifiers) {
         Some(Message::Request(RequestMsg::SwitchTab(index)))
-    } else if bound("close_dialog") {
-        // Cancels an in-progress sidebar rename and closes an open
-        // tree-row menu (each a no-op when there is none).
-        Some(Message::Sidebar(crate::message::SidebarMsg::CancelRename))
     } else {
         None
     }
@@ -976,6 +1025,24 @@ mod tests {
     }
 
     #[test]
+    fn escape_cancels_a_rename_even_when_the_field_captured_it() {
+        let id = window::Id::unique();
+        let escape = Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(key::Named::Escape),
+            modified_key: Key::Named(key::Named::Escape),
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        });
+        assert!(matches!(
+            global_keys(escape, event::Status::Captured, id),
+            Some(Message::Sidebar(crate::message::SidebarMsg::CancelRename))
+        ));
+    }
+
+    #[test]
     fn only_a_loading_active_tab_ticks() {
         let dir = crate::test_support::TempDir::new("loading-tick");
         let mut state = crate::app::scratch_state(dir.path().to_path_buf());
@@ -988,6 +1055,19 @@ mod tests {
             "a background tab's request redraws nothing"
         );
         state.tabs.active_tab_mut().is_loading = true;
+        assert_eq!(subscription(&state).units(), idle + 1);
+    }
+
+    #[test]
+    fn the_autosave_tick_subscribes_only_while_edits_wait_for_it() {
+        let dir = crate::test_support::TempDir::new("autosave-tick");
+        let mut state = crate::app::scratch_state(dir.path().to_path_buf());
+        let idle = subscription(&state).units();
+        // A manual save owed alone does not subscribe the tick: the
+        // snapshot was already autosaved for those edits.
+        state.session_dirty = true;
+        assert_eq!(subscription(&state).units(), idle);
+        state.session_autosave_pending = true;
         assert_eq!(subscription(&state).units(), idle + 1);
     }
 
@@ -1052,6 +1132,15 @@ mod tests {
                 Some(Message::Palette(PaletteMsg::Open))
             ));
         }
+    }
+
+    #[test]
+    fn ctrl_k_opens_the_palette_even_when_a_field_captured_it() {
+        let id = window::Id::unique();
+        assert!(matches!(
+            global_keys(press("k", Modifiers::COMMAND), event::Status::Captured, id),
+            Some(Message::Palette(PaletteMsg::Open))
+        ));
     }
 
     #[test]

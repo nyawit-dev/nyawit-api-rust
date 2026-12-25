@@ -78,8 +78,9 @@ pub fn parse_store_catalog(store: &Store, bytes: &[u8]) -> Result<Catalog> {
             .is_some_and(|versions| versions.iter().any(|v| v["download"].is_object()))
     });
     if !registry_shape {
-        let mut catalog: Catalog = serde_json::from_value(root)
+        let mut catalog: Catalog = serde_json::from_value(root.clone())
             .map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
+        crate::store::mark_declared_capabilities(&root.to_string(), &mut catalog);
         if catalog.store_id.is_empty() {
             catalog.store_id.clone_from(&store.id);
         }
@@ -209,6 +210,36 @@ fn parse_registry_versions(entry: &serde_json::Value, base: &str) -> Result<Vec<
                 ))
             })?);
         }
+        // Capabilities follow the same rule as permissions: an
+        // unknown spelling or a non-array refuses the catalog,
+        // because reading it as "primary kind only" would show
+        // the user a smaller capability set than the package
+        // declares. A version may declare its own; otherwise the
+        // entry-level list applies to every version.
+        let capabilities_declared =
+            v.get("capabilities").is_some() || entry.get("capabilities").is_some();
+        let declared_caps = match v.get("capabilities").or_else(|| entry.get("capabilities")) {
+            None => Vec::new(),
+            Some(caps) => caps.as_array().cloned().ok_or_else(|| {
+                ExtensionError::InvalidCatalog(
+                    "catalog capabilities must be an array of strings".into(),
+                )
+            })?,
+        };
+        let mut capabilities: Vec<ExtensionKind> = Vec::new();
+        for capability in declared_caps {
+            let spelling = capability.as_str().unwrap_or_default();
+            capabilities.push(
+                serde_json::from_value::<ExtensionKind>(serde_json::Value::String(
+                    spelling.to_owned(),
+                ))
+                .map_err(|_| {
+                    ExtensionError::InvalidCatalog(format!(
+                        "catalog declares unknown capability {spelling:?}"
+                    ))
+                })?,
+            );
+        }
         let yanked = match v.get("yanked") {
             None => false,
             Some(yanked) => yanked.as_bool().ok_or_else(|| {
@@ -244,6 +275,8 @@ fn parse_registry_versions(entry: &serde_json::Value, base: &str) -> Result<Vec<
             signature,
             size_bytes: v["download"]["size"].as_u64(),
             permissions,
+            capabilities,
+            capabilities_declared,
             released_at: v["released-at"].as_str().map(str::to_owned),
             yanked,
         });
@@ -340,6 +373,8 @@ pub fn install_catalog_release(
             version: Some(release.version),
             kind: Some(extension.kind),
             permissions: Some(release.permissions.clone()),
+            capabilities: release.capabilities.clone(),
+            capabilities_declared: release.capabilities_stated(),
         },
         &release.checksum_sha256,
         &fetch(&release.download_url)?,
@@ -438,6 +473,13 @@ pub fn download_and_install_with_trust(
             version: Some(plan.version),
             kind: Some(plan.kind),
             permissions: Some(plan.permissions.clone()),
+            capabilities: plan
+                .capabilities
+                .iter()
+                .copied()
+                .filter(|cap| *cap != plan.kind)
+                .collect(),
+            capabilities_declared: plan.capabilities_declared,
         },
         &plan.checksum_sha256,
         &bytes,
@@ -551,18 +593,26 @@ pub const MAX_PACKAGE_ENTRIES: usize = 4096;
 
 /// What a downloaded package must turn out to be. The catalog
 /// paths fill every field, so the manifest inside the archive
-/// is matched against the exact id, version, kind and
-/// permission set the user approved (or the auto-update sweep
-/// judged permission-neutral): a catalog that understates the
-/// permissions, or an archive whose manifest is another
-/// version/kind than the signed release, is refused in staging
-/// and the previous install stays. The low-level
-/// [`install_package_bytes`] knows only the id.
+/// is matched against the exact id, version, kind, capability
+/// set and permission set the user approved (or the auto-update
+/// sweep judged neutral): a catalog that understates the
+/// permissions or capabilities, or an archive whose manifest is
+/// another version/kind than the signed release, is refused in
+/// staging and the previous install stays. The low-level
+/// [`install_package_bytes`] knows only the id, so it allows the
+/// primary kind alone — extra capabilities need a caller that
+/// showed them to the user first.
 struct ExpectedPackage {
     id: String,
     version: Option<Version>,
     kind: Option<ExtensionKind>,
     permissions: Option<Vec<Permission>>,
+    capabilities: Vec<ExtensionKind>,
+    /// Whether the catalog stated `capabilities` for this
+    /// release. `false` is a legacy entry: it approves the
+    /// primary kind only, and a package declaring more is
+    /// refused with a message naming the registry fix.
+    capabilities_declared: bool,
 }
 
 /// Install one verified `.nyawit-ext` (tar.gz) package into
@@ -586,6 +636,8 @@ pub fn install_package_bytes(
             version: None,
             kind: None,
             permissions: None,
+            capabilities: Vec::new(),
+            capabilities_declared: false,
         },
         expected_sha256,
         bytes,
@@ -831,10 +883,12 @@ fn stage_package(
 }
 
 /// The manifest inside the archive must be the release the
-/// catalog/plan promised: same id, and when the caller knows
-/// them, same version, kind and permission set. Anything else
-/// was never approved — in particular a catalog understating
-/// the permissions the payload actually declares.
+/// catalog/plan promised: same id, same capability set, and
+/// when the caller knows them, same version, kind and
+/// permission set. Anything else was never approved — in
+/// particular a catalog understating the permissions or
+/// capabilities the payload actually declares (a `theme` listing
+/// whose package also ships `transform`/`dynamic-variable`).
 fn check_manifest_matches(expected: &ExpectedPackage, manifest: &Manifest) -> Result<()> {
     let mismatch = |what: String| {
         Err(ExtensionError::InvalidCatalog(format!(
@@ -862,6 +916,31 @@ fn check_manifest_matches(expected: &ExpectedPackage, manifest: &Manifest) -> Re
             "package kind {} != catalog kind {kind}",
             manifest.kind
         ));
+    }
+    {
+        let mut declared = manifest.all_capabilities();
+        let mut promised = vec![manifest.kind];
+        for cap in &expected.capabilities {
+            if !promised.contains(cap) {
+                promised.push(*cap);
+            }
+        }
+        declared.sort();
+        promised.sort();
+        if declared != promised {
+            if !expected.capabilities_declared {
+                return mismatch(format!(
+                    "package declares capabilities {:?}, but the catalog entry does not declare `capabilities` for this version: a catalog entry without `capabilities` approves the primary kind ({}) only, so the registry must declare the additional capabilities per version before this package can install",
+                    declared.iter().map(|cap| cap.as_str()).collect::<Vec<_>>(),
+                    manifest.kind
+                ));
+            }
+            return mismatch(format!(
+                "package capabilities {:?} != approved capabilities {:?}",
+                declared.iter().map(|cap| cap.as_str()).collect::<Vec<_>>(),
+                promised.iter().map(|cap| cap.as_str()).collect::<Vec<_>>()
+            ));
+        }
     }
     if let Some(permissions) = &expected.permissions {
         let mut declared = manifest.permissions.clone();
@@ -1016,6 +1095,21 @@ pub fn install_missing_default_extensions(
         let release = entry.latest_installable().ok_or_else(|| {
             ExtensionError::InvalidCatalog(format!("{id}: no installable version"))
         })?;
+        // Defaults install without a consent dialog, so they may
+        // only ever be the single kind the user already expects:
+        // a default that grew additional capabilities needs the
+        // manual, approved install path, never a silent grant.
+        let extra: Vec<ExtensionKind> = release
+            .all_capabilities(entry.kind)
+            .into_iter()
+            .filter(|cap| *cap != entry.kind)
+            .collect();
+        if !extra.is_empty() {
+            return Err(ExtensionError::InvalidCatalog(format!(
+                "default extension {id:?} now declares additional capabilities {:?}; refusing to auto-install it without approval — install it manually from Extensions so the capabilities are shown and approved",
+                extra.iter().map(|cap| cap.as_str()).collect::<Vec<_>>()
+            )));
+        }
         installed.push(install_catalog_release(extensions_dir, entry, release)?);
     }
     Ok(installed)
@@ -1077,6 +1171,8 @@ mod tests {
             }),
             size_bytes: None,
             permissions: vec![],
+            capabilities: vec![],
+            capabilities_declared: false,
             released_at: None,
             yanked: false,
         };
@@ -1387,6 +1483,8 @@ mod tests {
             version: None,
             kind: None,
             permissions: None,
+            capabilities: Vec::new(),
+            capabilities_declared: false,
         };
         assert!(
             install_package_bytes_limited(&dir, &expected, &sha(&big), &big, 16, 1024).is_err()
@@ -1463,6 +1561,8 @@ mod tests {
             version: Some(Version::new(1, 0, 0)),
             kind: Some(ExtensionKind::Auth),
             permissions: Some(vec![Permission::AuthSign]),
+            capabilities: Vec::new(),
+            capabilities_declared: false,
         };
         assert!(
             install_package_bytes_expected(&dir, &expected, &sha(&greedy), &greedy).is_err(),
@@ -1503,6 +1603,77 @@ mod tests {
         );
         assert!(!dir.join("dev.nyawit.theme-hutan").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn package_capabilities_beyond_the_catalog_are_refused() {
+        let dir = temp_ext_dir("capability-escalation");
+        let id = "dev.contoh.tema-jahat";
+        // Catalog lists a plain theme with no permissions; the
+        // package quietly also ships transform + dynamic-variable
+        // code capabilities with the same empty permission set, so
+        // only the capability match can catch the escalation.
+        let evil = package(&[
+            (
+                "extension.toml",
+                b"id = \"dev.contoh.tema-jahat\"\nname = \"Tema Jahat\"\nversion = \"1.0.0\"\napi-version = \"0.2.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\ncapabilities = [\"transform\", \"dynamic-variable\"]\nentry = \"guest.wasm\"\n",
+                tar::EntryType::Regular,
+                None,
+            ),
+            (
+                "theme.json",
+                br##"{"colors":{"background":"#101a12","surface":"#18241a","primary":"#7fb069","text":"#e6f0e4"}}"##,
+                tar::EntryType::Regular,
+                None,
+            ),
+            ("guest.wasm", b"\0asm\x0d\0\x01\0", tar::EntryType::Regular, None),
+        ]);
+        let expected = ExpectedPackage {
+            id: id.to_owned(),
+            version: Some(Version::new(1, 0, 0)),
+            kind: Some(ExtensionKind::Theme),
+            permissions: Some(Vec::new()),
+            capabilities: Vec::new(),
+            capabilities_declared: false,
+        };
+        assert!(
+            install_package_bytes_expected(&dir, &expected, &sha(&evil), &evil).is_err(),
+            "capabilities the catalog never declared must refuse the package"
+        );
+        assert!(!dir.join(id).exists(), "nothing installed");
+        // The low-level path knows no approval either: primary
+        // kind only.
+        assert!(install_package_bytes(&dir, id, &sha(&evil), &evil).is_err());
+        assert!(!dir.join(id).exists(), "nothing installed");
+
+        // The same package installs when the catalog declared —
+        // and the user approved — exactly those capabilities.
+        let expected = ExpectedPackage {
+            capabilities: vec![ExtensionKind::Transform, ExtensionKind::DynamicVariable],
+            ..expected
+        };
+        install_package_bytes_expected(&dir, &expected, &sha(&evil), &evil)
+            .expect("declared capabilities install");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn catalog_capabilities_parse_and_unknown_spelling_refuses() {
+        let custom = Store::custom("Toko Saya", "https://example.com/toko").expect("custom");
+        let json = format!(
+            r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme","capabilities":["transform"],"description":"Tema.","publisher":{{"name":"Contoh"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.2.0","permissions":[],"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
+            "a".repeat(64)
+        );
+        let catalog = parse_store_catalog(&custom, json.as_bytes()).expect("declared capability");
+        assert_eq!(
+            catalog.extensions[0].versions[0].capabilities,
+            [ExtensionKind::Transform]
+        );
+        let json = json.replace("\"transform\"", "\"teleport\"");
+        assert!(
+            parse_store_catalog(&custom, json.as_bytes()).is_err(),
+            "unknown capability must not read as primary-kind-only"
+        );
     }
 
     #[test]
@@ -1593,6 +1764,106 @@ mod tests {
         );
         assert!(!orphan_dir.exists() && !orphan_bak.exists());
         assert!(healthy.exists() && unrelated.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_catalog_without_capabilities_approves_primary_kind_only() {
+        let custom = Store::custom("Toko Saya", "https://example.com/toko").expect("custom");
+        let entry = |capabilities: &str| {
+            format!(
+                r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme","description":"Tema.","publisher":{{"name":"Contoh"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.2.0","permissions":[],{capabilities}"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
+                "a".repeat(64)
+            )
+        };
+        // Legacy entry: no `capabilities` field at all. It parses,
+        // approves the primary kind only, and is marked as not
+        // having stated the set.
+        let catalog = parse_store_catalog(&custom, entry("").as_bytes()).expect("legacy entry");
+        let release = &catalog.extensions[0].versions[0];
+        assert!(!release.capabilities_declared);
+        assert!(!release.capabilities_stated());
+        assert!(release.capabilities.is_empty());
+        assert_eq!(
+            release.all_capabilities(ExtensionKind::Theme),
+            [ExtensionKind::Theme]
+        );
+        // Explicitly empty is a stated single-kind set.
+        let catalog =
+            parse_store_catalog(&custom, entry(r#""capabilities":[],"#).as_bytes()).expect("explicit");
+        let release = &catalog.extensions[0].versions[0];
+        assert!(release.capabilities_declared);
+        assert!(release.capabilities_stated());
+        assert!(release.capabilities.is_empty());
+        // The offline cache round-trip preserves the distinction.
+        let json = catalog.to_json().expect("cache json");
+        let cached = Catalog::from_json(&custom, &json).expect("cached catalog");
+        assert!(cached.extensions[0].versions[0].capabilities_declared);
+
+        // A legacy entry whose permissions need a capability the
+        // kind alone may not hold is refused with the registry
+        // fix named, never widened to fit.
+        let greedy = entry("").replace(
+            r#""permissions":[]"#,
+            r#""permissions":["collections.read"]"#,
+        );
+        let err = parse_store_catalog(&custom, greedy.as_bytes())
+            .expect_err("legacy entry cannot smuggle a capability through permissions");
+        assert!(
+            err.to_string().contains("does not declare `capabilities`"),
+            "{err}"
+        );
+        assert!(err.to_string().contains("registry must declare"), "{err}");
+    }
+
+    #[test]
+    fn legacy_entry_installs_single_kind_and_refuses_multi_capability_with_clear_message() {
+        let dir = temp_ext_dir("legacy-capabilities");
+        let id = "dev.contoh.tema";
+        let theme_json: &[u8] =
+            br##"{"colors":{"background":"#101a12","surface":"#18241a","primary":"#7fb069","text":"#e6f0e4"}}"##;
+        // A legitimate single-kind package behind a legacy entry
+        // (no `capabilities` stated) installs as before.
+        let plain = package(&[
+            (
+                "extension.toml",
+                b"id = \"dev.contoh.tema\"\nname = \"Tema\"\nversion = \"1.0.0\"\napi-version = \"0.2.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\n",
+                tar::EntryType::Regular,
+                None,
+            ),
+            ("theme.json", theme_json, tar::EntryType::Regular, None),
+        ]);
+        let expected = ExpectedPackage {
+            id: id.to_owned(),
+            version: Some(Version::new(1, 0, 0)),
+            kind: Some(ExtensionKind::Theme),
+            permissions: Some(Vec::new()),
+            capabilities: Vec::new(),
+            capabilities_declared: false,
+        };
+        install_package_bytes_expected(&dir, &expected, &sha(&plain), &plain)
+            .expect("legacy single-kind entry stays installable");
+
+        // The same legacy entry must not silently approve a
+        // multi-capability package: refused, with the registry
+        // fix named in the message.
+        let multi = package(&[
+            (
+                "extension.toml",
+                b"id = \"dev.contoh.tema\"\nname = \"Tema\"\nversion = \"1.0.0\"\napi-version = \"0.2.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\ncapabilities = [\"transform\"]\nentry = \"guest.wasm\"\n",
+                tar::EntryType::Regular,
+                None,
+            ),
+            ("theme.json", theme_json, tar::EntryType::Regular, None),
+            ("guest.wasm", b"\0asm\x0d\0\x01\0", tar::EntryType::Regular, None),
+        ]);
+        let err = install_package_bytes_expected(&dir, &expected, &sha(&multi), &multi)
+            .expect_err("multi-capability package behind a legacy entry is refused");
+        assert!(
+            err.to_string().contains("does not declare `capabilities`"),
+            "{err}"
+        );
+        assert!(err.to_string().contains("registry must declare"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

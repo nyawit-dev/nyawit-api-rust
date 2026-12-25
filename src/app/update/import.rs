@@ -24,6 +24,33 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
             pick_collection_file()
         }
 
+        ImportMsg::FileDropped(path) => {
+            if path.is_dir() {
+                return Task::done(Message::Import(ImportMsg::ProjectFolderPicked(Some(path))));
+            }
+            let file_name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            let limit = crate::consts::IMPORT_FILE_LIMIT;
+            Task::perform(
+                async move {
+                    match crate::services::files::read_capped(&path, limit).await {
+                        Ok(bytes) => {
+                            crate::services::import::import_collection(&String::from_utf8_lossy(
+                                &bytes,
+                            ))
+                        }
+                        Err(e) => Err(e.describe(&file_name, limit)),
+                    }
+                },
+                |outcome| match outcome {
+                    Ok(outcome) => Message::Import(ImportMsg::CollectionsImported(outcome)),
+                    Err(e) => Message::Import(ImportMsg::Error(e)),
+                },
+            )
+        }
+
         ImportMsg::ImportCollectionFolder => {
             state.import_dialog_open = false;
             state.chrome.open_menu = None;
@@ -269,15 +296,21 @@ pub(crate) fn import_with_extension(
         .map_err(|e| format!("Importer extension {id} failed: {e}"))
 }
 
-/// Export Nyawit collection JSON using an active `exporter` WASM extension.
+/// Export Nyawit collection JSON using an active `exporter` WASM
+/// extension. The host redacts secrets out of the JSON before the
+/// guest sees it (see `nyawit_extensions::redact_collection_json`);
+/// `secret_values` are the resolved secrets the document itself may
+/// not name, scrubbed wherever they occur.
 pub(crate) fn export_with_extension(
     extensions_dir: &std::path::Path,
     id: &str,
     granted: &[nyawit_extensions::Permission],
     collection_json: &str,
+    secret_values: &[String],
 ) -> Result<Vec<u8>, String> {
+    let secret_refs: Vec<&str> = secret_values.iter().map(String::as_str).collect();
     nyawit_extensions::load_exporter_from_dir(extensions_dir, id, granted)
-        .and_then(|ext| ext.export_collection(collection_json))
+        .and_then(|ext| ext.export_collection(collection_json, &secret_refs))
         .map_err(|e| format!("Exporter extension {id} failed: {e}"))
 }
 
@@ -339,15 +372,31 @@ fn export_collection_with_extension(
         .into_iter()
         .cloned()
         .collect();
-    // Reuse the standard exporter's secret-redaction rule before passing JSON
-    // into any third-party WASM exporter extension.
+    // A third-party WASM exporter guest never receives plain
+    // secrets: the include-secrets choice applies to the built-in
+    // exporters only, so it is forced off here, and the host
+    // redacts the JSON again before the guest sees it. The known
+    // secret values ride along only so the host can scrub them.
     let options = crate::services::import::ExportOptions {
-        include_secrets: state.sidebar.export_include_secrets,
+        include_secrets: false,
     };
     let collection_json = crate::services::import::postman::export_with_environments(
         &imported,
         &environments,
         options,
+    );
+    let mut secret_values: Vec<String> = environments
+        .iter()
+        .flat_map(|env| crate::app::request_ops::env_secret_values(Some(env)))
+        .collect();
+    secret_values.extend(
+        imported
+            .collection
+            .defaults
+            .secret_variables
+            .values()
+            .filter(|value| !value.is_empty())
+            .cloned(),
     );
     let ext_dir = state.data_dir.join("extensions");
     let ext_id = ext_id.to_owned();
@@ -360,7 +409,13 @@ fn export_collection_with_extension(
                 .await?;
             let path = file.path().to_path_buf();
             let bytes = tokio::task::spawn_blocking(move || {
-                export_with_extension(&ext_dir, &ext_id, &granted, &collection_json)
+                export_with_extension(
+                    &ext_dir,
+                    &ext_id,
+                    &granted,
+                    &collection_json,
+                    &secret_values,
+                )
             })
             .await
             .map_err(|e| format!("Exporter task failed: {e}"))
@@ -669,10 +724,19 @@ fn write_zip(path: &std::path::Path, files: &[(String, String)]) -> std::io::Res
 fn generate_docs(state: &mut AppState, col_id: &str) -> Task<Message> {
     crate::app::lazy::ensure_collection(state, col_id);
     state.sidebar.context_menu = None;
+    state.chrome.open_menu = None;
     let Some(collection) = state.collections.iter().find(|c| c.id == col_id) else {
+        state.status_message =
+            Some("Generate Docs: that collection is no longer in the tree.".to_owned());
         return Task::none();
     };
     let name = collection.name.clone();
+    // The save picker is the only other feedback, and where it cannot
+    // appear (no portal/headless) the click looked dead. ExportDone /
+    // ExportFailed replace this line with the outcome.
+    state.status_message = Some(format!(
+        "Generate Docs for '{name}': choose where to save the HTML page…"
+    ));
     let imported = crate::app::tree::collection_from_state(state, collection);
     let environments: Vec<_> = state
         .scoped_environments(Some(col_id))

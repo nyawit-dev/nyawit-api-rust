@@ -44,11 +44,11 @@ pub fn view<'a>(
     let sse = tab.is_sse();
     let grpc = tab.is_grpc();
     let lead: Element<'a, Message> = if ws {
-        kind_badge(tab, open_menu == Some(MenuId::Method), t, "WS")
+        kind_badge(tab, open_menu == Some(MenuId::Method), t, "WS", crate::message::RequestKind::WebSocket)
     } else if sse {
-        kind_badge(tab, open_menu == Some(MenuId::Method), t, "SSE")
+        kind_badge(tab, open_menu == Some(MenuId::Method), t, "SSE", crate::message::RequestKind::Sse)
     } else if grpc {
-        kind_badge(tab, open_menu == Some(MenuId::Method), t, "gRPC")
+        kind_badge(tab, open_menu == Some(MenuId::Method), t, "gRPC", crate::message::RequestKind::Grpc)
     } else {
         method_menu(tab, open_menu == Some(MenuId::Method), t)
     };
@@ -101,15 +101,6 @@ pub fn view<'a>(
             bottom: SPACE_MD,
             left: SPACE_LG,
         }));
-    }
-    if sse {
-        // The feed under the bar; the main area (layout) still shows the
-        // request/response panes behind it.
-        outer = outer.push(
-            container(crate::ui::request::sse::view(tab))
-                .height(360)
-                .width(Length::Fill),
-        );
     }
     outer.into()
 }
@@ -208,7 +199,7 @@ fn method_menu<'a>(tab: &'a RequestTabState, open: bool, t: &'a Tokens) -> Eleme
         ..Padding::ZERO
     })
     .style(move |_, status| method_trigger_style(t, status, open));
-    let panel = open.then(|| menu::panel(t, method_entries(tab, t), METHOD_WIDTH + SPACE_LG * 4.0));
+    let panel = open.then(|| menu::scrollable_panel(t, method_entries(tab, t), METHOD_WIDTH + SPACE_LG * 4.0));
     row![
         menu::popover(
             trigger,
@@ -268,7 +259,7 @@ fn method_entries<'a>(tab: &RequestTabState, t: &'a Tokens) -> Vec<Entry<'a, Mes
             .into(),
     );
     entries.push(Entry::Separator);
-    entries.extend(protocol_entries(tab));
+    entries.extend(protocol_entries(tab, t));
     entries
 }
 
@@ -310,16 +301,45 @@ fn custom_method_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'
     .into()
 }
 
-/// The protocol kinds, for switching this tab between HTTP, WebSocket,
+fn protocol_icon<'a>(
+    kind: crate::message::RequestKind,
+    size: f32,
+    t: &'a Tokens,
+) -> (Element<'a, Message>, iced::Color) {
+    use crate::message::RequestKind;
+    match kind {
+        RequestKind::Http => {
+            let color = t.methods.get;
+            (icons::globe().size(size).color(color).into(), color)
+        }
+        RequestKind::WebSocket => {
+            let color = t.accent_text;
+            (icons::ws_element(size, color), color)
+        }
+        RequestKind::Sse => {
+            let color = t.methods.post;
+            (icons::sse_element(size, color), color)
+        }
+        RequestKind::Grpc => {
+            let color = t.methods.put;
+            (icons::grpc_element(size, color), color)
+        }
+    }
+}
+
+/// The protocol kinds, for switching this tab between HTTP, WS,
 /// SSE and gRPC (the URL scheme is rewritten, the host stays).
-fn protocol_entries<'a>(tab: &RequestTabState) -> Vec<Entry<'a, Message>> {
+fn protocol_entries<'a>(tab: &RequestTabState, t: &'a Tokens) -> Vec<Entry<'a, Message>> {
     crate::message::RequestKind::ALL
         .iter()
         .map(|kind| {
+            let (icon, color) = protocol_icon(*kind, 14.0, t);
             Item::new(
                 kind.label(),
                 Message::Request(RequestMsg::ProtocolChanged(*kind)),
             )
+            .lead(icon)
+            .styled(color, MONO)
             .checked(tab.kind() == *kind)
             .into()
         })
@@ -333,13 +353,17 @@ fn kind_badge<'a>(
     open: bool,
     t: &'a Tokens,
     label: &'a str,
+    kind: crate::message::RequestKind,
 ) -> Element<'a, Message> {
+    let (icon, color) = protocol_icon(kind, 13.0, t);
     let trigger = iced::widget::button(
         row![
-            text(label).font(MONO).size(TEXT_SM).color(t.accent_text),
+            icon,
+            text(label).font(MONO).size(TEXT_SM).color(color),
             Space::new().width(Length::Fill),
             icons::chevron_down().size(TEXT_SM).color(t.text_muted),
         ]
+        .spacing(SPACE_XS)
         .align_y(Alignment::Center)
         .height(Length::Fill),
     )
@@ -352,7 +376,7 @@ fn kind_badge<'a>(
         ..Padding::ZERO
     })
     .style(move |_, status| method_trigger_style(t, status, open));
-    let panel = open.then(|| menu::panel(t, protocol_entries(tab), METHOD_WIDTH + SPACE_LG * 4.0));
+    let panel = open.then(|| menu::scrollable_panel(t, protocol_entries(tab, t), METHOD_WIDTH + SPACE_LG * 4.0));
     row![
         menu::popover(
             trigger,
@@ -525,17 +549,22 @@ fn env_menu<'a>(
             MENU_WIDTH,
         )
     });
-    tooltip(
-        t,
-        menu::popover(
-            trigger,
-            panel,
-            Align::End,
-            Message::App(AppMsg::MenuDismissed),
-        ),
-        t!("request.env.label").to_string(),
-        None,
-    )
+    let popover = menu::popover(
+        trigger,
+        panel,
+        Align::End,
+        Message::App(AppMsg::MenuDismissed),
+    );
+    if open {
+        // No trigger tooltip while the menu is open: the bubble
+        // floats exactly where the panel opens, so it painted a
+        // dark strip over the panel's top rows (the "dropdown
+        // partly black after scrolling" report — the bubble stayed
+        // while its text was covered by the panel).
+        popover
+    } else {
+        tooltip(t, popover, t!("request.env.label").to_string(), None)
+    }
 }
 
 fn env_chip_style(

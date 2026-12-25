@@ -1,0 +1,10 @@
+[
+  {
+    "id": "2026-12-24-v0-9-0",
+    "kind": "info",
+    "title": "Welcome to Nyawit API 0.9",
+    "body": "Marketplace extensions, searchable environment comparison, and GitHub-backed notifications are now live.",
+    "published_at": "2026-12-24",
+    "url": "https://github.com/nyawit-dev/nyawit-api-rust/releases"
+  }
+]

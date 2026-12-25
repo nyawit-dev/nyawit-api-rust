@@ -50,7 +50,7 @@ pub(super) fn handle(state: &mut AppState, msg: WindowMsg) -> Task<Message> {
         }
         WindowMsg::SystemTitleBarToggled => {
             // No immediate persist: like every other setting, the toggle
-            // only marks the session dirty for the next manual save.
+            // only marks the session dirty for the next save/autosave.
             state.window_prefs.system_title_bar = !state.window_prefs.system_title_bar;
             decorations_toggle()
         }

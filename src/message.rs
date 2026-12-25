@@ -246,6 +246,7 @@ pub enum SidebarMsg {
     ShareEmbedCopy,
     ShareClosed,
     /// Bruno's Remove: close the collection, files stay on disk.
+    #[cfg_attr(not(test), allow(dead_code))]
     RemoveCollectionAsked(String),
     RemoveCollectionConfirmed,
     RemoveCollectionCancelled,
@@ -336,6 +337,9 @@ pub enum SidebarMsg {
     CloseCollectionLocation,
     /// The collections tree scrolled to this vertical offset.
     TreeScrolled(f32),
+    EnvScrolled(f32),
+    EnvEditorScrolled(f32),
+    EnvCompareScrolled(f32),
     /// A folder level read off the UI thread after the folder was
     /// opened; `Err` carries why it could not be read.
     FolderLevelLoaded {
@@ -527,6 +531,14 @@ pub enum SidebarMsg {
     EnvironmentCompareOpened(String, String),
     /// Leave the comparison, back to editing.
     EnvironmentCompareClosed,
+    /// Change which rows are shown in the Environment Compare table.
+    EnvironmentCompareFilterChanged(crate::state::sidebar::EnvCompareFilter),
+    /// Copy one variable's value (and metadata) from one environment to another.
+    EnvironmentCompareCopy {
+        from_id: String,
+        to_id: String,
+        key: String,
+    },
     /// Open the environment with this id in the main-area variables
     /// editor (the sidebar list only selects; it never expands inline).
     EnvironmentOpened(String),
@@ -637,10 +649,16 @@ pub enum WorkspaceMsg {
         folder_index: usize,
         progress: nyawit_store::collection_folder::BruMigrationProgress,
     },
+    /// Cancel the running background `.bru` migration.
+    BruMigrationCancelled,
     /// The `.bru` migration finished (or failed); on success the
     /// opening that was waiting continues.
     BruMigrationFinished(Result<BruMigrationSummary, String>),
-    /// Close the unsupported-extension / migration-failed dialog.
+    /// Open the full migration detail dialog for a specific collection id.
+    BruMigrationDetailOpened(String),
+    /// Close the migration detail dialog (background progress keeps running in status bar).
+    BruMigrationDetailClosed,
+    /// Close the unsupported-extension / migration-failed banner.
     BruMigrationDialogClosed,
 }
 
@@ -914,6 +932,10 @@ pub enum RequestMsg {
     WsDisconnect,
     WsMessageChanged(String),
     WsSend,
+    WsClear,
+    WsTabSelected(crate::state::tabs::WsConfigTab),
+    /// Copy arbitrary text (e.g. a WS/SSE message payload) to the clipboard.
+    CopyText(String),
     // Tabs
     NewTab,
     /// Open a new tab preset for `kind` (HTTP, WebSocket, SSE or gRPC), so
@@ -1081,12 +1103,12 @@ impl RequestKind {
         }
     }
 
-    /// The short label shown in menus (the full name for the palette).
+    /// Short protocol label shown in menus and URL bar badges.
     pub fn label(self) -> &'static str {
         match self {
             Self::Http => "HTTP",
-            Self::WebSocket => "WebSocket",
-            Self::Sse => "Server-Sent Events",
+            Self::WebSocket => "WS",
+            Self::Sse => "SSE",
             Self::Grpc => "gRPC",
         }
     }
@@ -1337,6 +1359,8 @@ pub enum WsMsg {
 pub enum SseMsg {
     Connect,
     Disconnect,
+    Clear,
+    TabSelected(crate::state::tabs::SseConfigTab),
     /// The subscription's HTTP request was answered; the stream is open.
     Connected {
         tab_id: String,
@@ -1424,10 +1448,12 @@ pub enum GrpcMsg {
     CallFinished {
         tab_id: String,
         generation: u64,
-        result: Result<String, String>,
+        result: Result<crate::services::grpc::GrpcUnaryResponse, String>,
     },
     /// The local schema path field changed (empty = reflection).
     SchemaPathChanged(String),
+    /// Open a native file picker for local `.proto` / descriptor set files.
+    BrowseSchema,
     /// Send the editor's request messages again on the live stream.
     SendStreamMessage,
     /// Half-close the live stream's request side.
@@ -1468,7 +1494,11 @@ pub enum GitMsg {
     /// Bruno's "Connect to Git" for a collection folder in a Bruno
     /// workspace: record its remote in `workspace.yml`, init its own
     /// repository and exclude it from the workspace's Git.
+    /// Ask first: show what connecting will create, write nothing yet.
     ConnectCollectionGit(String),
+    /// The user confirmed; create the repository and record the remote.
+    ConfirmConnectCollectionGit(String),
+    CancelConnectCollectionGit,
     /// Bruno: "Connect to Git" from the collection's own menu —
     /// select that collection's repository and open the Git
     /// window's Repositories tab on its remote field.
@@ -1510,6 +1540,8 @@ pub enum GitMsg {
     ToggleGitLog,
     /// Show this tab of the bottom Git tool window, opening it.
     SelectGitBottomTab(crate::state::git::GitBottomTab),
+    /// The bottom window's own tab: clicking the open one closes it.
+    ToggleGitBottomTab(crate::state::git::GitBottomTab),
     /// Open the resolution dialog for this conflicted file.
     OpenConflict(String),
     /// Close the conflict resolution dialog without settling anything.
@@ -1763,6 +1795,8 @@ pub enum ClashChoice {
 pub enum ImportMsg {
     /// Pick a collection file (Bruno, Postman, OpenAPI, HTTPie or Nyawit API) to import.
     ImportCollectionFile,
+    /// OS drag-and-drop onto the window (single `.bru`/JSON/YAML file or folder).
+    FileDropped(std::path::PathBuf),
     #[allow(dead_code)] // kept for tests / internal flows
     OpenExportDialog(String),
     CloseExportDialog,
@@ -1938,10 +1972,17 @@ pub enum AppMsg {
     QuitDiscardAll,
     /// The quit prompt's Cancel: stay in the window.
     QuitCancel,
-    /// Manually save the session (Ctrl+Shift+S / palette). There is no
-    /// autosave timer: edits only mark the session dirty until this runs
-    /// (or the exit flush in `save_before_exit`).
+    /// Manually save the session (Ctrl+Shift+S / palette): the session
+    /// snapshot plus the workspace/request files. Edits mark the
+    /// session dirty until this runs (or the exit flush in
+    /// `save_before_exit`); the autosave tick below never writes the
+    /// workspace files, so it never clears that debt.
     SaveSession,
+    /// Periodic autosave of the session snapshot alone (open tabs and
+    /// settings, never workspace/request files), subscribed only while
+    /// edits are waiting for it, so unsaved tabs survive the process
+    /// being killed instead of only a clean close.
+    SessionAutosaveTick,
     SpinnerTick,
     /// The background boot load finished; the loaded state waits in
     /// `boot::take_boot_result` (it is neither `Clone` nor `Debug`, so it
@@ -2010,6 +2051,12 @@ pub enum AppMsg {
     CloseStatusPanels,
     /// Empty the notifications list in the notifications panel.
     ClearNotifications,
+    /// Fetch the latest releases/announcements from GitHub.
+    RefreshNotifications,
+    /// Result of fetching the GitHub notifications feed.
+    NotificationsLoaded(Result<Vec<crate::app::Notification>, String>),
+    /// Open a notification's GitHub URL in the system browser.
+    OpenNotificationUrl(String),
     /// Ctrl+L: move keyboard focus to the URL bar.
     FocusUrlBar,
     /// Ctrl+Tab / Ctrl+Shift+Tab (and Ctrl+PageDown/PageUp): step to the
@@ -2162,6 +2209,8 @@ pub enum UpdateMsg {
     Checked(Result<Option<crate::services::update::UpdateInfo>, String>),
     /// Download + replace the binary.
     Install,
+    /// Streaming progress event from the active update install.
+    Progress(crate::services::update::InstallEvent),
     /// Result of an install: the new version on success.
     Installed(Result<String, String>),
     /// Swap the running binary with the previous one the last update

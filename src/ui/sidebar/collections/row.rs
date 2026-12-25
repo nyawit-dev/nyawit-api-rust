@@ -250,20 +250,22 @@ fn chevron_gutter(row: &Row) -> f32 {
 
 /// Room kept free at the right for the row's buttons.
 fn actions_width(row: &Row) -> f32 {
-    let git = matches!(
-        row.kind,
+    let (git, bru) = match row.kind {
         RowKind::Collection {
-            git_connected: true,
+            git_connected,
+            legacy_bru,
             ..
-        }
-    );
+        } => (git_connected, legacy_bru),
+        _ => (false, false),
+    };
     let base = match row.kind {
         RowKind::Collection {
             refreshable: true, ..
         } => ACTIONS + CONTROL_SM,
         _ => ACTIONS,
     };
-    if git { base + ICON_SM + SPACE_XS } else { base }
+    let base = if git { base + ICON_SM + SPACE_XS } else { base };
+    if bru { base + 48.0 } else { base }
 }
 
 fn lead_width(row: &Row) -> f32 {
@@ -352,32 +354,74 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
         _ => t.text,
     };
     let label = line.label.view(line.fitted.as_deref(), label_color, t);
-    // Bruno: a Git icon beside a collection linked to its own
-    // repository, so its Git context is visible in the tree.
-    if matches!(
-        line.row.kind,
-        RowKind::Collection {
-            git_connected: true,
-            ..
-        }
-    ) {
+    // Bruno: a Git icon and/or `.bru` migration badge directly on the
+    // collection row so the user sees legacy format status at a glance
+    // and can click to open the full migration detail dialog.
+    if let RowKind::Collection {
+        git_connected,
+        legacy_bru,
+        ..
+    } = line.row.kind
+        && (git_connected || legacy_bru)
+    {
         let label_width = line.fitted.as_deref().map_or_else(
             || line.label.width(),
             |f| Measured::new(f, TEXT_MD, Face::Medium).width(),
         );
-        return row![
-            lead,
-            container(label).width(label_width),
-            Space::new().width(SPACE_XS),
-            tooltip(
+        let mut r = row![lead, container(label).width(label_width)].align_y(Alignment::Center);
+        if legacy_bru {
+            let col_id = line.row.id.clone();
+            let badge = iced::widget::button(
+                text(".bru")
+                    .size(TEXT_CAPTION - 1.0)
+                    .font(MONO)
+                    .color(t.status.warning),
+            )
+            // A generous hit area: the badge is the migration entry
+            // point, and at [1, 5] padding a click a few px off the
+            // text landed on the label and only collapsed the row.
+            .padding([3.0, 7.0])
+            .style(move |_, status| {
+                let hovered = matches!(
+                    status,
+                    iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
+                );
+                iced::widget::button::Style {
+                    background: Some(Background::Color(iced::Color {
+                        a: if hovered { 0.24 } else { 0.14 },
+                        ..t.status.warning
+                    })),
+                    text_color: t.status.warning,
+                    border: iced::Border {
+                        color: iced::Color {
+                            a: 0.45,
+                            ..t.status.warning
+                        },
+                        width: 1.0,
+                        radius: 999.0.into(),
+                    },
+                    ..Default::default()
+                }
+            })
+            .on_press(Message::Workspace(
+                crate::message::WorkspaceMsg::BruMigrationDetailOpened(col_id),
+            ));
+            r = r.push(Space::new().width(SPACE_XS)).push(tooltip(
+                t,
+                badge,
+                "Legacy .bru collection — click for migration details",
+                None,
+            ));
+        }
+        if git_connected {
+            r = r.push(Space::new().width(SPACE_XS)).push(tooltip(
                 t,
                 icons::git_branch().size(ICON_SM).color(t.text_muted),
                 "Connected to Git (this collection's own repository)",
                 None,
-            ),
-        ]
-        .align_y(Alignment::Center)
-        .into();
+            ));
+        }
+        return r.into();
     }
     row![lead, label].align_y(Alignment::Center).into()
 }
@@ -395,8 +439,14 @@ fn examples_chevron(
     } else {
         icons::chevron_right()
     };
-    iced::widget::button(
-        container(chevron.size(ICON_SM).color(t.text_muted))
+    // Full-size glyph in the text color on a bordered chip, so the
+    // examples disclosure reads at a glance instead of vanishing
+    // into the row; the box (and so the method column) is unchanged.
+    // A plain `hover` fill was not enough: on a selected row
+    // (`accent_soft`) and on the canvas alike it sat within a shade
+    // of the row behind it, so the chevron still read as absent.
+    let chip = iced::widget::button(
+        container(chevron.size(ICON_LG).color(t.text))
             .center_x(DISCLOSURE)
             .center_y(DISCLOSURE),
     )
@@ -404,8 +454,42 @@ fn examples_chevron(
     .padding(0)
     .width(DISCLOSURE)
     .height(DISCLOSURE)
-    .style(move |_, status| button::style(t, button::Variant::Ghost, status))
-    .into()
+    .style(move |_, status| examples_chevron_style(t, status));
+    tooltip(
+        t,
+        chip,
+        if expanded {
+            "Hide examples"
+        } else {
+            "Show examples"
+        },
+        None,
+    )
+}
+
+/// The examples chevron's chip: a `surface` fill with a
+/// `border_strong` outline at rest, so it separates from both the
+/// canvas and a selected row's `accent_soft`; hover deepens it.
+fn examples_chevron_style(
+    t: &Tokens,
+    status: iced::widget::button::Status,
+) -> iced::widget::button::Style {
+    use iced::widget::button::Status;
+    let hovered = matches!(status, Status::Hovered | Status::Pressed);
+    iced::widget::button::Style {
+        background: Some(Background::Color(if hovered {
+            t.surface_hover
+        } else {
+            t.surface
+        })),
+        text_color: t.text,
+        border: iced::Border {
+            color: t.border_strong,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    }
 }
 
 /// The "…" menu button, after a Refresh button on collections imported
@@ -512,5 +596,116 @@ mod tests {
             );
         }
         assert_eq!(*METHOD_COLUMN % SPACE_XS, 0.0, "on the spacing grid");
+    }
+
+    use crate::ui::theme::Tokens;
+    use iced::Background;
+
+    #[test]
+    fn the_examples_chevron_chip_separates_from_the_row_at_rest() {
+        for idx in 0..8 {
+            let t = Tokens::for_theme(idx);
+            let style = examples_chevron_style(t, iced::widget::button::Status::Active);
+            assert_eq!(
+                style.background,
+                Some(Background::Color(t.surface)),
+                "theme {idx}: chip fill is the surface color, not a faint hover tint"
+            );
+            assert_eq!(style.border.width, 1.0, "theme {idx}: chip is outlined");
+            assert_eq!(style.border.color, t.border_strong, "theme {idx}");
+            assert_eq!(style.text_color, t.text, "theme {idx}");
+        }
+    }
+
+    /// Clicking the `.bru` badge opens the migration detail (the
+    /// same message as the context menu's Migration item) and does
+    /// not also press/collapse the row.
+    #[test]
+    fn clicking_the_bru_badge_opens_migration_detail_without_pressing_the_row() {
+        use iced::advanced::renderer::{Headless, Style};
+        use iced::{Pixels, Point, Size, mouse};
+        use iced_runtime::user_interface::{Cache, UserInterface};
+
+        let t = Tokens::for_theme(0);
+        let line = Line {
+            row: Row {
+                id: "legacy".to_owned(),
+                name: "Legacy API".to_owned(),
+                depth: 0,
+                kind: RowKind::Collection {
+                    expanded: true,
+                    refreshable: false,
+                    git_connected: false,
+                    legacy_bru: true,
+                },
+            },
+            label: Measured::new("Legacy API", TEXT_MD, Face::Medium),
+            fitted: None,
+        };
+        let cx = Context {
+            t,
+            selected: None,
+            renaming: None,
+            menu: None,
+            drag: None,
+        };
+        let mut renderer = iced::futures::executor::block_on(
+            <iced::Renderer as Headless>::new(
+                crate::ui::theme::UI_FONT,
+                Pixels(16.0),
+                Some("tiny-skia"),
+            ),
+        )
+        .expect("software renderer");
+        let theme = crate::ui::theme::Palette::iced_theme_for(0);
+        let style = Style { text_color: t.text };
+        let size = Size::new(280.0, ROW_HEIGHT);
+        // Scan across the row: exactly the badge's span must publish
+        // the migration detail, and no click there may press the row.
+        let mut badge_clicks = 0;
+        for x in (60..220).step_by(4) {
+            let cursor = mouse::Cursor::Available(Point::new(x as f32, ROW_HEIGHT / 2.0));
+            let mut messages: Vec<Message> = Vec::new();
+            {
+                let mut ui =
+                    UserInterface::build(view(&cx, 0, &line), size, Cache::default(), &mut renderer);
+                let events = [
+                    iced::Event::Mouse(mouse::Event::CursorMoved {
+                        position: Point::new(x as f32, ROW_HEIGHT / 2.0),
+                    }),
+                    iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                    iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+                ];
+                let _ = ui.update(
+                    &events,
+                    cursor,
+                    &mut renderer,
+                    &mut iced::advanced::clipboard::Null,
+                    &mut messages,
+                );
+                ui.draw(&mut renderer, &theme, &style, cursor);
+            }
+            let opens_detail = messages.iter().any(|message| {
+                matches!(
+                    message,
+                    Message::Workspace(crate::message::WorkspaceMsg::BruMigrationDetailOpened(id))
+                        if id == "legacy"
+                )
+            });
+            if opens_detail {
+                badge_clicks += 1;
+                assert!(
+                    !messages.iter().any(|message| matches!(
+                        message,
+                        Message::Sidebar(SidebarMsg::ItemPressed(_))
+                    )),
+                    "badge click at x={x} must not press/collapse the row: {messages:?}"
+                );
+            }
+        }
+        assert!(
+            badge_clicks >= 5,
+            "the badge hit area should span several scan points, got {badge_clicks}"
+        );
     }
 }

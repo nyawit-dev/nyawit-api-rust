@@ -62,6 +62,10 @@ pub struct GitPanel {
     pub manage_remote_url: String,
     /// The remote being renamed: the name field holds its new name.
     pub manage_rename_from: Option<String>,
+    /// The collection whose "Connect to Git" is waiting for the user
+    /// to confirm creating its `.git` folder; nothing is written
+    /// until they do.
+    pub connect_confirm: Option<String>,
     pub jobs: JobQueue,
     /// The window asked to close while jobs ran; it closes once they are
     /// done and their results are applied.

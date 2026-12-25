@@ -212,6 +212,7 @@ fn uninstall_and_store_removal_re_ask_when_their_facts_move() {
         },
         enabled: true,
         granted_permissions: Vec::new(),
+        granted_capabilities: Vec::new(),
         pinned_version: None,
         previous_version: None,
         checksum_sha256: None,
@@ -382,6 +383,54 @@ fn installed_switches_toggle_and_example_auth_syncs_the_signer() {
     assert!(state.extension_ui.installed(snippets).is_none());
 }
 
+#[test]
+fn safe_mode_registers_no_defaults_and_enables_nothing() {
+    let (mut state, _dir) = app();
+    state.extension_ui.installed.enter_safe_mode();
+    // A defaults payload arriving while safe mode is on (the
+    // download started before, or was raced) must not register
+    // or enable any default extension.
+    let manifests = vec![
+        nyawit_extensions::Manifest::from_toml(
+            "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+        )
+        .expect("snippet manifest"),
+        nyawit_extensions::example_auth_manifest(),
+    ];
+    defaults_ready(&mut state, Ok(Box::new((None, manifests))));
+    assert!(
+        state
+            .extension_ui
+            .installed(nyawit_extensions::SNIPPETS_DASAR_ID)
+            .is_none(),
+        "no default registered in safe mode"
+    );
+    assert!(
+        state
+            .extension_ui
+            .installed(nyawit_extensions::EXAMPLE_AUTH_ID)
+            .is_none(),
+        "example-auth default not registered in safe mode"
+    );
+    assert!(
+        state
+            .sidebar
+            .extension_notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("Safe mode")),
+        "the skip is visible: {:?}",
+        state.sidebar.extension_notice
+    );
+    // And nothing already installed is effectively enabled.
+    for record in state.extension_ui.installed.extensions() {
+        assert!(
+            !state.extension_ui.installed.effective_enabled(&record.id),
+            "{} enabled in safe mode",
+            record.id
+        );
+    }
+}
+
 /// Write one default data pack (manifest + payload) under the
 /// state's extensions dir and register it enabled, as the
 /// defaults download does.
@@ -419,6 +468,7 @@ fn install_data_pack(
             },
             enabled: true,
             granted_permissions: Vec::new(),
+            granted_capabilities: Vec::new(),
             pinned_version: None,
             previous_version: None,
             checksum_sha256: None,
@@ -755,12 +805,15 @@ fn repair_is_one_click_and_keeps_version_pin_and_switch() {
     assert!(!state.extension_ui.maintenance_in_flight.contains(IMPORTER));
     assert!(
         state
-            .notifications
-            .iter()
-            .any(|n| n.text.contains("repaired")),
-        "repair is notified outside the panel"
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.contains("repaired")),
+        "repair is notified via status toast"
     );
-    assert!(state.status_message.is_some());
+    assert!(
+        state.notifications.is_empty(),
+        "local extension toasts do not pollute the GitHub notifications bell"
+    );
 }
 
 #[test]
@@ -865,29 +918,22 @@ fn auto_update_applies_unpinned_and_notifies_pinned_once() {
     assert!(state.extension_ui.maintenance_in_flight.contains(theme));
     assert!(!state.extension_ui.maintenance_in_flight.contains(IMPORTER));
     assert!(state.extension_ui.auto_update_last_check_unix.is_some());
-    let pinned_notices = state
-        .notifications
-        .iter()
-        .filter(|n| n.text.contains("pinned"))
-        .count();
-    assert_eq!(
-        pinned_notices, 1,
-        "pinned update notified outside the panel"
+    assert!(
+        state
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.contains("pinned")),
+        "pinned update notified via status toast"
     );
+    assert!(state.notifications.is_empty());
 
     // The next check does not announce the same version again.
+    state.status_message = None;
     let _ = handle(
         &mut state,
         SidebarMsg::ExtensionAutoUpdateCatalogReady(Ok(Box::new(ext_ui::fixture_catalog()))),
     );
-    assert_eq!(
-        state
-            .notifications
-            .iter()
-            .filter(|n| n.text.contains("pinned"))
-            .count(),
-        1
-    );
+    assert!(state.status_message.is_none());
 
     let _ = handle(
         &mut state,
@@ -903,9 +949,9 @@ fn auto_update_applies_unpinned_and_notifies_pinned_once() {
     );
     assert!(
         state
-            .notifications
-            .iter()
-            .any(|n| n.text.contains("updated automatically"))
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.contains("updated automatically"))
     );
     // The pinned copy never moved.
     assert_eq!(
@@ -931,11 +977,12 @@ fn auto_update_in_safe_mode_notifies_and_applies_nothing() {
     assert!(state.extension_ui.maintenance_in_flight.is_empty());
     assert!(
         state
-            .notifications
-            .iter()
-            .any(|n| n.text.contains("safe mode is on")),
-        "the held-back update is announced outside the panel"
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.contains("safe mode is on")),
+        "the held-back update is announced via status toast"
     );
+    assert!(state.notifications.is_empty());
     assert_eq!(
         state.extension_ui.installed(theme).expect("theme").version,
         nyawit_extensions::Version::new(1, 0, 0)
@@ -1165,5 +1212,23 @@ fn opening_marketplace_tab_refreshes_cached_catalog() {
     assert_eq!(
         state.extension_ui.catalog_status,
         ext_ui::CatalogStatus::Loading
+    );
+}
+
+#[test]
+fn opening_the_extensions_panel_refreshes_the_catalog_on_any_tab() {
+    let (mut state, _dir) = app();
+    state.sidebar.extension_tab = ExtTab::Installed;
+    state.extension_ui.catalog_status = ext_ui::CatalogStatus::Cached;
+    let _ = crate::app::update::update(
+        &mut state,
+        Message::Sidebar(SidebarMsg::PanelSelected(
+            crate::message::SidebarPanel::Extensions,
+        )),
+    );
+    assert_eq!(
+        state.extension_ui.catalog_status,
+        ext_ui::CatalogStatus::Loading,
+        "opening the panel refreshes instead of showing the cache as current"
     );
 }

@@ -340,6 +340,13 @@ entry = "dynvar.wasm"
         "ok:user_id"
     );
 
+    // A guest echoing a {{variable}} placeholder back would have
+    // the host substitute a value it may not read: refused.
+    assert!(
+        ext.resolve_variable("{{secret}}", &[], &vars).is_err(),
+        "placeholder output must fail closed"
+    );
+
     // Secret variable under `prefix` falls back to default prefix.
     let mut secret_vars = Variables::new();
     secret_vars.mark_secret("prefix");
@@ -426,6 +433,7 @@ entry = "codegen.wasm"
         url: "https://api.example.com/items?api_key=real-secret".to_owned(),
         headers: BTreeMap::from([("Authorization".to_owned(), "Bearer top-secret".to_owned())]),
         body: Some("{\"secret\":\"real-secret\"}".to_owned()),
+        credential_names: Vec::new(),
     };
     let code = ext
         .generate_code(&req, &["real-secret", "top-secret"])
@@ -560,6 +568,7 @@ entry = "transform.wasm"
         url: "https://api.example.com/v1?token=secret-1".to_owned(),
         headers: BTreeMap::from([("Authorization".to_owned(), "Bearer top-secret".to_owned())]),
         body: Some("{\"k\":\"secret-1\"}".to_owned()),
+        credential_names: Vec::new(),
     };
     let transformed = ext
         .transform_request(&req, &Variables::new(), &["secret-1", "top-secret"])
@@ -579,13 +588,13 @@ entry = "transform.wasm"
         body: "{\"ok\":true}".to_owned(),
     };
     let out_res = ext
-        .transform_response(&res, &Variables::new())
+        .transform_response(&res, &Variables::new(), &[])
         .expect("transform_response succeeds");
     assert_eq!(out_res.status, 200);
     assert_eq!(out_res.body, "{\"ok\":true}");
 
     let assertions = ext
-        .validate(&res, &Variables::new())
+        .validate(&res, &Variables::new(), &[])
         .expect("validate succeeds");
     assert_eq!(assertions.len(), 1);
     assert_eq!(assertions[0].name, "status_200");
@@ -593,7 +602,7 @@ entry = "transform.wasm"
 
     let bad = HttpResponse { status: 500, ..res };
     let bad_assertions = ext
-        .validate(&bad, &Variables::new())
+        .validate(&bad, &Variables::new(), &[])
         .expect("validate 500 succeeds");
     assert!(!bad_assertions[0].passed);
 }
@@ -715,7 +724,7 @@ entry = "exporter.wasm"
     .expect("loads exporter");
     assert_eq!(
         exporter
-            .export_collection("{\"name\":\"exported\"}")
+            .export_collection("{\"name\":\"exported\"}", &[])
             .expect("export succeeds"),
         b"{\"name\":\"exported\"}"
     );
@@ -1079,6 +1088,7 @@ entry = "proto.wasm"
                 url: "custom://host/item?token=secret-x".to_owned(),
                 headers: BTreeMap::new(),
                 body: None,
+                credential_names: Vec::new(),
             },
             &Variables::new(),
             &["secret-x"],
@@ -1124,4 +1134,126 @@ entry = "comp.wasm"
         .expect("on_component_event succeeds")
         .is_none()
     );
+}
+
+fn build_component_for_world_v03(core_wat: &str, world_name: &str) -> Vec<u8> {
+    let mut core_wasm = wat::parse_str(core_wat).expect("valid core WAT");
+    let mut resolve = wit_parser::Resolve::default();
+    let wit_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("wit/since_v0.3.0");
+    let (pkg, _) = resolve.push_dir(&wit_dir).expect("parse wit/since_v0.3.0");
+    let world = resolve
+        .select_world(&[pkg], Some(world_name))
+        .expect("select v0.3 world");
+    wit_component::embed_component_metadata(
+        &mut core_wasm,
+        &resolve,
+        world,
+        wit_component::StringEncoding::UTF8,
+        true,
+    )
+    .expect("embed v0.3 component metadata");
+    let component = wit_component::ComponentEncoder::default()
+        .module(&core_wasm)
+        .expect("load core module")
+        .validate(true)
+        .encode()
+        .expect("encode v0.3 component");
+    assert!(is_wasm_component(&component));
+    component
+}
+
+#[test]
+fn component_model_v0_3_auth_and_exporter_end_to_end() {
+    // The v0.2 auth guest, rebuilt against the v0.3 contract: same
+    // sign-request world, superset host interface.
+    let wat = auth_component_wat().replace("@0.2.0", "@0.3.0");
+    let component_bytes = build_component_for_world_v03(&wat, "extension");
+    let manifest = Manifest::from_toml(
+        r#"
+id = "dev.nyawit.comp-auth-v03"
+name = "Component Auth v0.3"
+version = "0.3.0"
+api-version = "0.3.0"
+kind = "auth"
+description = "Real Component Model v0.3 signing guest."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["auth.sign", "variables.read"]
+entry = "auth.wasm"
+"#,
+    )
+    .expect("v0.3.0 manifest is accepted");
+    assert_eq!(manifest.api_contract(), Some(ApiContract::V0_3Component));
+    let ext = VersionedAuthExtension::from_manifest_and_wasm(
+        manifest,
+        &component_bytes,
+        &[Permission::AuthSign, Permission::VariablesRead],
+    )
+    .expect("loads v0.3 component through versioned dispatcher");
+    assert_eq!(ext.contract(), ApiContract::V0_3Component);
+    let mut vars = Variables::new();
+    vars.insert("key_id", "pub-key-42");
+    let req = SignRequest {
+        method: "GET".to_owned(),
+        url: "https://api.example.com/v1?token=top-secret&ok=1".to_owned(),
+        headers: BTreeMap::from([("Authorization".to_owned(), "Bearer supersecret".to_owned())]),
+        credential_names: Vec::new(),
+    };
+    let resp = ext
+        .sign_request(&req, &vars, &["supersecret", "top-secret"])
+        .expect("v0.3 sign_request succeeds");
+    assert_eq!(
+        resp.headers.get("X-Comp-Key").map(String::as_str),
+        Some("pub-key-42")
+    );
+    assert!(!resp.headers.contains_key("X-Comp-Url"), "redacted URL echo dropped");
+
+    // Exporter on both contracts: the guest echoes its input, so
+    // the output proves exactly what crossed to the guest.
+    for (api, bytes) in [
+        (
+            "0.2.0",
+            build_component_for_world(exporter_component_wat(), "exporter-extension"),
+        ),
+        (
+            "0.3.0",
+            build_component_for_world_v03(exporter_component_wat(), "exporter-extension"),
+        ),
+    ] {
+        let manifest = Manifest::from_toml(&format!(
+            r#"
+id = "dev.nyawit.exporter-mini"
+name = "Mini Exporter"
+version = "0.2.0"
+api-version = "{api}"
+kind = "exporter"
+description = "Minimal exporter component."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["collections.read"]
+entry = "exporter.wasm"
+"#
+        ))
+        .expect("valid exporter manifest");
+        let exporter = ComponentExporterExtension::from_manifest_and_component(
+            manifest,
+            &bytes,
+            &[Permission::CollectionsRead],
+        )
+        .expect("loads exporter");
+        let collection = r#"{"name":"Demo","auth":{"type":"bearer","token":"supersecret"},"headers":[{"key":"Authorization","value":"Bearer supersecret"},{"key":"Accept","value":"application/json"}],"variables":[{"key":"api_token","value":"env-secret","secret":true},{"key":"base","value":"https://api.example.com"}],"description":"uses supersecret and env-secret here"}"#;
+        let out = exporter
+            .export_collection(collection, &["supersecret", "env-secret"])
+            .expect("export succeeds");
+        let out = String::from_utf8(out).expect("echoed JSON");
+        assert!(!out.contains("supersecret"), "api {api}: {out}");
+        assert!(!out.contains("env-secret"), "api {api}: {out}");
+        assert!(out.contains(REDACTED), "api {api}: {out}");
+        assert!(out.contains("application/json"), "api {api}: {out}");
+        // Not collection JSON at all: refused, never handed raw.
+        assert!(
+            exporter.export_collection("not json supersecret", &["supersecret"]).is_err(),
+            "api {api}: invalid JSON must fail closed"
+        );
+    }
 }

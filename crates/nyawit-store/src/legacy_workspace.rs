@@ -158,6 +158,7 @@ pub fn load(root: &Path) -> Result<LegacyWorkspaceData, String> {
                 parent_id: String::new(),
                 parent_is_collection: false,
                 name: file.name,
+                display_name: String::new(),
                 sort_order: file.sort_order,
                 docs: String::new(),
                 description: String::new(),

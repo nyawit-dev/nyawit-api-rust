@@ -70,7 +70,15 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
         }
         GitMsg::CloneRepo => clone(state),
         GitMsg::ConnectCollectionGit(collection_id) => {
+            ask_connect_collection_git(state, collection_id)
+        }
+        GitMsg::ConfirmConnectCollectionGit(collection_id) => {
+            state.git.connect_confirm = None;
             connect_collection_git(state, &collection_id)
+        }
+        GitMsg::CancelConnectCollectionGit => {
+            state.git.connect_confirm = None;
+            Task::none()
         }
         GitMsg::OpenFolder => pick_folder(),
         GitMsg::FolderPicked(picked) => picked.map_or_else(Task::none, probe),
@@ -278,6 +286,17 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
         GitMsg::SelectGitBottomTab(tab) => {
             state.git.bottom_tab = tab;
             state.git.log_open = true;
+            Task::none()
+        }
+        GitMsg::ToggleGitBottomTab(tab) => {
+            // Clicking the open tab again closes the window, as the
+            // status bar's Log toggle does; another tab just switches.
+            if state.git.log_open && state.git.bottom_tab == tab {
+                state.git.log_open = false;
+            } else {
+                state.git.bottom_tab = tab;
+                state.git.log_open = true;
+            }
             Task::none()
         }
         GitMsg::OpenConflict(path) => {
@@ -1262,6 +1281,31 @@ fn clone(state: &mut AppState) -> Task<Message> {
 /// own repository with that origin, and exclude it from the workspace's
 /// Git (the `.gitignore` line Bruno's separate-repo collections carry).
 /// All local operations, so they run inline like the other file writes.
+/// First click of "Connect to Git": validate, then wait for the
+/// user to confirm the `.git` folder it will create (the panel
+/// spells the path out). Nothing is written here.
+fn ask_connect_collection_git(state: &mut AppState, collection_id: String) -> Task<Message> {
+    if state.git_remote_input.trim().is_empty() {
+        state.status_message =
+            Some(crate::i18n::tr("Enter the collection's remote URL first").to_owned());
+        return Task::none();
+    }
+    let Some(root) = state.folder_collections.get(&collection_id).cloned() else {
+        state.status_message =
+            Some(crate::i18n::tr("That collection is not a folder collection").to_owned());
+        return Task::none();
+    };
+    // Name the exact `.git` path in the status line too: the
+    // confirm card lives in a scrolling pane and can sit below the
+    // fold, and the user must see what will be created either way.
+    state.status_message = Some(crate::i18n::tr_format(
+        "Connect to Git will create {git_dir} — confirm in the Git panel.",
+        &[("git_dir", root.join(".git").display().to_string())],
+    ));
+    state.git.connect_confirm = Some(collection_id);
+    Task::none()
+}
+
 fn connect_collection_git(state: &mut AppState, collection_id: &str) -> Task<Message> {
     let url = state.git_remote_input.trim().to_owned();
     if url.is_empty() {

@@ -68,7 +68,7 @@ pub(super) fn focus_url_bar(state: &mut AppState) -> Task<Message> {
 /// job is writing a working tree and no update is replacing the binary.
 fn nothing_left_to_write(state: &AppState) -> bool {
     #[cfg(feature = "self-update")]
-    if matches!(state.update, crate::app::UpdateState::Installing) {
+    if matches!(state.update, crate::app::UpdateState::Installing(_)) {
         return false;
     }
     !state.git.jobs.is_busy()
@@ -191,6 +191,20 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             // `validate` hooks before recording history or rendering tests.
             let mut ext_test_results: Vec<TestResult> = Vec::new();
             let active_transforms = state.active_transform_extensions();
+            if response.error.is_none()
+                && let Some((id, reason)) = state
+                    .broken_capability_extensions(nyawit_extensions::ExtensionKind::Transform)
+                    .into_iter()
+                    .next()
+            {
+                ext_test_results.push(TestResult {
+                    name: "[ext] transform/validate".to_owned(),
+                    passed: false,
+                    error: Some(format!(
+                        "Transform extension {id} is enabled but cannot run ({reason})"
+                    )),
+                });
+            }
             if response.error.is_none() && !active_transforms.is_empty() {
                 let ext_dir = state.data_dir.join("extensions");
                 let scoped_env = state
@@ -206,11 +220,15 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                         .collect(),
                     body: response.body.clone(),
                 };
+                let resolved_auth = request.resolve(scoped_env);
+                let (auth_secrets, _) =
+                    crate::app::request_ops::auth_secret_values(&resolved_auth.auth);
                 match crate::app::request_ops::apply_transform_and_validate_response_with_settings(
                     &ext_dir,
                     &active_transforms,
                     ext_resp,
                     scoped_env,
+                    &auth_secrets,
                     Some(&state.extension_ui.settings_values),
                 ) {
                     Ok((transformed, assertions)) => {
@@ -436,9 +454,15 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             // Bruno — one tab gets the close prompt, several get the quit
             // prompt (Save all / Discard all), so quitting never needs
             // one close attempt per dirty tab.
-            if state.quit_confirm || state.close_confirm_tab.is_some() {
+            if state.quit_confirm {
                 return Task::none();
             }
+            if let Some(tab_id) = &state.close_confirm_tab
+                && state.tabs.tabs.iter().any(|t| &t.id == tab_id)
+            {
+                return Task::none();
+            }
+            state.close_confirm_tab = None;
             refresh_modified_flags(state);
             let dirty: Vec<String> = state
                 .tabs
@@ -502,7 +526,12 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 state.quit_pending = true;
                 return super::save_dialog::save_and_close(state, &tab_id);
             }
-            return Task::none();
+            // All dirty tabs are saved: finish closing the app!
+            save_before_exit(state);
+            if !cfg!(test) && nothing_left_to_write(state) {
+                std::process::exit(0);
+            }
+            return iced::window::latest().and_then(iced::window::close);
         }
         AppMsg::QuitDiscardAll => {
             state.quit_confirm = false;
@@ -524,7 +553,12 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             if was_diff {
                 state.git_diff = None;
             }
-            return Task::none();
+            // All dirty tabs discarded: finish closing the app!
+            save_before_exit(state);
+            if !cfg!(test) && nothing_left_to_write(state) {
+                std::process::exit(0);
+            }
+            return iced::window::latest().and_then(iced::window::close);
         }
         AppMsg::QuitCancel => {
             state.quit_confirm = false;
@@ -543,11 +577,14 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             state.status_message = Some(error);
         }
         AppMsg::SaveSession => {
-            // The manual save (Ctrl+Shift+S / palette). No debounce and no
-            // timer: an explicit press writes now, and only when edits are
-            // actually pending — pressing it on a clean session is a no-op
-            // apart from saying so. A failed write re-dirties via
-            // `StoreFailed`, so the next press (or the exit flush) retries.
+            // The manual save (Ctrl+Shift+S / palette): an explicit press
+            // writes now — session snapshot and workspace files — and
+            // only when edits are actually pending; pressing it on a
+            // clean session is a no-op apart from saying so. The
+            // autosave tick never clears the dirty flag, so this press
+            // still writes the workspace files it owes. A failed write
+            // re-dirties via `StoreFailed`, so the next press (or the
+            // exit flush) retries.
             if state.session_dirty {
                 persist_session(state);
                 state.status_message = Some(crate::i18n::tr("Session saved").to_owned());
@@ -555,10 +592,17 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 state.status_message = Some(crate::i18n::tr("Nothing to save").to_owned());
             }
         }
+        AppMsg::SessionAutosaveTick => {
+            // Snapshot only; `session_dirty` stays set (see
+            // `session::autosave_session`).
+            crate::app::session::autosave_session(state);
+        }
         AppMsg::StoreFailed(error) => {
             state.storage_error = Some(format!("Couldn't save: {error}"));
-            // The failed write may have been the session's.
+            // The failed write may have been the session's: owe both
+            // the manual save and an autosave retry.
             state.session_dirty = true;
+            state.session_autosave_pending = true;
         }
         AppMsg::RequestSaveFailed { tab_id, error } => {
             state.save_failed_tabs.insert(tab_id.clone());
@@ -574,11 +618,18 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             if folders.is_empty() {
                 return crate::app::boot::boot_load_task(state);
             }
-            state.workspace_not_opened = true;
+            for folder in &folders {
+                state
+                    .bru_migration_states
+                    .entry(folder.path.clone())
+                    .or_insert(crate::state::workspaces::BruMigrationStatus::NotAsked);
+            }
+            state.workspace_not_opened = false;
             state.bru_migration_dialog = Some(crate::state::workspaces::BruMigrationDialog::Ask {
                 folders,
                 pending: crate::state::workspaces::BruOpenAction::Boot,
             });
+            return crate::app::boot::boot_load_task(state);
         }
         AppMsg::BootLoaded => {
             if let Some(loaded) = crate::app::boot::take_boot_result() {
@@ -650,13 +701,81 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 for notification in &mut state.notifications {
                     notification.read = true;
                 }
+                if state.notifications.is_empty()
+                    && !state.notifications_loading
+                    && !state.notifications_fetched
+                    && state.notifications_error.is_none()
+                {
+                    return Task::done(Message::App(AppMsg::RefreshNotifications));
+                }
             }
         }
         AppMsg::CloseStatusPanels => {
             state.version_panel_open = false;
             state.notifications_panel_open = false;
         }
-        AppMsg::ClearNotifications => state.notifications.clear(),
+        AppMsg::ClearNotifications => {
+            for notification in state.notifications.drain(..) {
+                state.dismissed_notifications.insert(notification.id);
+            }
+            state.notifications_fetched = true;
+        }
+        AppMsg::RefreshNotifications => {
+            if !state.notifications_loading {
+                state.notifications_loading = true;
+                state.notifications_error = None;
+                return Task::perform(
+                    crate::services::notifications::fetch_github_notifications(env!(
+                        "CARGO_PKG_VERSION"
+                    )),
+                    |res| Message::App(AppMsg::NotificationsLoaded(res)),
+                );
+            }
+        }
+        AppMsg::NotificationsLoaded(result) => {
+            state.notifications_loading = false;
+            match result {
+                Ok(items) => {
+                    state.notifications_fetched = true;
+                    let read_ids: std::collections::HashSet<&str> = state
+                        .notifications
+                        .iter()
+                        .filter(|n| n.read)
+                        .map(|n| n.id.as_str())
+                        .collect();
+                    crate::services::notifications::save_cache(&state.data_dir, &items);
+                    let mut filtered: Vec<_> = items
+                        .into_iter()
+                        .filter(|item| !state.dismissed_notifications.contains(&item.id))
+                        .collect();
+                    for item in &mut filtered {
+                        if state.notifications_panel_open || read_ids.contains(item.id.as_str()) {
+                            item.read = true;
+                        }
+                    }
+                    state.notifications = filtered;
+                    state.notifications_error = None;
+                }
+                Err(err) => {
+                    if state.notifications.is_empty() {
+                        let cached = crate::services::notifications::load_cache(&state.data_dir);
+                        let filtered: Vec<_> = cached
+                            .into_iter()
+                            .filter(|item| !state.dismissed_notifications.contains(&item.id))
+                            .collect();
+                        if !filtered.is_empty() {
+                            state.notifications = filtered;
+                        }
+                    }
+                    state.notifications_error = Some(err);
+                }
+            }
+        }
+        AppMsg::OpenNotificationUrl(url) => {
+            if let Err(err) = open::that_detached(&url) {
+                state.status_message = Some(format!("Could not open link: {err}"));
+            }
+        }
         AppMsg::FocusUrlBar => return focus_url_bar(state),
         AppMsg::CycleTab(step) => {
             let count = state.tabs.tabs.len();
@@ -706,6 +825,9 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             if (dir != state.workspace_dir && !is_folder) || changed == 0 {
                 return Task::none();
             }
+            let silent = state
+                .watcher_silent_until
+                .is_some_and(|until| std::time::Instant::now() < until);
             let dirty = state.tabs.tabs.iter().any(|t| t.modified);
             let writable = state
                 .store
@@ -732,7 +854,9 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             ) {
                 WatcherDecision::Defer => {}
                 WatcherDecision::NotifyDirtyTabs => {
-                    if state.status_message.as_deref() != Some(FILES_CHANGED_ON_DISK_NOTICE) {
+                    if !silent
+                        && state.status_message.as_deref() != Some(FILES_CHANGED_ON_DISK_NOTICE)
+                    {
                         state.status_message = Some(FILES_CHANGED_ON_DISK_NOTICE.to_owned());
                     }
                 }
@@ -750,9 +874,11 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                         } else {
                             format!("{changed} files")
                         };
-                        state.status_message = Some(format!(
-                            "Workspace files changed on disk ({files}) — reloaded."
-                        ));
+                        if !silent {
+                            state.status_message = Some(format!(
+                                "Workspace files changed on disk ({files}) — reloaded."
+                            ));
+                        }
                         return super::git_branch_task(state);
                     }
                     let failed = "Workspace files changed on disk, but they couldn't be reloaded; \
@@ -781,10 +907,6 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                 let name = agent.unwrap_or_else(|| "AI agent".to_owned());
                 state.mcp_agent = Some((name.clone(), tool));
                 state.status_message = Some(format!("{name} connected via MCP"));
-                state.notifications.push(super::super::Notification {
-                    text: format!("{name} connected via MCP"),
-                    read: false,
-                });
             } else {
                 if let Some((_, last)) = &mut state.mcp_agent {
                     last.clone_from(&tool);

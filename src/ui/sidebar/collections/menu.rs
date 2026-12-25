@@ -40,7 +40,11 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
             .into()
     };
     match &row.kind {
-        RowKind::Collection { refreshable, .. } => {
+        RowKind::Collection {
+            refreshable,
+            legacy_bru,
+            ..
+        } => {
             entries.push(shortcut_item(
                 "New Request",
                 "tree_new_request",
@@ -110,9 +114,19 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
             if *refreshable {
                 entries.push(item("Refresh from Source", refresh_message(id.clone())));
             }
+            if *legacy_bru {
+                entries.push(
+                    Item::new(
+                        "Migration…",
+                        Message::Workspace(WorkspaceMsg::BruMigrationDetailOpened(id.clone())),
+                    )
+                    .styled(t.status.warning, UI_FONT_MEDIUM)
+                    .into(),
+                );
+            }
             entries.push(delete(
-                "Remove",
-                SidebarMsg::RemoveCollectionAsked(id.clone()),
+                "Delete",
+                SidebarMsg::DeleteAsked(DeleteTarget::Collection(id.clone())),
             ));
         }
         RowKind::Folder { collection_id, .. } => {
@@ -309,7 +323,7 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
         }
         RowKind::Empty { .. } => {}
     }
-    menu::panel(t, entries, ROW_MENU_WIDTH)
+    menu::scrollable_panel(t, entries, ROW_MENU_WIDTH)
 }
 
 fn new_request_msg(parent_id: String, parent_is_collection: bool) -> Message {

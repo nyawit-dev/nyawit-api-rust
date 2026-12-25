@@ -157,6 +157,68 @@ pub fn pin_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
     )
 }
 
+/// Crisp vector tag icon (replaces the missing `U+E17F` glyph in `lucide.ttf`).
+pub fn tag_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    svg_icon(
+        "tag",
+        "<path d=\"M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z\"/>\
+         <circle cx=\"7.5\" cy=\"7.5\" r=\".5\" fill=\"#000\"/>",
+        size,
+        color,
+    )
+}
+
+/// Crisp vector archive icon (replaces the missing `U+E041` glyph in `lucide.ttf`).
+pub fn archive_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    svg_icon(
+        "archive",
+        "<rect width=\"20\" height=\"5\" x=\"2\" y=\"3\" rx=\"1\"/>\
+         <path d=\"M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8\"/>\
+         <path d=\"M10 12h4\"/>",
+        size,
+        color,
+    )
+}
+
+/// Crisp vector bidirectional icon for WebSocket (`WS`).
+pub fn ws_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    svg_icon(
+        "proto-ws",
+        "<path d=\"m17 2 4 4-4 4\"/>\
+         <path d=\"M3 11v-1a4 4 0 0 1 4-4h14\"/>\
+         <path d=\"m7 22-4-4 4-4\"/>\
+         <path d=\"M21 13v1a4 4 0 0 1-4 4H3\"/>",
+        size,
+        color,
+    )
+}
+
+/// Crisp vector radio/stream icon for Server-Sent Events (`SSE`).
+pub fn sse_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    svg_icon(
+        "proto-sse",
+        "<path d=\"M4.9 19.1C1 15.2 1 8.8 4.9 4.9\"/>\
+         <path d=\"M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5\"/>\
+         <circle cx=\"12\" cy=\"12\" r=\"2\"/>\
+         <path d=\"M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5\"/>\
+         <path d=\"M19.1 4.9C23 8.8 23 15.1 19.1 19\"/>",
+        size,
+        color,
+    )
+}
+
+/// Crisp vector cube/RPC icon for `gRPC`.
+pub fn grpc_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    svg_icon(
+        "proto-grpc",
+        "<path d=\"M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z\"/>\
+         <path d=\"m3.3 7 8.7 5 8.7-5\"/>\
+         <path d=\"M12 22V12\"/>",
+        size,
+        color,
+    )
+}
+
 /// Crisp vector shield icon for permissions & trust sections.
 pub fn shield_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
     svg_icon(
@@ -275,15 +337,6 @@ pub fn edit<'a>() -> Text<'a> {
 pub fn copy<'a>() -> Text<'a> {
     glyph('\u{e09e}')
 } // copy
-pub fn pin<'a>() -> Text<'a> {
-    glyph('\u{e259}')
-} // pin
-pub fn tag<'a>() -> Text<'a> {
-    glyph('\u{e17f}')
-} // tag
-pub fn archive<'a>() -> Text<'a> {
-    glyph('\u{e041}')
-} // archive
 pub fn import<'a>() -> Text<'a> {
     glyph('\u{e0b2}')
 } // download

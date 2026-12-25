@@ -1,5 +1,11 @@
 # Audit kasus ekstensi ala Zed — celah jujur
 
+> **Catatan keputusan (2026-12-25): SDK ekstensi dibatalkan.** Pemilik
+> proyek memutuskan tanpa SDK sama sekali: stub `crates/nyawit-extension-api`
+> dan contoh yang bergantung padanya sudah dihapus. Kontraknya WIT terbuka
+> + CLI packaging/validator; lihat `EXTENSION-STANDARD.md` §6 dan §13.
+> Sebutan SDK di dokumen historis ini bukan rencana aktif.
+
 Dokumen ini memetakan kasus-kasus yang dihadapi sistem ekstensi Zed
 (WIT berversi `since_v0.0.1` … `since_v0.8.0`, host memilih linker per
 versi manifest, sandbox WASM, dev extension, lisensi wajib) ke keadaan

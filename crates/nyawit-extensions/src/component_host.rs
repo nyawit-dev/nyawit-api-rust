@@ -1,7 +1,17 @@
-//! WebAssembly Component Model host for `api-version = "0.2.x"` extensions,
-//! plus the versioned dispatcher ([`VersionedAuthExtension`]) that selects the
-//! matching host/linker per manifest `api-version` — the same pattern Zed uses
-//! across `wit/since_v0.1.0`, `wit/since_v0.2.0`, and newer contracts.
+//! WebAssembly Component Model host for `api-version = "0.2.x"` and
+//! `"0.3.x"` extensions, plus the versioned dispatcher
+//! ([`VersionedAuthExtension`]) that selects the matching host/linker per
+//! manifest `api-version` — the same pattern Zed uses across
+//! `wit/since_v0.1.0`, `wit/since_v0.2.0`, and `wit/since_v0.3.0`.
+//!
+//! v0.3 (`wit/since_v0.3.0`) is a strict superset of v0.2: the same kind
+//! worlds with the same exports, on a host interface that adds isolated
+//! storage, allowlisted HTTP and scoped collections. Kind hooks here get
+//! variables, logging and (when loaded from disk) storage; HTTP and
+//! collection access fail closed in kind hooks because no user
+//! allowlist/scope is supplied for those calls — they are live on the
+//! `run-action` world in `crate::v03_host`, where the application passes
+//! the user's allowlist and scoped collections explicitly.
 //!
 //! Security parity with the legacy core-WASM host (`crate::host`):
 //! - binary WASM components only (`\0asm\x0d\x00\x01\x00` header verified);
@@ -15,7 +25,7 @@
 //!   [`validate_sign_response`].
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::SystemTime;
 
@@ -25,10 +35,11 @@ use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 use crate::error::{ExtensionError, Result};
 use crate::host::{
     AuthExtension, DEFAULT_FUEL, MAX_MODULE_BYTES, REDACTED, SignRequest, SignResponse, Variables,
-    redact_sign_request, validate_sign_response,
+    redact_body, redact_collection_json, redact_sign_request, validate_sign_response,
 };
-use crate::manifest::{ApiContract, ExtensionKind, HOST_API_VERSION, Manifest};
+use crate::manifest::{ApiContract, ExtensionKind, Manifest, SUPPORTED_API_VERSIONS_LABEL};
 use crate::permission::Permission;
+use crate::storage::ExtensionStorage;
 
 /// Guest linear-memory cap for Component Model instances.
 const MAX_COMPONENT_MEMORY_BYTES: usize = 64 * 1024 * 1024;
@@ -131,6 +142,79 @@ mod component_bindings {
     });
 }
 
+// The same kind worlds on the v0.3 contract (`wit/since_v0.3.0`):
+// identical exports, superset host interface. The dispatcher macro
+// below picks the module matching the manifest `api-version`.
+mod v03_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.3.0",
+        world: "extension",
+    });
+}
+
+mod v03_dynvar_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.3.0",
+        world: "dynamic-variable-extension",
+    });
+}
+
+mod v03_codegen_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.3.0",
+        world: "codegen-extension",
+    });
+}
+
+mod v03_transform_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.3.0",
+        world: "transform-extension",
+    });
+}
+
+mod v03_importer_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.3.0",
+        world: "importer-extension",
+    });
+}
+
+mod v03_exporter_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.3.0",
+        world: "exporter-extension",
+    });
+}
+
+mod v03_integration_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.3.0",
+        world: "integration-extension",
+    });
+}
+
+mod v03_ui_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.3.0",
+        world: "ui-extension",
+    });
+}
+
+mod v03_protocol_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.3.0",
+        world: "protocol-extension",
+    });
+}
+
+mod v03_component_bindings {
+    wasmtime::component::bindgen!({
+        path: "wit/since_v0.3.0",
+        world: "component-extension",
+    });
+}
+
 macro_rules! impl_wit_host {
     ($mod_name:ident) => {
         impl $mod_name::nyawit::extensions::host::Host for ComponentHostState {
@@ -172,19 +256,205 @@ impl_wit_host!(ui_bindings);
 impl_wit_host!(protocol_bindings);
 impl_wit_host!(component_bindings);
 
+/// Host implementation for a v0.3 kind world: variables and logging
+/// exactly as v0.2, plus isolated storage when a storage root was
+/// supplied. `http-request` and the collection functions fail
+/// closed in kind hooks — no user allowlist or collection scope is
+/// supplied for a kind-hook call, and inventing one would widen
+/// what the user approved. They are live on the `run-action`
+/// world (`crate::v03_host`), where the application passes both
+/// explicitly.
+macro_rules! impl_v03_wit_host {
+    ($mod_name:ident) => {
+        impl $mod_name::nyawit::extensions::host::Host for ComponentHostState {
+            fn get_variable(&mut self, name: String) -> Option<String> {
+                if !self.variables_allowed || name.is_empty() || name.len() > 1024 {
+                    return None;
+                }
+                self.variables.get_non_secret(&name).map(str::to_owned)
+            }
+
+            fn log(
+                &mut self,
+                level: $mod_name::nyawit::extensions::host::LogLevel,
+                message: String,
+            ) {
+                use $mod_name::nyawit::extensions::host::LogLevel;
+                let label = match level {
+                    LogLevel::Trace => "trace",
+                    LogLevel::Debug => "debug",
+                    LogLevel::Info => "info",
+                    LogLevel::Warn => "warn",
+                    LogLevel::Error => "error",
+                };
+                let truncated = push_extension_log(&self.extension_id, label, &message);
+                if self.logs.len() < 64 {
+                    self.logs
+                        .push((format!("{}:{label}", self.extension_id), truncated));
+                }
+            }
+
+            fn storage_get(&mut self, key: String) -> Option<String> {
+                let root = self.storage_root.as_ref()?;
+                ExtensionStorage::open(root, &self.extension_id)
+                    .ok()?
+                    .get(&key)
+                    .map(str::to_owned)
+            }
+
+            fn storage_set(
+                &mut self,
+                key: String,
+                value: String,
+            ) -> std::result::Result<(), String> {
+                let root = self.storage_root.as_ref().ok_or_else(|| {
+                    "extension storage is not configured for this call".to_owned()
+                })?;
+                let mut storage = ExtensionStorage::open(root, &self.extension_id)
+                    .map_err(|e| e.to_string())?;
+                storage.set(key, value).map_err(|e| e.to_string())
+            }
+
+            fn storage_delete(&mut self, key: String) -> std::result::Result<bool, String> {
+                let root = self.storage_root.as_ref().ok_or_else(|| {
+                    "extension storage is not configured for this call".to_owned()
+                })?;
+                let mut storage = ExtensionStorage::open(root, &self.extension_id)
+                    .map_err(|e| e.to_string())?;
+                storage.delete(&key).map_err(|e| e.to_string())
+            }
+
+            fn http_request(
+                &mut self,
+                _req: $mod_name::nyawit::extensions::host::OutboundRequest,
+            ) -> std::result::Result<
+                $mod_name::nyawit::extensions::host::OutboundResponse,
+                String,
+            > {
+                if !self.granted_permissions.contains(&Permission::Network) {
+                    return Err("network permission is not granted".to_owned());
+                }
+                Err(
+                    "outbound HTTP is not configured for kind hooks; it is available                      on the v0.3 run-action world with a user-approved domain allowlist"
+                        .to_owned(),
+                )
+            }
+
+            fn collection_get_json(
+                &mut self,
+                _collection_id: String,
+            ) -> std::result::Result<String, String> {
+                if !self
+                    .granted_permissions
+                    .contains(&Permission::CollectionsRead)
+                {
+                    return Err("collections.read permission is not granted".to_owned());
+                }
+                Err(
+                    "scoped collection access is not configured for kind hooks; it is                      available on the v0.3 run-action world with user-scoped collections"
+                        .to_owned(),
+                )
+            }
+
+            fn collection_put_json(
+                &mut self,
+                _collection_id: String,
+                _json: String,
+            ) -> std::result::Result<(), String> {
+                if !self
+                    .granted_permissions
+                    .contains(&Permission::CollectionsWrite)
+                {
+                    return Err("collections.write permission is not granted".to_owned());
+                }
+                Err(
+                    "scoped collection access is not configured for kind hooks; it is                      available on the v0.3 run-action world with user-scoped collections"
+                        .to_owned(),
+                )
+            }
+        }
+    };
+}
+
+impl_v03_wit_host!(v03_bindings);
+impl_v03_wit_host!(v03_dynvar_bindings);
+impl_v03_wit_host!(v03_codegen_bindings);
+impl_v03_wit_host!(v03_transform_bindings);
+impl_v03_wit_host!(v03_importer_bindings);
+impl_v03_wit_host!(v03_exporter_bindings);
+impl_v03_wit_host!(v03_integration_bindings);
+impl_v03_wit_host!(v03_ui_bindings);
+impl_v03_wit_host!(v03_protocol_bindings);
+impl_v03_wit_host!(v03_component_bindings);
+
+/// Instantiate a kind world on the contract the manifest declares
+/// (`0.2.x` or `0.3.x`) and run `$body` with the typed instance.
+/// The body refers to the chosen bindings module as `$b`, so one
+/// body serves both contracts: their exports and record shapes are
+/// identical by design (v0.3 is a superset host, not a new shape).
+macro_rules! dispatch_component_world {
+    (
+        $self:ident,
+        $state:expr,
+        $m02:ident::$w02:ident,
+        $m03:ident::$w03:ident,
+        |$store:ident, $instance:ident, $b:ident| $body:block
+    ) => {{
+        let mut state = $state;
+        state.granted_permissions = $self.manifest.permissions.clone();
+        state.storage_root = $self.storage_root.clone();
+        match $self.manifest.api_contract() {
+            Some(ApiContract::V0_3Component) => {
+                use $m03 as $b;
+                let mut $store = Store::new(&$self.engine, state);
+                $store.limiter(|state| &mut state.limits);
+                $store
+                    .set_fuel($self.fuel)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+                let mut linker = Linker::new(&$self.engine);
+                $b::$w03::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)
+                    .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+                let $instance = $b::$w03::instantiate(&mut $store, &$self.component, &linker)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+                $body
+            }
+            _ => {
+                use $m02 as $b;
+                let mut $store = Store::new(&$self.engine, state);
+                $store.limiter(|state| &mut state.limits);
+                $store
+                    .set_fuel($self.fuel)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+                let mut linker = Linker::new(&$self.engine);
+                $b::$w02::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)
+                    .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+                let $instance = $b::$w02::instantiate(&mut $store, &$self.component, &linker)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+                $body
+            }
+        }
+    }};
+}
+
 struct ComponentHostState {
     extension_id: String,
     variables: Variables,
     variables_allowed: bool,
     limits: StoreLimits,
     logs: Vec<(String, String)>,
+    /// Permissions the manifest declares and the user granted
+    /// (loading already verified the grant covers the manifest);
+    /// gates the v0.3 host functions.
+    granted_permissions: Vec<Permission>,
+    /// Isolated per-extension storage root for the v0.3
+    /// `storage-*` host functions, when loaded from disk.
+    storage_root: Option<PathBuf>,
 }
 
 const MAX_LOG_ENTRIES_PER_EXT: usize = 100;
 
-type ExtLogMap = BTreeMap<String, Vec<(String, String)>>;
-
-static EXT_LOGS: LazyLock<Mutex<ExtLogMap>> = LazyLock::new(|| Mutex::new(BTreeMap::new()));
+static EXT_LOGS: LazyLock<Mutex<BTreeMap<String, Vec<(String, String)>>>> =
+    LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
 fn push_extension_log(extension_id: &str, level: &str, message: &str) -> String {
     let truncated = if message.len() > MAX_LOG_MESSAGE_BYTES {
@@ -270,8 +540,7 @@ impl dynvar_bindings::nyawit::extensions::host::Host for ComponentHostState {
         };
         if self.logs.len() < 64 {
             let truncated = message.chars().take(MAX_LOG_MESSAGE_BYTES).collect();
-            self.logs
-                .push((format!("{}:{label}", self.extension_id), truncated));
+            self.logs.push((format!("{}:{label}", self.extension_id), truncated));
         }
     }
 }
@@ -284,11 +553,7 @@ impl codegen_bindings::nyawit::extensions::host::Host for ComponentHostState {
         self.variables.get_non_secret(&name).map(str::to_owned)
     }
 
-    fn log(
-        &mut self,
-        level: codegen_bindings::nyawit::extensions::host::LogLevel,
-        message: String,
-    ) {
+    fn log(&mut self, level: codegen_bindings::nyawit::extensions::host::LogLevel, message: String) {
         use codegen_bindings::nyawit::extensions::host::LogLevel;
         let label = match level {
             LogLevel::Trace => "trace",
@@ -299,8 +564,7 @@ impl codegen_bindings::nyawit::extensions::host::Host for ComponentHostState {
         };
         if self.logs.len() < 64 {
             let truncated = message.chars().take(MAX_LOG_MESSAGE_BYTES).collect();
-            self.logs
-                .push((format!("{}:{label}", self.extension_id), truncated));
+            self.logs.push((format!("{}:{label}", self.extension_id), truncated));
         }
     }
 }
@@ -312,14 +576,20 @@ pub struct CodegenRequest {
     pub url: String,
     pub headers: BTreeMap<String, String>,
     pub body: Option<String>,
+    /// Header/query parameter names the caller knows carry a
+    /// credential under a custom name (the configured API-key
+    /// header above all); redacted whatever they are called.
+    /// Host-only: never handed to the guest.
+    pub credential_names: Vec<String>,
 }
 
-/// A compiled WebAssembly Component Model `dynamic-variable` extension (`0.2.x`).
+/// A compiled WebAssembly Component Model `dynamic-variable` extension (`0.2.x`/`0.3.x`).
 pub struct ComponentDynamicVarExtension {
     engine: Engine,
     component: Component,
     manifest: Manifest,
     fuel: u64,
+    storage_root: Option<PathBuf>,
 }
 
 impl ComponentDynamicVarExtension {
@@ -335,6 +605,7 @@ impl ComponentDynamicVarExtension {
             component,
             manifest,
             fuel: DEFAULT_FUEL,
+            storage_root: None,
         })
     }
 
@@ -348,28 +619,16 @@ impl ComponentDynamicVarExtension {
         args: &[String],
         variables: &Variables,
     ) -> Result<String> {
-        let state = new_host_state(
+        dispatch_component_world!(
+            self,
+            new_host_state(
             &self.manifest,
             variables.clone(),
             self.manifest.has_permission(Permission::VariablesRead),
-        );
-        let mut store = Store::new(&self.engine, state);
-        store.limiter(|state| &mut state.limits);
-        store
-            .set_fuel(self.fuel)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        let mut linker = Linker::new(&self.engine);
-        dynvar_bindings::DynamicVariableExtension::add_to_linker::<_, HasSelf<_>>(
-            &mut linker,
-            |state| state,
-        )
-        .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
-        let instance = dynvar_bindings::DynamicVariableExtension::instantiate(
-            &mut store,
-            &self.component,
-            &linker,
-        )
-        .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        ),
+            dynvar_bindings::DynamicVariableExtension,
+            v03_dynvar_bindings::DynamicVariableExtension,
+            |store, instance, b| {
         let value = instance
             .call_resolve_variable(&mut store, name, args)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?
@@ -380,16 +639,28 @@ impl ComponentDynamicVarExtension {
                 value.len()
             )));
         }
+        // A guest returning a `{{variable}}` placeholder would
+        // have the host substitute a value it was never allowed
+        // to read (a secret above all) into the request wherever
+        // the token sat. Fail closed instead.
+        if value.contains("{{") {
+            return Err(ExtensionError::Guest(
+                "dynamic variable output contains a {{variable}} placeholder".to_owned(),
+            ));
+        }
         Ok(value)
+            }
+        )
     }
 }
 
-/// A compiled WebAssembly Component Model `codegen` extension (`0.2.x`).
+/// A compiled WebAssembly Component Model `codegen` extension (`0.2.x`/`0.3.x`).
 pub struct ComponentCodegenExtension {
     engine: Engine,
     component: Component,
     manifest: Manifest,
     fuel: u64,
+    storage_root: Option<PathBuf>,
 }
 
 impl ComponentCodegenExtension {
@@ -405,6 +676,7 @@ impl ComponentCodegenExtension {
             component,
             manifest,
             fuel: DEFAULT_FUEL,
+            storage_root: None,
         })
     }
 
@@ -412,53 +684,33 @@ impl ComponentCodegenExtension {
         &self.manifest
     }
 
-    pub fn generate_code(
-        &self,
-        request: &CodegenRequest,
-        secret_values: &[&str],
-    ) -> Result<String> {
+    pub fn generate_code(&self, request: &CodegenRequest, secret_values: &[&str]) -> Result<String> {
         let redacted = redact_sign_request(
             &SignRequest {
                 method: request.method.clone(),
                 url: request.url.clone(),
                 headers: request.headers.clone(),
-                credential_names: Vec::new(),
+                credential_names: request.credential_names.clone(),
             },
             secret_values,
         );
-        let body = request.body.as_deref().map(|text| {
-            let mut out = text.to_owned();
-            for secret in secret_values {
-                out = crate::host::scrub_secret(&out, secret);
-            }
-            out
-        });
-        let state = new_host_state(&self.manifest, Variables::new(), false);
-        let mut store = Store::new(&self.engine, state);
-        store.limiter(|state| &mut state.limits);
-        store
-            .set_fuel(self.fuel)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        let mut linker = Linker::new(&self.engine);
-        codegen_bindings::CodegenExtension::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| {
-            state
-        })
-        .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
-        let instance =
-            codegen_bindings::CodegenExtension::instantiate(&mut store, &self.component, &linker)
-                .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        let wit_req = codegen_bindings::nyawit::extensions::host::CodegenRequest {
+        let body = request
+            .body
+            .as_deref()
+            .map(|text| redact_body(text, secret_values));
+        dispatch_component_world!(
+            self,
+            new_host_state(&self.manifest, Variables::new(), false),
+            codegen_bindings::CodegenExtension,
+            v03_codegen_bindings::CodegenExtension,
+            |store, instance, b| {
+        let wit_req = b::nyawit::extensions::host::CodegenRequest {
             method: redacted.method,
             url: redacted.url,
             headers: redacted
                 .headers
                 .into_iter()
-                .map(
-                    |(name, value)| codegen_bindings::nyawit::extensions::host::Header {
-                        name,
-                        value,
-                    },
-                )
+                .map(|(name, value)| b::nyawit::extensions::host::Header { name, value })
                 .collect(),
             body,
         };
@@ -466,6 +718,10 @@ impl ComponentCodegenExtension {
             .call_generate_code(&mut store, &wit_req)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?
             .map_err(ExtensionError::Guest)?;
+        let mut code = code;
+        for secret in secret_values {
+            code = crate::host::scrub_secret(&code, secret);
+        }
         if code.len() > MAX_CODEGEN_BYTES {
             return Err(ExtensionError::Guest(format!(
                 "codegen output is {} bytes, over the {MAX_CODEGEN_BYTES} byte limit",
@@ -473,6 +729,8 @@ impl ComponentCodegenExtension {
             )));
         }
         Ok(code)
+            }
+        )
     }
 }
 
@@ -489,10 +747,13 @@ fn compile_component(
             kind: manifest.kind,
         });
     }
-    if manifest.api_contract() != Some(ApiContract::V0_2Component) {
+    if !matches!(
+        manifest.api_contract(),
+        Some(ApiContract::V0_2Component | ApiContract::V0_3Component)
+    ) {
         return Err(ExtensionError::UnsupportedApiVersion {
             found: manifest.api_version.clone(),
-            supported: HOST_API_VERSION,
+            supported: SUPPORTED_API_VERSIONS_LABEL,
         });
     }
     for permission in &manifest.permissions {
@@ -541,19 +802,23 @@ fn new_host_state(
             .memories(2)
             .build(),
         logs: Vec::new(),
+        granted_permissions: Vec::new(),
+        storage_root: None,
     }
 }
 
-/// A compiled WebAssembly Component Model extension targeting `api-version = "0.2.x"`.
+/// A compiled WebAssembly Component Model extension targeting
+/// `api-version = "0.2.x"` or `"0.3.x"`.
 pub struct ComponentAuthExtension {
     engine: Engine,
     component: Component,
     manifest: Manifest,
     fuel: u64,
+    storage_root: Option<PathBuf>,
 }
 
 impl ComponentAuthExtension {
-    /// Load and validate a `0.2.x` Component Model extension from its manifest,
+    /// Load and validate a `0.2.x`/`0.3.x` Component Model extension from its manifest,
     /// binary component bytes, and user-granted permissions.
     pub fn from_manifest_and_component(
         manifest: Manifest,
@@ -567,10 +832,13 @@ impl ComponentAuthExtension {
                 kind: manifest.kind,
             });
         }
-        if manifest.api_contract() != Some(ApiContract::V0_2Component) {
+        if !matches!(
+            manifest.api_contract(),
+            Some(ApiContract::V0_2Component | ApiContract::V0_3Component)
+        ) {
             return Err(ExtensionError::UnsupportedApiVersion {
                 found: manifest.api_version.clone(),
-                supported: HOST_API_VERSION,
+                supported: SUPPORTED_API_VERSIONS_LABEL,
             });
         }
         manifest.require_permission(Permission::AuthSign)?;
@@ -606,6 +874,7 @@ impl ComponentAuthExtension {
             component,
             manifest,
             fuel: DEFAULT_FUEL,
+            storage_root: None,
         })
     }
 
@@ -629,7 +898,9 @@ impl ComponentAuthExtension {
         secret_values: &[&str],
     ) -> Result<SignResponse> {
         let redacted = redact_sign_request(request, secret_values);
-        let state = ComponentHostState {
+        dispatch_component_world!(
+            self,
+            ComponentHostState {
             extension_id: self.manifest.id.clone(),
             variables: variables.clone(),
             variables_allowed: self.manifest.has_permission(Permission::VariablesRead),
@@ -641,26 +912,20 @@ impl ComponentAuthExtension {
                 .memories(2)
                 .build(),
             logs: Vec::new(),
-        };
-        let mut store = Store::new(&self.engine, state);
-        store.limiter(|state| &mut state.limits);
-        store
-            .set_fuel(self.fuel)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+            granted_permissions: Vec::new(),
+            storage_root: None,
+        },
+            bindings::Extension,
+            v03_bindings::Extension,
+            |store, instance, b| {
 
-        let mut linker = Linker::new(&self.engine);
-        bindings::Extension::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)
-            .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
-        let instance = bindings::Extension::instantiate(&mut store, &self.component, &linker)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-
-        let wit_request = bindings::nyawit::extensions::host::SignRequest {
+        let wit_request = b::nyawit::extensions::host::SignRequest {
             method: redacted.method,
             url: redacted.url,
             headers: redacted
                 .headers
                 .into_iter()
-                .map(|(name, value)| bindings::nyawit::extensions::host::Header { name, value })
+                .map(|(name, value)| b::nyawit::extensions::host::Header { name, value })
                 .collect(),
         };
         let wit_result = instance
@@ -684,6 +949,8 @@ impl ComponentAuthExtension {
         let response = SignResponse { headers };
         validate_sign_response(&response)?;
         Ok(response)
+            }
+        )
     }
 }
 
@@ -694,6 +961,9 @@ pub enum VersionedAuthExtension {
     V0_1Core(AuthExtension),
     /// Modern `0.2.x` WebAssembly Component (`wit/since_v0.2.0`).
     V0_2Component(ComponentAuthExtension),
+    /// `0.3.x` WebAssembly Component (`wit/since_v0.3.0`): the same
+    /// `sign-request` world on the superset host interface.
+    V0_3Component(ComponentAuthExtension),
 }
 
 impl VersionedAuthExtension {
@@ -711,9 +981,12 @@ impl VersionedAuthExtension {
             Some(ApiContract::V0_2Component) => Ok(Self::V0_2Component(
                 ComponentAuthExtension::from_manifest_and_component(manifest, wasm, granted)?,
             )),
+            Some(ApiContract::V0_3Component) => Ok(Self::V0_3Component(
+                ComponentAuthExtension::from_manifest_and_component(manifest, wasm, granted)?,
+            )),
             None => Err(ExtensionError::UnsupportedApiVersion {
                 found: manifest.api_version.clone(),
-                supported: HOST_API_VERSION,
+                supported: SUPPORTED_API_VERSIONS_LABEL,
             }),
         }
     }
@@ -723,6 +996,7 @@ impl VersionedAuthExtension {
         match self {
             Self::V0_1Core(_) => ApiContract::V0_1Core,
             Self::V0_2Component(_) => ApiContract::V0_2Component,
+            Self::V0_3Component(_) => ApiContract::V0_3Component,
         }
     }
 
@@ -730,7 +1004,16 @@ impl VersionedAuthExtension {
     pub fn manifest(&self) -> &Manifest {
         match self {
             Self::V0_1Core(ext) => ext.manifest(),
-            Self::V0_2Component(ext) => ext.manifest(),
+            Self::V0_2Component(ext) | Self::V0_3Component(ext) => ext.manifest(),
+        }
+    }
+
+    /// Point the v0.3 storage host functions at `root` (no-op for
+    /// the legacy core host, which has no storage surface).
+    pub fn set_storage_root(&mut self, root: Option<PathBuf>) {
+        match self {
+            Self::V0_1Core(_) => {}
+            Self::V0_2Component(ext) | Self::V0_3Component(ext) => ext.storage_root = root,
         }
     }
 
@@ -743,17 +1026,18 @@ impl VersionedAuthExtension {
     ) -> Result<SignResponse> {
         match self {
             Self::V0_1Core(ext) => ext.sign_request(request, variables, secret_values),
-            Self::V0_2Component(ext) => ext.sign_request(request, variables, secret_values),
+            Self::V0_2Component(ext) | Self::V0_3Component(ext) => {
+                ext.sign_request(request, variables, secret_values)
+            }
         }
     }
 }
 
 /// Load and compile an installed `auth`-capable extension from
 /// `extensions_dir/<id>/`, dispatching automatically to the `0.1.x` core-WASM
-/// host or the `0.2.x` Component Model host based on `manifest.api-version`.
+/// host or the `0.2.x`/`0.3.x` Component Model host based on `manifest.api-version`.
 /// Refuses symlinks at the folder, manifest, or any component of `entry`, and
 /// caches compiled artifacts by `(dir, manifest mtime, wasm mtime, granted)`.
-#[allow(clippy::items_after_statements)]
 pub fn load_versioned_auth_from_dir(
     extensions_dir: &Path,
     id: &str,
@@ -835,17 +1119,14 @@ pub fn load_versioned_auth_from_dir(
 
     let mut wasm = Vec::new();
     std::fs::File::open(&walked)
-        .and_then(|file| {
-            file.take((MAX_MODULE_BYTES as u64) + 1)
-                .read_to_end(&mut wasm)
-        })
+        .and_then(|file| file.take((MAX_MODULE_BYTES as u64) + 1).read_to_end(&mut wasm))
         .map_err(|source| ExtensionError::Io {
             path: walked.clone(),
             source,
         })?;
-    let extension = Arc::new(VersionedAuthExtension::from_manifest_and_wasm(
-        manifest, &wasm, granted,
-    )?);
+    let mut extension = VersionedAuthExtension::from_manifest_and_wasm(manifest, &wasm, granted)?;
+    extension.set_storage_root(storage_root_for(extensions_dir));
+    let extension = Arc::new(extension);
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -869,12 +1150,33 @@ pub struct AssertionResult {
     pub message: Option<String>,
 }
 
-/// A compiled WebAssembly Component Model `transform` extension (`0.2.x`).
+/// A response as a guest may see it: credential headers
+/// (`Set-Cookie` above all) and credential body fields or known
+/// secret values redacted, exactly like a request.
+fn redact_response(response: &HttpResponse, secret_values: &[&str]) -> HttpResponse {
+    let redacted = redact_sign_request(
+        &SignRequest {
+            method: String::new(),
+            url: String::new(),
+            headers: response.headers.clone(),
+            credential_names: Vec::new(),
+        },
+        secret_values,
+    );
+    HttpResponse {
+        status: response.status,
+        headers: redacted.headers,
+        body: redact_body(&response.body, secret_values),
+    }
+}
+
+/// A compiled WebAssembly Component Model `transform` extension (`0.2.x`/`0.3.x`).
 pub struct ComponentTransformExtension {
     engine: Engine,
     component: Component,
     manifest: Manifest,
     fuel: u64,
+    storage_root: Option<PathBuf>,
 }
 
 impl ComponentTransformExtension {
@@ -890,43 +1192,12 @@ impl ComponentTransformExtension {
             component,
             manifest,
             fuel: DEFAULT_FUEL,
+            storage_root: None,
         })
     }
 
     pub fn manifest(&self) -> &Manifest {
         &self.manifest
-    }
-
-    fn instantiate(
-        &self,
-        variables: &Variables,
-    ) -> Result<(
-        Store<ComponentHostState>,
-        transform_bindings::TransformExtension,
-    )> {
-        let state = new_host_state(
-            &self.manifest,
-            variables.clone(),
-            self.manifest.has_permission(Permission::VariablesRead),
-        );
-        let mut store = Store::new(&self.engine, state);
-        store.limiter(|state| &mut state.limits);
-        store
-            .set_fuel(self.fuel)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        let mut linker = Linker::new(&self.engine);
-        transform_bindings::TransformExtension::add_to_linker::<_, HasSelf<_>>(
-            &mut linker,
-            |state| state,
-        )
-        .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
-        let instance = transform_bindings::TransformExtension::instantiate(
-            &mut store,
-            &self.component,
-            &linker,
-        )
-        .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        Ok((store, instance))
     }
 
     pub fn transform_request(
@@ -940,30 +1211,34 @@ impl ComponentTransformExtension {
                 method: request.method.clone(),
                 url: request.url.clone(),
                 headers: request.headers.clone(),
-                credential_names: Vec::new(),
+                credential_names: request.credential_names.clone(),
             },
             secret_values,
         );
-        let body = request.body.as_deref().map(|text| {
-            let mut out = text.to_owned();
-            for secret in secret_values {
-                out = crate::host::scrub_secret(&out, secret);
-            }
-            out
-        });
-        let (mut store, instance) = self.instantiate(variables)?;
-        let wit_req = transform_bindings::nyawit::extensions::host::CodegenRequest {
+        let body = request
+            .body
+            .as_deref()
+            .map(|text| redact_body(text, secret_values));
+        dispatch_component_world!(
+            self,
+            new_host_state(
+                &self.manifest,
+                variables.clone(),
+                self.manifest.has_permission(Permission::VariablesRead),
+            ),
+            transform_bindings::TransformExtension,
+            v03_transform_bindings::TransformExtension,
+            |store, instance, b| {
+        let wit_req = b::nyawit::extensions::host::CodegenRequest {
             method: redacted.method,
             url: redacted.url,
             headers: redacted
                 .headers
                 .into_iter()
-                .map(
-                    |(name, value)| transform_bindings::nyawit::extensions::host::Header {
-                        name,
-                        value,
-                    },
-                )
+                .map(|(name, value)| b::nyawit::extensions::host::Header {
+                    name,
+                    value,
+                })
                 .collect(),
             body,
         };
@@ -985,28 +1260,40 @@ impl ComponentTransformExtension {
             url: out.url,
             headers,
             body: out.body,
+            credential_names: Vec::new(),
         })
+            }
+        )
     }
 
     pub fn transform_response(
         &self,
         response: &HttpResponse,
         variables: &Variables,
+        secret_values: &[&str],
     ) -> Result<HttpResponse> {
-        let (mut store, instance) = self.instantiate(variables)?;
-        let wit_res = transform_bindings::nyawit::extensions::host::HttpResponse {
-            status: response.status,
-            headers: response
+        let redacted = redact_response(response, secret_values);
+        dispatch_component_world!(
+            self,
+            new_host_state(
+                &self.manifest,
+                variables.clone(),
+                self.manifest.has_permission(Permission::VariablesRead),
+            ),
+            transform_bindings::TransformExtension,
+            v03_transform_bindings::TransformExtension,
+            |store, instance, b| {
+        let wit_res = b::nyawit::extensions::host::HttpResponse {
+            status: redacted.status,
+            headers: redacted
                 .headers
                 .iter()
-                .map(
-                    |(name, value)| transform_bindings::nyawit::extensions::host::Header {
-                        name: name.clone(),
-                        value: value.clone(),
-                    },
-                )
+                .map(|(name, value)| b::nyawit::extensions::host::Header {
+                    name: name.clone(),
+                    value: value.clone(),
+                })
                 .collect(),
-            body: response.body.clone(),
+            body: redacted.body.clone(),
         };
         let out = instance
             .call_transform_response(&mut store, &wit_res)
@@ -1021,27 +1308,38 @@ impl ComponentTransformExtension {
             headers,
             body: out.body,
         })
+            }
+        )
     }
 
     pub fn validate(
         &self,
         response: &HttpResponse,
         variables: &Variables,
+        secret_values: &[&str],
     ) -> Result<Vec<AssertionResult>> {
-        let (mut store, instance) = self.instantiate(variables)?;
-        let wit_res = transform_bindings::nyawit::extensions::host::HttpResponse {
-            status: response.status,
-            headers: response
+        let redacted = redact_response(response, secret_values);
+        dispatch_component_world!(
+            self,
+            new_host_state(
+                &self.manifest,
+                variables.clone(),
+                self.manifest.has_permission(Permission::VariablesRead),
+            ),
+            transform_bindings::TransformExtension,
+            v03_transform_bindings::TransformExtension,
+            |store, instance, b| {
+        let wit_res = b::nyawit::extensions::host::HttpResponse {
+            status: redacted.status,
+            headers: redacted
                 .headers
                 .iter()
-                .map(
-                    |(name, value)| transform_bindings::nyawit::extensions::host::Header {
-                        name: name.clone(),
-                        value: value.clone(),
-                    },
-                )
+                .map(|(name, value)| b::nyawit::extensions::host::Header {
+                    name: name.clone(),
+                    value: value.clone(),
+                })
                 .collect(),
-            body: response.body.clone(),
+            body: redacted.body.clone(),
         };
         let out = instance
             .call_validate(&mut store, &wit_res)
@@ -1061,15 +1359,18 @@ impl ComponentTransformExtension {
                 message: a.message,
             })
             .collect())
+            }
+        )
     }
 }
 
-/// A compiled WebAssembly Component Model `importer` extension (`0.2.x`).
+/// A compiled WebAssembly Component Model `importer` extension (`0.2.x`/`0.3.x`).
 pub struct ComponentImporterExtension {
     engine: Engine,
     component: Component,
     manifest: Manifest,
     fuel: u64,
+    storage_root: Option<PathBuf>,
 }
 
 impl ComponentImporterExtension {
@@ -1085,6 +1386,7 @@ impl ComponentImporterExtension {
             component,
             manifest,
             fuel: DEFAULT_FUEL,
+            storage_root: None,
         })
     }
 
@@ -1099,21 +1401,12 @@ impl ComponentImporterExtension {
                 bytes.len()
             )));
         }
-        let state = new_host_state(&self.manifest, Variables::new(), false);
-        let mut store = Store::new(&self.engine, state);
-        store.limiter(|state| &mut state.limits);
-        store
-            .set_fuel(self.fuel)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        let mut linker = Linker::new(&self.engine);
-        importer_bindings::ImporterExtension::add_to_linker::<_, HasSelf<_>>(
-            &mut linker,
-            |state| state,
-        )
-        .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
-        let instance =
-            importer_bindings::ImporterExtension::instantiate(&mut store, &self.component, &linker)
-                .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        dispatch_component_world!(
+            self,
+            new_host_state(&self.manifest, Variables::new(), false),
+            importer_bindings::ImporterExtension,
+            v03_importer_bindings::ImporterExtension,
+            |store, instance, b| {
         let json = instance
             .call_import_collection(&mut store, bytes, filename)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?
@@ -1125,15 +1418,18 @@ impl ComponentImporterExtension {
             )));
         }
         Ok(json)
+            }
+        )
     }
 }
 
-/// A compiled WebAssembly Component Model `exporter` extension (`0.2.x`).
+/// A compiled WebAssembly Component Model `exporter` extension (`0.2.x`/`0.3.x`).
 pub struct ComponentExporterExtension {
     engine: Engine,
     component: Component,
     manifest: Manifest,
     fuel: u64,
+    storage_root: Option<PathBuf>,
 }
 
 impl ComponentExporterExtension {
@@ -1149,6 +1445,7 @@ impl ComponentExporterExtension {
             component,
             manifest,
             fuel: DEFAULT_FUEL,
+            storage_root: None,
         })
     }
 
@@ -1156,30 +1453,34 @@ impl ComponentExporterExtension {
         &self.manifest
     }
 
-    pub fn export_collection(&self, collection_json: &str) -> Result<Vec<u8>> {
+    /// Export `collection_json` through the guest. The JSON is
+    /// secret-redacted by the host first ([`redact_collection_json`],
+    /// the same rule `transform`/`codegen` guests get): credential
+    /// fields, secret-marked variables and every occurrence of a
+    /// value in `secret_values` reach the guest only as
+    /// `{{redacted}}`, and input that is not valid collection JSON
+    /// is refused rather than handed over raw. There is no
+    /// include-secrets switch on this path.
+    pub fn export_collection(
+        &self,
+        collection_json: &str,
+        secret_values: &[&str],
+    ) -> Result<Vec<u8>> {
         if collection_json.len() > MAX_IMPORT_EXPORT_BYTES {
             return Err(ExtensionError::Guest(format!(
                 "export input is {} bytes, over the {MAX_IMPORT_EXPORT_BYTES} byte limit",
                 collection_json.len()
             )));
         }
-        let state = new_host_state(&self.manifest, Variables::new(), false);
-        let mut store = Store::new(&self.engine, state);
-        store.limiter(|state| &mut state.limits);
-        store
-            .set_fuel(self.fuel)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        let mut linker = Linker::new(&self.engine);
-        exporter_bindings::ExporterExtension::add_to_linker::<_, HasSelf<_>>(
-            &mut linker,
-            |state| state,
-        )
-        .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
-        let instance =
-            exporter_bindings::ExporterExtension::instantiate(&mut store, &self.component, &linker)
-                .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let redacted = redact_collection_json(collection_json, secret_values)?;
+        dispatch_component_world!(
+            self,
+            new_host_state(&self.manifest, Variables::new(), false),
+            exporter_bindings::ExporterExtension,
+            v03_exporter_bindings::ExporterExtension,
+            |store, instance, b| {
         let bytes = instance
-            .call_export_collection(&mut store, collection_json)
+            .call_export_collection(&mut store, &redacted)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?
             .map_err(ExtensionError::Guest)?;
         if bytes.len() > MAX_IMPORT_EXPORT_BYTES {
@@ -1188,7 +1489,22 @@ impl ComponentExporterExtension {
                 bytes.len()
             )));
         }
+        // The guest only ever saw the redacted form, so a known
+        // secret in its output means it reconstructed one; refuse
+        // the export rather than write it to disk.
+        for secret in secret_values.iter().filter(|secret| !secret.is_empty()) {
+            if bytes
+                .windows(secret.len())
+                .any(|window| window == secret.as_bytes())
+            {
+                return Err(ExtensionError::Guest(
+                    "exporter output contains a secret value; refusing the export".to_owned(),
+                ));
+            }
+        }
         Ok(bytes)
+            }
+        )
     }
 }
 
@@ -1230,7 +1546,6 @@ pub struct UiTree {
 /// Validate a declarative UI tree: bounds-check `root` and every child index,
 /// cap node count (`MAX_UI_NODES`) and depth (`MAX_UI_DEPTH`), reject cycles,
 /// and accept only known widget kinds.
-#[allow(clippy::items_after_statements)]
 pub fn validate_ui_tree(tree: &UiTree) -> Result<()> {
     if tree.nodes.is_empty() {
         return Err(ExtensionError::Guest("ui tree has no nodes".to_owned()));
@@ -1300,12 +1615,13 @@ pub struct UiEvent {
     pub payload: Option<String>,
 }
 
-/// A compiled WebAssembly Component Model `integration` extension (`0.2.x`).
+/// A compiled WebAssembly Component Model `integration` extension (`0.2.x`/`0.3.x`).
 pub struct ComponentIntegrationExtension {
     engine: Engine,
     component: Component,
     manifest: Manifest,
     fuel: u64,
+    storage_root: Option<PathBuf>,
 }
 
 impl ComponentIntegrationExtension {
@@ -1321,6 +1637,7 @@ impl ComponentIntegrationExtension {
             component,
             manifest,
             fuel: DEFAULT_FUEL,
+            storage_root: None,
         })
     }
 
@@ -1329,29 +1646,17 @@ impl ComponentIntegrationExtension {
     }
 
     pub fn on_run_finished(&self, summary: &RunSummary, variables: &Variables) -> Result<()> {
-        let state = new_host_state(
+        dispatch_component_world!(
+            self,
+            new_host_state(
             &self.manifest,
             variables.clone(),
             self.manifest.has_permission(Permission::VariablesRead),
-        );
-        let mut store = Store::new(&self.engine, state);
-        store.limiter(|state| &mut state.limits);
-        store
-            .set_fuel(self.fuel)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        let mut linker = Linker::new(&self.engine);
-        integration_bindings::IntegrationExtension::add_to_linker::<_, HasSelf<_>>(
-            &mut linker,
-            |state| state,
-        )
-        .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
-        let instance = integration_bindings::IntegrationExtension::instantiate(
-            &mut store,
-            &self.component,
-            &linker,
-        )
-        .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        let wit_summary = integration_bindings::nyawit::extensions::host::RunSummary {
+        ),
+            integration_bindings::IntegrationExtension,
+            v03_integration_bindings::IntegrationExtension,
+            |store, instance, b| {
+        let wit_summary = b::nyawit::extensions::host::RunSummary {
             collection_name: summary.collection_name.clone(),
             total: summary.total,
             passed: summary.passed,
@@ -1363,15 +1668,43 @@ impl ComponentIntegrationExtension {
             .call_on_run_finished(&mut store, &wit_summary)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?
             .map_err(ExtensionError::Guest)
+            }
+        )
     }
 }
 
-/// A compiled WebAssembly Component Model `ui` extension (`0.2.x`).
+/// Convert a guest UI tree (either contract's bindings type; the
+/// record shapes are identical) into the host [`UiTree`].
+macro_rules! convert_tree {
+    ($raw:expr, $b:ident) => {{
+        let raw = $raw;
+        UiTree {
+            root: raw.root,
+            nodes: raw
+                .nodes
+                .into_iter()
+                .map(|n| UiNode {
+                    kind: n.kind,
+                    text: n.text,
+                    action_id: n.action_id,
+                    direction: match n.direction {
+                        $b::nyawit::extensions::host::UiDirection::Row => UiDirection::Row,
+                        $b::nyawit::extensions::host::UiDirection::Column => UiDirection::Column,
+                    },
+                    children: n.children,
+                })
+                .collect(),
+        }
+    }};
+}
+
+/// A compiled WebAssembly Component Model `ui` extension (`0.2.x`/`0.3.x`).
 pub struct ComponentUiExtension {
     engine: Engine,
     component: Component,
     manifest: Manifest,
     fuel: u64,
+    storage_root: Option<PathBuf>,
 }
 
 impl ComponentUiExtension {
@@ -1380,12 +1713,14 @@ impl ComponentUiExtension {
         wasm: &[u8],
         granted: &[Permission],
     ) -> Result<Self> {
-        let (engine, component) = compile_component(&manifest, wasm, granted, ExtensionKind::Ui)?;
+        let (engine, component) =
+            compile_component(&manifest, wasm, granted, ExtensionKind::Ui)?;
         Ok(Self {
             engine,
             component,
             manifest,
             fuel: DEFAULT_FUEL,
+            storage_root: None,
         })
     }
 
@@ -1393,42 +1728,40 @@ impl ComponentUiExtension {
         &self.manifest
     }
 
-    fn instantiate(
-        &self,
-        variables: &Variables,
-    ) -> Result<(Store<ComponentHostState>, ui_bindings::UiExtension)> {
-        let state = new_host_state(
-            &self.manifest,
-            variables.clone(),
-            self.manifest.has_permission(Permission::VariablesRead),
-        );
-        let mut store = Store::new(&self.engine, state);
-        store.limiter(|state| &mut state.limits);
-        store
-            .set_fuel(self.fuel)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        let mut linker = Linker::new(&self.engine);
-        ui_bindings::UiExtension::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)
-            .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
-        let instance = ui_bindings::UiExtension::instantiate(&mut store, &self.component, &linker)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        Ok((store, instance))
-    }
-
     pub fn render_view(&self, view_id: &str, variables: &Variables) -> Result<UiTree> {
-        let (mut store, instance) = self.instantiate(variables)?;
+        dispatch_component_world!(
+            self,
+            new_host_state(
+                &self.manifest,
+                variables.clone(),
+                self.manifest.has_permission(Permission::VariablesRead),
+            ),
+            ui_bindings::UiExtension,
+            v03_ui_bindings::UiExtension,
+            |store, instance, b| {
         let wit_tree = instance
             .call_render_view(&mut store, view_id)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?
             .map_err(ExtensionError::Guest)?;
-        let tree = convert_wit_tree(wit_tree);
+        let tree = convert_tree!(wit_tree, b);
         validate_ui_tree(&tree)?;
         Ok(tree)
+            }
+        )
     }
 
     pub fn on_ui_event(&self, event: &UiEvent, variables: &Variables) -> Result<Option<UiTree>> {
-        let (mut store, instance) = self.instantiate(variables)?;
-        let wit_event = ui_bindings::nyawit::extensions::host::UiEvent {
+        dispatch_component_world!(
+            self,
+            new_host_state(
+                &self.manifest,
+                variables.clone(),
+                self.manifest.has_permission(Permission::VariablesRead),
+            ),
+            ui_bindings::UiExtension,
+            v03_ui_bindings::UiExtension,
+            |store, instance, b| {
+        let wit_event = b::nyawit::extensions::host::UiEvent {
             view_id: event.view_id.clone(),
             action_id: event.action_id.clone(),
             payload: event.payload.clone(),
@@ -1439,35 +1772,17 @@ impl ComponentUiExtension {
             .map_err(ExtensionError::Guest)?;
         match wit_tree {
             Some(raw) => {
-                let tree = convert_wit_tree(raw);
+                let tree = convert_tree!(raw, b);
                 validate_ui_tree(&tree)?;
                 Ok(Some(tree))
             }
             None => Ok(None),
         }
+            }
+        )
     }
 }
 
-fn convert_wit_tree(wit_tree: ui_bindings::nyawit::extensions::host::UiTree) -> UiTree {
-    use ui_bindings::nyawit::extensions::host::UiDirection as WitDir;
-    UiTree {
-        root: wit_tree.root,
-        nodes: wit_tree
-            .nodes
-            .into_iter()
-            .map(|n| UiNode {
-                kind: n.kind,
-                text: n.text,
-                action_id: n.action_id,
-                direction: match n.direction {
-                    WitDir::Row => UiDirection::Row,
-                    WitDir::Column => UiDirection::Column,
-                },
-                children: n.children,
-            })
-            .collect(),
-    }
-}
 
 /// Request handed to a custom `protocol` extension.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1476,14 +1791,18 @@ pub struct ProtocolRequest {
     pub url: String,
     pub headers: BTreeMap<String, String>,
     pub body: Option<String>,
+    /// Custom credential header/query names to redact, as on
+    /// [`CodegenRequest::credential_names`]. Host-only.
+    pub credential_names: Vec<String>,
 }
 
-/// A compiled WebAssembly Component Model `protocol` extension (`0.2.x`).
+/// A compiled WebAssembly Component Model `protocol` extension (`0.2.x`/`0.3.x`).
 pub struct ComponentProtocolExtension {
     engine: Engine,
     component: Component,
     manifest: Manifest,
     fuel: u64,
+    storage_root: Option<PathBuf>,
 }
 
 impl ComponentProtocolExtension {
@@ -1499,6 +1818,7 @@ impl ComponentProtocolExtension {
             component,
             manifest,
             fuel: DEFAULT_FUEL,
+            storage_root: None,
         })
     }
 
@@ -1517,48 +1837,34 @@ impl ComponentProtocolExtension {
                 method: request.scheme.clone(),
                 url: request.url.clone(),
                 headers: request.headers.clone(),
-                credential_names: Vec::new(),
+                credential_names: request.credential_names.clone(),
             },
             secret_values,
         );
-        let body = request.body.as_deref().map(|text| {
-            let mut out = text.to_owned();
-            for secret in secret_values {
-                out = crate::host::scrub_secret(&out, secret);
-            }
-            out
-        });
-        let state = new_host_state(
+        let body = request
+            .body
+            .as_deref()
+            .map(|text| redact_body(text, secret_values));
+        dispatch_component_world!(
+            self,
+            new_host_state(
             &self.manifest,
             variables.clone(),
             self.manifest.has_permission(Permission::VariablesRead),
-        );
-        let mut store = Store::new(&self.engine, state);
-        store.limiter(|state| &mut state.limits);
-        store
-            .set_fuel(self.fuel)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        let mut linker = Linker::new(&self.engine);
-        protocol_bindings::ProtocolExtension::add_to_linker::<_, HasSelf<_>>(
-            &mut linker,
-            |state| state,
-        )
-        .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
-        let instance =
-            protocol_bindings::ProtocolExtension::instantiate(&mut store, &self.component, &linker)
-                .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        let wit_req = protocol_bindings::nyawit::extensions::host::ProtocolRequest {
+        ),
+            protocol_bindings::ProtocolExtension,
+            v03_protocol_bindings::ProtocolExtension,
+            |store, instance, b| {
+        let wit_req = b::nyawit::extensions::host::ProtocolRequest {
             scheme: redacted.method,
             url: redacted.url,
             headers: redacted
                 .headers
                 .into_iter()
-                .map(
-                    |(name, value)| protocol_bindings::nyawit::extensions::host::Header {
-                        name,
-                        value,
-                    },
-                )
+                .map(|(name, value)| b::nyawit::extensions::host::Header {
+                    name,
+                    value,
+                })
                 .collect(),
             body,
         };
@@ -1575,15 +1881,18 @@ impl ComponentProtocolExtension {
             headers,
             body: out.body,
         })
+            }
+        )
     }
 }
 
-/// A compiled WebAssembly Component Model `component` extension (`0.2.x`).
+/// A compiled WebAssembly Component Model `component` extension (`0.2.x`/`0.3.x`).
 pub struct ComponentCustomExtension {
     engine: Engine,
     component: Component,
     manifest: Manifest,
     fuel: u64,
+    storage_root: Option<PathBuf>,
 }
 
 impl ComponentCustomExtension {
@@ -1599,6 +1908,7 @@ impl ComponentCustomExtension {
             component,
             manifest,
             fuel: DEFAULT_FUEL,
+            storage_root: None,
         })
     }
 
@@ -1606,47 +1916,32 @@ impl ComponentCustomExtension {
         &self.manifest
     }
 
-    fn instantiate(
-        &self,
-    ) -> Result<(
-        Store<ComponentHostState>,
-        component_bindings::ComponentExtension,
-    )> {
-        let state = new_host_state(&self.manifest, Variables::new(), false);
-        let mut store = Store::new(&self.engine, state);
-        store.limiter(|state| &mut state.limits);
-        store
-            .set_fuel(self.fuel)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        let mut linker = Linker::new(&self.engine);
-        component_bindings::ComponentExtension::add_to_linker::<_, HasSelf<_>>(
-            &mut linker,
-            |state| state,
-        )
-        .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
-        let instance = component_bindings::ComponentExtension::instantiate(
-            &mut store,
-            &self.component,
-            &linker,
-        )
-        .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        Ok((store, instance))
-    }
-
     pub fn render_component(&self, component_id: &str, props_json: &str) -> Result<UiTree> {
-        let (mut store, instance) = self.instantiate()?;
+        dispatch_component_world!(
+            self,
+            new_host_state(&self.manifest, Variables::new(), false),
+            component_bindings::ComponentExtension,
+            v03_component_bindings::ComponentExtension,
+            |store, instance, b| {
         let raw = instance
             .call_render_component(&mut store, component_id, props_json)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?
             .map_err(ExtensionError::Guest)?;
-        let tree = convert_component_tree(raw);
+        let tree = convert_tree!(raw, b);
         validate_ui_tree(&tree)?;
         Ok(tree)
+            }
+        )
     }
 
     pub fn on_component_event(&self, event: &UiEvent) -> Result<Option<UiTree>> {
-        let (mut store, instance) = self.instantiate()?;
-        let wit_event = component_bindings::nyawit::extensions::host::UiEvent {
+        dispatch_component_world!(
+            self,
+            new_host_state(&self.manifest, Variables::new(), false),
+            component_bindings::ComponentExtension,
+            v03_component_bindings::ComponentExtension,
+            |store, instance, b| {
+        let wit_event = b::nyawit::extensions::host::UiEvent {
             view_id: event.view_id.clone(),
             action_id: event.action_id.clone(),
             payload: event.payload.clone(),
@@ -1657,149 +1952,160 @@ impl ComponentCustomExtension {
             .map_err(ExtensionError::Guest)?;
         match raw {
             Some(tree) => {
-                let converted = convert_component_tree(tree);
+                let converted = convert_tree!(tree, b);
                 validate_ui_tree(&converted)?;
                 Ok(Some(converted))
             }
             None => Ok(None),
         }
+            }
+        )
     }
 }
 
-fn convert_component_tree(raw: component_bindings::nyawit::extensions::host::UiTree) -> UiTree {
-    use component_bindings::nyawit::extensions::host::UiDirection as WitDir;
-    UiTree {
-        root: raw.root,
-        nodes: raw
-            .nodes
-            .into_iter()
-            .map(|n| UiNode {
-                kind: n.kind,
-                text: n.text,
-                action_id: n.action_id,
-                direction: match n.direction {
-                    WitDir::Row => UiDirection::Row,
-                    WitDir::Column => UiDirection::Column,
-                },
-                children: n.children,
-            })
-            .collect(),
-    }
+
+/// Isolated per-extension storage root for a component loaded
+/// from `extensions_dir`: the sibling `extension-storage` folder
+/// (the same layout the application uses for the v0.3
+/// `run-action` world), so a guest's storage is the same store
+/// whichever surface it is reached through.
+pub(crate) fn storage_root_for(extensions_dir: &Path) -> Option<PathBuf> {
+    extensions_dir
+        .parent()
+        .map(|parent| parent.join("extension-storage"))
 }
 
-/// Load a validated `0.2.x` `protocol` component from disk.
+/// Load a validated `0.2.x`/`0.3.x` `protocol` component from disk.
 pub fn load_protocol_from_dir(
     extensions_dir: &Path,
     id: &str,
     granted: &[Permission],
 ) -> Result<Arc<ComponentProtocolExtension>> {
     let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Protocol)?;
-    Ok(Arc::new(
-        ComponentProtocolExtension::from_manifest_and_component(manifest, &wasm, granted)?,
-    ))
+    let mut extension = ComponentProtocolExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    extension.storage_root = storage_root_for(extensions_dir);
+    Ok(Arc::new(extension))
 }
 
-/// Load a validated `0.2.x` `component` extension from disk.
+/// Load a validated `0.2.x`/`0.3.x` `component` extension from disk.
 pub fn load_component_from_dir(
     extensions_dir: &Path,
     id: &str,
     granted: &[Permission],
 ) -> Result<Arc<ComponentCustomExtension>> {
     let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Component)?;
-    Ok(Arc::new(
-        ComponentCustomExtension::from_manifest_and_component(manifest, &wasm, granted)?,
-    ))
+    let mut extension = ComponentCustomExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    extension.storage_root = storage_root_for(extensions_dir);
+    Ok(Arc::new(extension))
 }
 
-/// Load a validated `0.2.x` `integration` component from disk.
+/// Load a validated `0.2.x`/`0.3.x` `integration` component from disk.
 pub fn load_integration_from_dir(
     extensions_dir: &Path,
     id: &str,
     granted: &[Permission],
 ) -> Result<Arc<ComponentIntegrationExtension>> {
     let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Integration)?;
-    Ok(Arc::new(
-        ComponentIntegrationExtension::from_manifest_and_component(manifest, &wasm, granted)?,
-    ))
+    let mut extension = ComponentIntegrationExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    extension.storage_root = storage_root_for(extensions_dir);
+    Ok(Arc::new(extension))
 }
 
-/// Load a validated `0.2.x` `ui` component from disk.
+/// Load a validated `0.2.x`/`0.3.x` `ui` component from disk.
 pub fn load_ui_from_dir(
     extensions_dir: &Path,
     id: &str,
     granted: &[Permission],
 ) -> Result<Arc<ComponentUiExtension>> {
     let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Ui)?;
-    Ok(Arc::new(ComponentUiExtension::from_manifest_and_component(
-        manifest, &wasm, granted,
-    )?))
+    let mut extension = ComponentUiExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    extension.storage_root = storage_root_for(extensions_dir);
+    Ok(Arc::new(extension))
 }
 
-/// Load a validated `0.2.x` `transform` component from disk.
+/// Load a validated `0.2.x`/`0.3.x` `transform` component from disk.
 pub fn load_transform_from_dir(
     extensions_dir: &Path,
     id: &str,
     granted: &[Permission],
 ) -> Result<Arc<ComponentTransformExtension>> {
     let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Transform)?;
-    Ok(Arc::new(
-        ComponentTransformExtension::from_manifest_and_component(manifest, &wasm, granted)?,
-    ))
+    let mut extension = ComponentTransformExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    extension.storage_root = storage_root_for(extensions_dir);
+    Ok(Arc::new(extension))
 }
 
-/// Load a validated `0.2.x` `importer` component from disk.
+/// Load a validated `0.2.x`/`0.3.x` `importer` component from disk.
 pub fn load_importer_from_dir(
     extensions_dir: &Path,
     id: &str,
     granted: &[Permission],
 ) -> Result<Arc<ComponentImporterExtension>> {
     let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Importer)?;
-    Ok(Arc::new(
-        ComponentImporterExtension::from_manifest_and_component(manifest, &wasm, granted)?,
-    ))
+    let mut extension = ComponentImporterExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    extension.storage_root = storage_root_for(extensions_dir);
+    Ok(Arc::new(extension))
 }
 
-/// Load a validated `0.2.x` `exporter` component from disk.
+/// Load a validated `0.2.x`/`0.3.x` `exporter` component from disk.
 pub fn load_exporter_from_dir(
     extensions_dir: &Path,
     id: &str,
     granted: &[Permission],
 ) -> Result<Arc<ComponentExporterExtension>> {
     let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Exporter)?;
-    Ok(Arc::new(
-        ComponentExporterExtension::from_manifest_and_component(manifest, &wasm, granted)?,
-    ))
+    let mut extension = ComponentExporterExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    extension.storage_root = storage_root_for(extensions_dir);
+    Ok(Arc::new(extension))
 }
 
-/// Load a validated `0.2.x` `dynamic-variable` component from disk.
+/// Load a validated `0.2.x`/`0.3.x` `dynamic-variable` component from disk.
 pub fn load_dynamic_var_from_dir(
     extensions_dir: &Path,
     id: &str,
     granted: &[Permission],
 ) -> Result<Arc<ComponentDynamicVarExtension>> {
-    let (manifest, wasm) =
-        read_capability_wasm(extensions_dir, id, ExtensionKind::DynamicVariable)?;
-    Ok(Arc::new(
-        ComponentDynamicVarExtension::from_manifest_and_component(manifest, &wasm, granted)?,
-    ))
+    let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::DynamicVariable)?;
+    let mut extension = ComponentDynamicVarExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    extension.storage_root = storage_root_for(extensions_dir);
+    Ok(Arc::new(extension))
 }
 
-/// Load a validated `0.2.x` `codegen` component from disk.
+/// Load a validated `0.2.x`/`0.3.x` `codegen` component from disk.
 pub fn load_codegen_from_dir(
     extensions_dir: &Path,
     id: &str,
     granted: &[Permission],
 ) -> Result<Arc<ComponentCodegenExtension>> {
     let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Codegen)?;
-    Ok(Arc::new(
-        ComponentCodegenExtension::from_manifest_and_component(manifest, &wasm, granted)?,
-    ))
+    let mut extension = ComponentCodegenExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    extension.storage_root = storage_root_for(extensions_dir);
+    Ok(Arc::new(extension))
 }
 
 fn read_capability_wasm(
     extensions_dir: &Path,
     id: &str,
     required_capability: ExtensionKind,
+) -> Result<(Manifest, Vec<u8>)> {
+    let (manifest, wasm) = read_extension_wasm(extensions_dir, id)?;
+    if !manifest.has_capability(required_capability) {
+        return Err(ExtensionError::WrongKind {
+            id: manifest.id,
+            kind: manifest.kind,
+        });
+    }
+    Ok((manifest, wasm))
+}
+
+/// Read an installed extension's manifest and entry WASM from
+/// `extensions_dir/<id>/`, refusing symlinks at the folder,
+/// manifest, or any component of `entry`. Shared by the kind
+/// loaders above and the v0.3 `run-action` loader
+/// (`crate::v03_host::load_v03_from_dir`).
+pub(crate) fn read_extension_wasm(
+    extensions_dir: &Path,
+    id: &str,
 ) -> Result<(Manifest, Vec<u8>)> {
     use std::io::Read as _;
 
@@ -1825,12 +2131,6 @@ fn read_capability_wasm(
             manifest.id
         )));
     }
-    if !manifest.has_capability(required_capability) {
-        return Err(ExtensionError::WrongKind {
-            id: manifest.id,
-            kind: manifest.kind,
-        });
-    }
     let entry = manifest
         .entry
         .clone()
@@ -1849,10 +2149,7 @@ fn read_capability_wasm(
     }
     let mut wasm = Vec::new();
     std::fs::File::open(&walked)
-        .and_then(|file| {
-            file.take((MAX_MODULE_BYTES as u64) + 1)
-                .read_to_end(&mut wasm)
-        })
+        .and_then(|file| file.take((MAX_MODULE_BYTES as u64) + 1).read_to_end(&mut wasm))
         .map_err(|source| ExtensionError::Io {
             path: walked,
             source,
@@ -1982,7 +2279,7 @@ snippets = "snippets/api.json"
             text: None,
             action_id: None,
             direction: UiDirection::Column,
-            children: (1..=u32::try_from(kinds.len()).unwrap()).collect(),
+            children: (1..=kinds.len() as u32).collect(),
         }];
         for kind in kinds {
             nodes.push(UiNode {

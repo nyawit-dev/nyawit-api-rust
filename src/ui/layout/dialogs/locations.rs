@@ -322,7 +322,7 @@ fn folders<'a>(
         let checked = picker.checked == Some(group.id.as_str());
         list = list.push(location(
             t,
-            &group.name,
+            group.label(),
             depth,
             checked,
             (picker.pick)(group.id.clone()),

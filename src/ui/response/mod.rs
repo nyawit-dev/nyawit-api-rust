@@ -26,6 +26,9 @@ pub fn pane<'a>(
     open_menu: Option<MenuId>,
     t: &'a Tokens,
 ) -> Element<'a, Message> {
+    if tab.is_sse() {
+        return sse_summary(tab, t);
+    }
     if tab.is_loading {
         return states::loading(tab, t);
     }
@@ -91,5 +94,167 @@ pub fn pane<'a>(
     ]
     .height(iced::Length::Fill)
     .width(iced::Length::Fill)
+    .into()
+}
+
+/// Summary card shown in the response pane for SSE tabs so the pane is
+/// informative instead of an empty HTTP placeholder.
+fn sse_summary<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Message> {
+    use iced::widget::{Space, row, text};
+    use iced::{Alignment, Background, Border, Length};
+
+    let sse = &tab.sse;
+    let (status_label, status_color) = if sse.connected {
+        ("Connected", t.status.success)
+    } else if sse.connecting && sse.reconnect_count > 0 {
+        ("Reconnecting", t.status.warning)
+    } else if sse.connecting {
+        ("Connecting", t.accent_text)
+    } else if sse.error.is_some() {
+        ("Error", t.error_fill)
+    } else {
+        ("Disconnected", t.text_muted)
+    };
+    let elapsed = sse.connected_at.map_or_else(
+        || "—".to_owned(),
+        |started| {
+            let secs = started.elapsed().as_secs();
+            if secs >= 60 {
+                format!("{}m {}s", secs / 60, secs % 60)
+            } else {
+                format!("{secs}s")
+            }
+        },
+    );
+    let last_event = sse
+        .events
+        .newest_with_time(1)
+        .next()
+        .map(|(_, ev, ts)| (ev.event.clone(), ts.to_owned(), ev.data.clone()));
+
+    let stat_row = |label: &'static str, value: String| -> Element<'a, Message> {
+        row![
+            text(label)
+                .size(crate::ui::theme::TEXT_SM)
+                .color(t.text_muted)
+                .width(Length::Fixed(140.0)),
+            text(value)
+                .size(crate::ui::theme::TEXT_SM)
+                .font(crate::ui::theme::MONO)
+                .color(t.text),
+        ]
+        .align_y(Alignment::Center)
+        .into()
+    };
+
+    let mut card = column![
+        row![
+            text("SSE Stream Summary")
+                .size(crate::ui::theme::TEXT_MD)
+                .font(crate::ui::theme::UI_FONT_MEDIUM)
+                .color(t.text),
+            Space::new().width(Length::Fill),
+            container(
+                text(status_label)
+                    .size(crate::ui::theme::TEXT_CAPTION)
+                    .font(crate::ui::theme::UI_FONT_MEDIUM)
+                    .color(status_color),
+            )
+            .padding([2, 8])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(iced::Color {
+                    a: 0.14,
+                    ..status_color
+                })),
+                border: Border {
+                    color: iced::Color {
+                        a: 0.4,
+                        ..status_color
+                    },
+                    width: 1.0,
+                    radius: 999.0.into(),
+                },
+                ..Default::default()
+            }),
+        ]
+        .align_y(Alignment::Center),
+        crate::ui::components::hairline(t),
+        stat_row("Events received", sse.events.len().to_string()),
+        stat_row(
+            "Payload received",
+            nyawit_core::text::human_size(sse.bytes_received),
+        ),
+        stat_row("Reconnect attempts", sse.reconnect_count.to_string()),
+        stat_row("Stream duration", elapsed),
+        stat_row(
+            "Last event time",
+            sse.last_event_at.clone().unwrap_or_else(|| "—".to_owned()),
+        ),
+    ]
+    .spacing(crate::ui::theme::SPACE_MD);
+
+    if let Some((ev_type, ts, data)) = last_event {
+        let preview = nyawit_core::text::head_capped(&data, 240);
+        card = card
+            .push(crate::ui::components::hairline(t))
+            .push(
+                text(format!("Latest event: {ev_type} ({ts})"))
+                    .size(crate::ui::theme::TEXT_CAPTION)
+                    .color(t.text_muted),
+            )
+            .push(
+                container(
+                    text(preview.to_owned())
+                        .size(crate::ui::theme::TEXT_SM)
+                        .font(crate::ui::theme::MONO)
+                        .color(t.text),
+                )
+                .width(Length::Fill)
+                .padding([8, 10])
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(t.surface)),
+                    border: Border {
+                        color: t.border,
+                        width: 1.0,
+                        radius: 6.0.into(),
+                    },
+                    ..Default::default()
+                }),
+            );
+    }
+    if let Some(error) = &sse.error {
+        card = card.push(
+            container(
+                text(error.clone())
+                    .size(crate::ui::theme::TEXT_SM)
+                    .color(t.error_fill),
+            )
+            .width(Length::Fill)
+            .padding([8, 10])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(t.error_soft)),
+                border: Border {
+                    color: iced::Color {
+                        a: 0.45,
+                        ..t.error_fill
+                    },
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                ..Default::default()
+            }),
+        );
+    }
+
+    container(
+        container(card)
+            .max_width(560.0)
+            .width(Length::Fill)
+            .padding(crate::ui::theme::SPACE_XL)
+            .style(move |_| crate::ui::components::card::style(t)),
+    )
+    .padding(crate::ui::theme::SPACE_2XL)
+    .width(Length::Fill)
+    .height(Length::Fill)
     .into()
 }

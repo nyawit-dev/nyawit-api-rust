@@ -11,7 +11,117 @@ use std::sync::Arc;
 
 pub use nyawit_http::grpc::{
     GrpcMethod, GrpcOptions, GrpcSchema, GrpcService, GrpcStreamEvent, GrpcStreamHandle,
+    GrpcUnaryResponse,
 };
+
+/// Classify a raw gRPC error string into a clear category so users can tell
+/// connection, proxy, TLS, reflection, and timeout failures apart at a glance.
+pub fn classify_error(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    let trimmed = raw.trim();
+    if lower.starts_with("proxy error:")
+        || lower.starts_with("tls error:")
+        || lower.starts_with("timeout:")
+        || lower.starts_with("reflection error:")
+        || lower.starts_with("connection failed:")
+    {
+        return trimmed.to_owned();
+    }
+    let category = if lower.contains("proxy") || lower.contains("407") || lower.contains("tunnel") {
+        Some("Proxy error")
+    } else if lower.contains("tls")
+        || lower.contains("ssl")
+        || lower.contains("certificate")
+        || lower.contains("handshake")
+        || lower.contains("webpki")
+        || lower.contains("unknown issuer")
+        || lower.contains("self-signed")
+        || lower.contains("x509")
+        || lower.contains("bad signature")
+    {
+        Some("TLS error")
+    } else if lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("deadline exceeded")
+        || lower.contains("deadline_exceeded")
+    {
+        Some("Timeout")
+    } else if lower.contains("reflection")
+        || lower.contains("unimplemented")
+        || lower.contains("unknown service")
+    {
+        Some("Reflection error")
+    } else if lower.contains("connection refused")
+        || lower.contains("failed to lookup")
+        || lower.contains("dns")
+        || lower.contains("network unreachable")
+        || lower.contains("host unreachable")
+        || lower.contains("broken pipe")
+        || lower.contains("reset by peer")
+        || lower.contains("connect error")
+        || lower.contains("transport error")
+        || lower.contains("not ready")
+    {
+        Some("Connection failed")
+    } else {
+        None
+    };
+    match category {
+        Some(cat) => format!("{cat}: {trimmed}"),
+        None => trimmed.to_owned(),
+    }
+}
+
+/// Extract a short gRPC status code label from an error message when present.
+pub fn extract_status(raw: &str) -> Option<String> {
+    let lower = raw.to_ascii_lowercase();
+    for (needle, label) in [
+        ("deadline_exceeded", "4 DEADLINE_EXCEEDED"),
+        ("deadline exceeded", "4 DEADLINE_EXCEEDED"),
+        ("unauthenticated", "16 UNAUTHENTICATED"),
+        ("permission_denied", "7 PERMISSION_DENIED"),
+        ("permission denied", "7 PERMISSION_DENIED"),
+        ("invalid_argument", "3 INVALID_ARGUMENT"),
+        ("invalid argument", "3 INVALID_ARGUMENT"),
+        ("not_found", "5 NOT_FOUND"),
+        ("not found", "5 NOT_FOUND"),
+        ("already_exists", "6 ALREADY_EXISTS"),
+        ("already exists", "6 ALREADY_EXISTS"),
+        ("resource_exhausted", "8 RESOURCE_EXHAUSTED"),
+        ("unimplemented", "12 UNIMPLEMENTED"),
+        ("unavailable", "14 UNAVAILABLE"),
+        ("cancelled", "1 CANCELLED"),
+        ("canceled", "1 CANCELLED"),
+        ("internal", "13 INTERNAL"),
+    ] {
+        if lower.contains(needle) {
+            return Some(label.to_owned());
+        }
+    }
+    None
+}
+
+/// Live JSON validation for the gRPC request editor. Returns a concise error
+/// message while the user is typing invalid JSON; `None` when valid.
+pub fn validate_request_json(text: &str, streaming: bool) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if streaming {
+        return request_messages(trimmed).err();
+    }
+    match serde_json::from_str::<serde_json::Value>(trimmed) {
+        Ok(serde_json::Value::Object(_)) => None,
+        Ok(_) => Some("Request JSON must be an object ({ ... })".to_owned()),
+        Err(err) => Some(format!(
+            "Invalid JSON at line {}, column {}: {}",
+            err.line(),
+            err.column(),
+            err
+        )),
+    }
+}
 
 /// The endpoint and TLS flag for `url`: `grpcs://` strips to its host[:port]
 /// with TLS on, `grpc://` with TLS off (case-insensitively, leading spaces
@@ -122,7 +232,60 @@ pub fn discover_proto(
 }
 
 /// Calls the unary `service`/`method` with `request_json`, returning the
+/// response JSON plus gRPC status and metadata.
+pub async fn call_meta(
+    endpoint: String,
+    tls: bool,
+    service: &str,
+    method: &str,
+    request_json: &str,
+    metadata: Vec<(String, String)>,
+    options: &GrpcOptions,
+) -> Result<GrpcUnaryResponse, String> {
+    nyawit_http::grpc::call_unary_with_meta(
+        endpoint,
+        tls,
+        service,
+        method,
+        request_json,
+        metadata,
+        options,
+    )
+    .await
+    .map_err(|e| classify_error(&e))
+}
+
+/// [`call_meta`] with the schema from collection `.proto` files.
+#[allow(clippy::too_many_arguments)]
+pub async fn call_proto_meta(
+    endpoint: String,
+    tls: bool,
+    service: &str,
+    method: &str,
+    request_json: &str,
+    metadata: Vec<(String, String)>,
+    files: Vec<String>,
+    import_dirs: Vec<String>,
+    base_dir: Option<std::path::PathBuf>,
+) -> Result<GrpcUnaryResponse, String> {
+    nyawit_http::grpc::call_unary_with_proto_meta(
+        endpoint,
+        tls,
+        service,
+        method,
+        request_json,
+        metadata,
+        &files,
+        &import_dirs,
+        base_dir,
+    )
+    .await
+    .map_err(|e| classify_error(&e))
+}
+
+/// Calls the unary `service`/`method` with `request_json`, returning the
 /// response as JSON. `metadata` becomes gRPC call metadata.
+#[allow(dead_code)]
 pub async fn call(
     endpoint: String,
     tls: bool,
@@ -172,7 +335,7 @@ pub fn request_messages(text: &str) -> Result<Vec<String>, String> {
 }
 
 /// [`call`] with the schema from collection `.proto` files.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub async fn call_proto(
     endpoint: String,
     tls: bool,
@@ -264,5 +427,28 @@ mod tests {
         );
         assert!(schema_from_path("missing.desc").is_err());
         assert!(schema_from_path("a.desc;b.desc").is_err());
+    }
+
+    #[test]
+    fn classifies_grpc_errors_clearly() {
+        assert!(classify_error("proxy returned 407").starts_with("Proxy error:"));
+        assert!(classify_error("invalid peer certificate").starts_with("TLS error:"));
+        assert!(classify_error("deadline exceeded").starts_with("Timeout:"));
+        assert!(classify_error("reflection is Unimplemented").starts_with("Reflection error:"));
+        assert!(classify_error("Connection refused (os error 111)").starts_with("Connection failed:"));
+        assert_eq!(classify_error("custom app error"), "custom app error");
+    }
+
+    #[test]
+    fn extracts_status_and_validates_request_json() {
+        assert_eq!(
+            extract_status("status UNAVAILABLE: down").as_deref(),
+            Some("14 UNAVAILABLE")
+        );
+        assert!(validate_request_json("{}", false).is_none());
+        assert!(validate_request_json("{\"a\":1}", false).is_none());
+        assert!(validate_request_json("[1,2]", false).is_some());
+        assert!(validate_request_json("{bad", false).is_some());
+        assert!(validate_request_json("{\"a\":1}\n{\"a\":2}", true).is_none());
     }
 }

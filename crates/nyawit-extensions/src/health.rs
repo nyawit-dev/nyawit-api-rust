@@ -12,8 +12,8 @@
 //! that re-downloads exactly the recorded version.
 //!
 //! The check is read-only and cheap: the manifest must parse and
-//! agree with the record (id, kind, version, and no permission the
-//! user has not granted), and the payload the kind is consumed
+//! agree with the record (id, kind, version, and no permission or
+//! capability the user has not granted), and the payload the kind is consumed
 //! through must load — `theme.json` / `icons.json` /
 //! `snippets.json` through their real parsers, a code kind's entry
 //! file present, non-empty, and really a WASM module when it
@@ -127,6 +127,19 @@ pub fn check_installed_payload(
         return corrupt(format!(
             "its files ask for permissions that were never granted ({})",
             ungranted.join(", ")
+        ));
+    }
+    let granted_capabilities = record.granted_capability_set();
+    let ungranted_caps: Vec<&str> = manifest
+        .all_capabilities()
+        .iter()
+        .filter(|cap| !granted_capabilities.contains(cap))
+        .map(|cap| cap.as_str())
+        .collect();
+    if !ungranted_caps.is_empty() {
+        return corrupt(format!(
+            "its files declare capabilities that were never granted ({})",
+            ungranted_caps.join(", ")
         ));
     }
     let mut payload_files: Vec<String> = manifest
@@ -256,6 +269,7 @@ mod tests {
             },
             enabled: true,
             granted_permissions: granted,
+            granted_capabilities: Vec::new(),
             pinned_version: None,
             previous_version: None,
             checksum_sha256: None,
@@ -400,6 +414,30 @@ mod tests {
         )
         .expect("fix guest");
         assert!(check_installed_payload(&dir, &auth).is_healthy());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn ungranted_capability_is_corrupt() {
+        let dir = temp_dir("capability");
+        write_ext(
+            &dir,
+            "id = \"dev.contoh.paket\"\nname = \"Paket\"\nversion = \"1.0.0\"\napi-version = \"0.2.0\"\nkind = \"theme\"\ndescription = \"Paket contoh.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\ncapabilities = [\"transform\"]\nentry = \"guest.wasm\"\n",
+            &[
+                (
+                    "theme.json",
+                    br##"{"colors":{"background":"#101a12","surface":"#18241a","primary":"#7fb069","text":"#e6f0e4"}}"##,
+                ),
+                ("guest.wasm", b"\0asm\x0d\0\x01\0"),
+            ],
+        );
+        let theme = record(ExtensionKind::Theme, Vec::new());
+        let health = check_installed_payload(&dir, &theme);
+        assert!(
+            health
+                .corrupt_reason()
+                .is_some_and(|reason| reason.contains("transform")),
+            "{health:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

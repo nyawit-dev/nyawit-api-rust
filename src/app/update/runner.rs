@@ -19,6 +19,9 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
             // on Run anyway).
             crate::app::lazy::ensure_collection(state, &collection_id);
             let Some(collection) = state.collections.iter().find(|c| c.id == collection_id) else {
+                state.status_message =
+                    Some("Run: that collection is no longer in the tree.".to_owned());
+                state.sidebar.context_menu = None;
                 return Task::none();
             };
             state.runner_dialog = Some(RunnerDialogState::new(
@@ -38,6 +41,9 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
         } => {
             crate::app::lazy::ensure_collection(state, &collection_id);
             let Some(collection) = state.collections.iter().find(|c| c.id == collection_id) else {
+                state.status_message =
+                    Some("Run: that collection is no longer in the tree.".to_owned());
+                state.sidebar.context_menu = None;
                 return Task::none();
             };
             let folder_name = state
@@ -355,6 +361,22 @@ fn run(state: &mut AppState) -> Task<Message> {
             return Task::none();
         }
     };
+    if let Some((id, reason)) = state
+        .broken_capability_extensions(nyawit_extensions::ExtensionKind::Auth)
+        .into_iter()
+        .next()
+    {
+        if let Some(dialog) = &mut state.runner_dialog {
+            dialog.finish_run(
+                generation,
+                Vec::new(),
+                Some(format!(
+                    "Auth extension {id} is enabled but cannot run ({reason}); the run was not started unsigned. Repair or disable it in Extensions."
+                )),
+            );
+        }
+        return Task::none();
+    }
     let active_auth = state.active_auth_extensions();
     let auth_extensions = (!active_auth.is_empty()).then(|| runner::AuthExtensions {
         extensions_dir: state.data_dir.join("extensions"),

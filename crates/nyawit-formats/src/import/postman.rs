@@ -924,6 +924,7 @@ impl Importer {
             parent_id: parent.group_id.unwrap_or(&self.collection_id).to_owned(),
             parent_is_collection: parent.group_id.is_none(),
             name: folder.name.clone(),
+            display_name: String::new(),
             sort_order,
             docs,
             description,

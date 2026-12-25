@@ -12,6 +12,19 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::PageSelected(page) => {
             state.settings_page = Some(page);
             state.keybinding_capture = None;
+            state.chrome.open_menu = None;
+            state.sidebar.context_menu = None;
+            state.sidebar.extension_notice = None;
+            state.version_panel_open = false;
+            state.notifications_panel_open = false;
+            state.git.branch_popup_open = false;
+            state.palette_open = false;
+            // Same reasoning as the palette: a variable hover card or
+            // a global search left open sits in the modal chain above
+            // Settings, so the gear looked dead while Settings was in
+            // fact open underneath it.
+            state.chrome.variable_hover = None;
+            state.global_search = None;
         }
         SettingsMsg::Closed => {
             state.settings_page = None;
@@ -111,7 +124,10 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         SettingsMsg::AlwaysOpenNewTabToggled => {
             state.always_open_new_tab = !state.always_open_new_tab;
         }
-        SettingsMsg::ZoomSelected(scale) => state.ui_scale = scale.clamp(MIN_ZOOM, MAX_ZOOM),
+        SettingsMsg::ZoomSelected(scale) => {
+            state.ui_scale = scale.clamp(MIN_ZOOM, MAX_ZOOM);
+            state.chrome.open_menu = None;
+        }
         SettingsMsg::DefaultTimeoutChanged(v) => {
             state.default_timeout_ms = v.trim().parse().unwrap_or(0);
             state.default_timeout_text = v;
@@ -287,7 +303,7 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         }
         SettingsMsg::LocaleChanged(locale) => {
             // The live locale is `crate::i18n`'s global one (see the `locale`
-            // field on `AppSession`); the next manual save persists it.
+            // field on `AppSession`); the next save/autosave persists it.
             crate::i18n::set_locale(&crate::state::session::normalize_locale(&locale));
         }
     }
@@ -376,6 +392,7 @@ fn apply_binding_change(
             }
             state.keybinding_error = None;
             state.session_dirty = true;
+            state.session_autosave_pending = true;
             true
         }
         Err(error) => {

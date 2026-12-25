@@ -151,3 +151,97 @@ fn v03_component_uses_isolated_storage_allowlisted_http_and_audited_collections(
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn v03_manifest_loader_and_scoped_collection_redaction() {
+    // Guest: run-action returns collection-get-json("col-1") verbatim,
+    // so the output proves exactly what the host handed the guest.
+    let wat = r#"(module
+        (import "nyawit:extensions/host@0.3.0" "collection-get-json"
+            (func $col_get (param i32 i32 i32)))
+        (memory (export "memory") 2)
+        (global $bump (mut i32) (i32.const 4096))
+        (data (i32.const 16) "col-1")
+        (func (export "cabi_realloc")
+            (param $old i32) (param $old_sz i32) (param $align i32) (param $new_sz i32)
+            (result i32)
+            (local $aligned i32)
+            (local $ptr i32)
+            (local.set $aligned
+                (i32.and
+                    (i32.add (global.get $bump) (i32.sub (local.get $align) (i32.const 1)))
+                    (i32.xor (i32.sub (local.get $align) (i32.const 1)) (i32.const -1))))
+            (local.set $ptr (local.get $aligned))
+            (global.set $bump (i32.add (local.get $aligned) (local.get $new_sz)))
+            (local.get $ptr))
+        (func (export "run-action")
+            (param $a_ptr i32) (param $a_len i32)
+            (param $p_ptr i32) (param $p_len i32)
+            (result i32)
+            (call $col_get (i32.const 16) (i32.const 5) (i32.const 1024))
+            (i32.store8 (i32.const 2048) (i32.load8_u (i32.const 1024)))
+            (i32.store (i32.const 2052) (i32.load (i32.const 1028)))
+            (i32.store (i32.const 2056) (i32.load (i32.const 1032)))
+            (i32.const 2048))
+    )"#;
+    let bytes = build_v03_component(wat);
+
+    // Installed on disk with a 0.3.x manifest: the loader verifies
+    // manifest + grant, unlike the bare-bytes constructor.
+    let root = std::env::temp_dir().join(format!("nyawit-v03-loader-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("extensions").join("dev.v03.scoped");
+    std::fs::create_dir_all(&dir).expect("extension dir");
+    std::fs::write(
+        dir.join("extension.toml"),
+        "id = \"dev.v03.scoped\"\nname = \"Scoped\"\nversion = \"0.1.0\"\napi-version = \"0.3.0\"\nkind = \"integration\"\ndescription = \"Scoped collection reader.\"\nauthor = \"Nyawit Dev\"\nlicense = \"MIT\"\npermissions = [\"network\", \"collections.read\", \"collections.write\"]\nentry = \"guest.wasm\"\n",
+    )
+    .expect("manifest");
+    std::fs::write(dir.join("guest.wasm"), &bytes).expect("wasm");
+    // One integration kind declaring network + collections.read +
+    // collections.write together (the run-action sync round trip)
+    // is a valid manifest; consent still gates every permission.
+    let granted = [
+        Permission::Network,
+        Permission::CollectionsRead,
+        Permission::CollectionsWrite,
+    ];
+    let ext = nyawit_extensions::load_v03_from_dir(&root.join("extensions"), "dev.v03.scoped", &granted)
+        .expect("loads v0.3 extension from disk");
+    assert_eq!(
+        ext.manifest().map(|m| m.api_version.as_str()),
+        Some("0.3.0")
+    );
+    // A missing grant refuses the load — here collections.write,
+    // declared but not consented to, even with the rest granted.
+    assert!(
+        nyawit_extensions::load_v03_from_dir(
+            &root.join("extensions"),
+            "dev.v03.scoped",
+            &[Permission::Network, Permission::CollectionsRead],
+        )
+        .is_err()
+    );
+
+    let mut ctx = V03HostContext::new("dev.v03.scoped", granted.to_vec());
+    ctx.allowed_collections = vec!["col-1".to_owned()];
+    ctx.collections.lock().unwrap().insert(
+        "col-1".to_owned(),
+        r#"{"name":"Demo","auth":{"token":"supersecret"},"headers":[{"key":"Authorization","value":"Bearer supersecret"}]}"#
+            .to_owned(),
+    );
+    let out = ext.run_action("read", "", ctx).expect("run-action ok");
+    assert!(!out.contains("supersecret"), "secret leaked to guest: {out}");
+    assert!(out.contains("{{redacted}}"), "{out}");
+    assert!(out.contains("Demo"), "{out}");
+
+    // A context naming another extension, or claiming a permission
+    // the manifest never declared, is refused before the guest runs.
+    let wrong_id = V03HostContext::new("dev.v03.other", granted.to_vec());
+    assert!(ext.run_action("read", "", wrong_id).is_err());
+    let mut widened = V03HostContext::new("dev.v03.scoped", granted.to_vec());
+    widened.granted_permissions.push(Permission::AuthSign);
+    assert!(ext.run_action("read", "", widened).is_err());
+
+    let _ = std::fs::remove_dir_all(&root);
+}

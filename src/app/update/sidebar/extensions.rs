@@ -73,25 +73,10 @@ fn refresh_health(state: &mut AppState) -> Vec<(String, String, String)> {
     newly
 }
 
-/// Notify outside the Extensions panel: the status toast (which
-/// the update wrapper also files into the notifications list)
-/// plus the list entry itself, deduplicated against the last
-/// entry so the wrapper does not file it twice.
+/// Notify outside the Extensions panel via the transient status-bar toast.
+/// (The notifications bell is reserved for GitHub announcements/releases.)
 fn notify_outside(state: &mut AppState, text: String) {
-    state.status_message = Some(text.clone());
-    if state
-        .notifications
-        .last()
-        .is_some_and(|last| last.text == text)
-    {
-        return;
-    }
-    state.notifications.push(crate::app::Notification {
-        text,
-        read: state.notifications_panel_open,
-    });
-    let excess = state.notifications.len().saturating_sub(50);
-    state.notifications.drain(..excess);
+    state.status_message = Some(text);
 }
 
 /// Announce newly-corrupt payloads outside the panel, with the
@@ -150,10 +135,11 @@ pub(crate) fn fetch_catalog_task(state: &mut AppState) -> iced::Task<Message> {
     // folder broken since boot shows its Corrupt chip and Repair
     // button without a restart.
     let _ = refresh_health(state);
-    if matches!(
-        state.extension_ui.catalog_status,
-        CatalogStatus::Loading | CatalogStatus::Loaded
-    ) {
+    // A loaded catalog is refreshed on every open too: the cached
+    // entries stay on screen while it reloads (the Marketplace shows
+    // its "Refreshing catalogs…" state), instead of a stale session
+    // cache being presented as current.
+    if matches!(state.extension_ui.catalog_status, CatalogStatus::Loading) {
         return iced::Task::none();
     }
     fetch_store_catalogs_task(state)
@@ -299,6 +285,12 @@ fn store_catalogs_ready(
 /// the records from disk instead — defaults start enabled, with
 /// no re-download.
 pub(crate) fn defaults_task(state: &AppState) -> iced::Task<Message> {
+    // Safe mode is the escape hatch: no default download and no
+    // default registration while it is on. The next normal launch
+    // runs this pass again.
+    if state.extension_ui.installed.safe_mode() {
+        return iced::Task::none();
+    }
     let dir = state.data_dir.join("extensions");
     // A default the user uninstalled leaves a `false` override
     // behind (see the uninstall confirm): never resurrect it,
@@ -427,6 +419,20 @@ fn defaults_ready(
     match result {
         Ok(boxed) => {
             let (catalog, manifests) = *boxed;
+            if state.extension_ui.installed.safe_mode() {
+                // Safe mode began while defaults were downloading:
+                // register nothing enabled under it. The payloads
+                // on disk are picked up by the next normal launch.
+                if let Some(catalog) = catalog {
+                    let _ = catalog_ready(state, Ok(Box::new(catalog)));
+                }
+                notify_outside(
+                    state,
+                    "Safe mode is on: default extensions were not registered or enabled."
+                        .to_owned(),
+                );
+                return;
+            }
             let mut registered = 0;
             for manifest in &manifests {
                 if state.extension_ui.installed(&manifest.id).is_none()
@@ -450,6 +456,14 @@ fn defaults_ready(
                         },
                         enabled: true,
                         granted_permissions: manifest.permissions.clone(),
+                        // Defaults are auto-downloaded, not
+                        // consented capability by capability: only
+                        // the primary kind is granted here. A
+                        // default package declaring extra
+                        // capabilities stays inactive (health
+                        // reports them ungranted) until the user
+                        // installs it through the consent dialog.
+                        granted_capabilities: vec![manifest.kind],
                         pinned_version: None,
                         previous_version: None,
                         checksum_sha256,
@@ -913,13 +927,13 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
         SidebarMsg::ExtensionSafeModeToggled => {
             if state.extension_ui.installed.safe_mode() {
                 state.extension_ui.installed.exit_safe_mode();
-                notice(
+                toast(
                     state,
                     "Safe mode off; enabled extensions are active again.".to_owned(),
                 );
             } else {
                 state.extension_ui.installed.enter_safe_mode();
-                notice(
+                toast(
                     state,
                     "Safe mode on; third-party extensions are off. Your switches are kept."
                         .to_owned(),
@@ -967,6 +981,12 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
             state.sidebar.extension_confirm = None;
             state.sidebar.extension_version_choice = None;
             state.sidebar.extension_ui_panel = None;
+            // Returning to the Marketplace list is opening it again:
+            // refresh instead of presenting the cache from whenever
+            // the detail was opened.
+            if state.sidebar.extension_tab == ExtTab::Marketplace {
+                return fetch_catalog_task(state);
+            }
         }
         SidebarMsg::ExtensionWorkspaceViewOpen {
             extension_id,
@@ -1222,7 +1242,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
         SidebarMsg::ExtensionPinToggled(id) => match state.extension_ui.toggle_pin(&id) {
             Ok(pinned) => {
                 let name = display_name(state, &id);
-                notice(
+                toast(
                     state,
                     pinned.map_or_else(
                         || format!("{name} unpinned; automatic updates may apply again."),
@@ -1259,7 +1279,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                     state.sidebar.extension_store_pinned_key.clear();
                     state.sidebar.extension_store_error = None;
                     state.sidebar.extension_tab = ExtTab::Stores;
-                    notice(
+                    toast(
                         state,
                         format!(
                             "Store \"{}\" added{}; fetching its catalog.",
@@ -1358,7 +1378,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
             if let Some(ext_id) = changed_id {
                 nyawit_extensions::record_extension_success(&ext_id);
                 let _ = apply_data_extensions(state, Some(&ext_id));
-                notice(
+                toast(
                     state,
                     format!("Dev extension {ext_id} reloaded after disk change."),
                 );
@@ -1371,7 +1391,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
             let (name, enabled) = (store.name.clone(), !store.enabled);
             match state.extension_ui.set_store_enabled(&id, enabled) {
                 Ok(()) => {
-                    notice(
+                    toast(
                         state,
                         if enabled {
                             format!("Store \"{name}\" enabled; fetching its catalog.")
@@ -1450,7 +1470,7 @@ fn download_ready(
             }
             let _ = apply_data_extensions(state, Some(&id));
             cache_extension_metadata(state, &id);
-            notice(state, format!("{name} downloaded, verified and enabled."));
+            toast(state, format!("{name} downloaded, verified and enabled."));
         }
         Err(failure) => {
             // The confirm flow applied the record before this
@@ -1587,6 +1607,12 @@ fn try_run_v03_command(
     }
     let ext_dir = state.data_dir.join("extensions").join(extension_id);
     let manifest = nyawit_extensions::Manifest::from_path(&ext_dir.join("extension.toml")).ok()?;
+    if !record.manifest_within_grant(&manifest)
+        || !nyawit_extensions::check_installed_payload(&state.data_dir.join("extensions"), record)
+            .is_healthy()
+    {
+        return None;
+    }
     if !manifest.api_version.starts_with("0.3.") {
         return None;
     }
@@ -1708,7 +1734,15 @@ fn toggle_extension(state: &mut AppState, id: &str) {
     // Installed record first: its persisted `enabled` flag is the
     // switch, for every kind (theme, icons, snippets, auth, …).
     if let Some(record) = state.extension_ui.installed(id).cloned() {
-        let enabled = !record.enabled;
+        // A theme pack's switch is a radio for the active theme:
+        // flipping an inactive pack makes it the theme (it stays
+        // enabled for Appearance either way); flipping the active
+        // pack disables it and the next enabled pack takes over.
+        let enabled = if record.kind == nyawit_extensions::ExtensionKind::Theme {
+            crate::ui::theme::Palette::extension_theme_id().as_deref() != Some(id)
+        } else {
+            !record.enabled
+        };
         if enabled {
             nyawit_extensions::record_extension_success(id);
         }
@@ -1772,13 +1806,17 @@ fn toggle_extension(state: &mut AppState, id: &str) {
                                 record.name
                             )
                         } else {
-                            format!(
-                                "{} {}.",
-                                record.name,
-                                if enabled { "enabled" } else { "disabled" }
-                            )
+                            if record.kind == nyawit_extensions::ExtensionKind::Theme && enabled {
+                                format!("{} is now the active theme.", record.name)
+                            } else {
+                                format!(
+                                    "{} {}.",
+                                    record.name,
+                                    if enabled { "enabled" } else { "disabled" }
+                                )
+                            }
                         };
-                        notice(state, text);
+                        toast(state, text);
                     }
                 }
             }
@@ -1905,974 +1943,19 @@ fn notice(state: &mut AppState, text: String) {
     state.sidebar.extension_notice = Some(text);
 }
 
-/// One-click repair: re-download exactly the installed version
-/// from its own store. No confirmation when the release declares
-/// nothing the user has not already granted — that is the click.
-/// A widened permission set opens the usual approval instead;
-/// the click never grants. Without a catalog yet, the click
-/// fetches it and the repair runs when it lands.
-fn repair_asked(state: &mut AppState, id: &str) -> iced::Task<Message> {
-    let Some(record) = state.extension_ui.installed(id).cloned() else {
-        notice(
-            state,
-            format!("{} is not installed.", display_name(state, id)),
-        );
-        return iced::Task::none();
-    };
-    if state.extension_ui.extension_busy(id) {
-        notice(
-            state,
-            format!(
-                "{} is already being downloaded, repaired or updated; wait for it to finish first.",
-                record.name
-            ),
-        );
-        return iced::Task::none();
-    }
-    if record.is_builtin() || record.source.store_id().is_none() {
-        notice(
-            state,
-            format!(
-                "{} did not come from a store, so there is no archive to re-download. Uninstall and install it again to replace its files.",
-                record.name
-            ),
-        );
-        return iced::Task::none();
-    }
-    let store_id = record.source.store_id().expect("store source checked");
-    if state.extension_ui.offered_catalog(store_id).is_none() {
-        let store_enabled = state
-            .extension_ui
-            .store(store_id)
-            .is_some_and(|store| store.enabled);
-        if !store_enabled {
-            notice(
-                state,
-                format!(
-                    "Could not repair {}: {} is disabled or removed, so its catalog cannot be fetched. Enable it under the Stores tab first.",
-                    record.name,
-                    state.extension_ui.record_source_label(&record)
-                ),
-            );
-            return iced::Task::none();
-        }
-        state.extension_ui.pending_repair = Some(id.to_owned());
-        notice(
-            state,
-            format!("Loading the store catalog to repair {}…", record.name),
-        );
-        return fetch_store_catalogs_task(state);
-    }
-    match state.extension_ui.prepare_repair(id) {
-        Ok(plan) if plan.added_permissions.is_empty() => {
-            let verb = format!("repaired (v{})", plan.version);
-            notice(
-                state,
-                format!(
-                    "Repairing {} v{}: re-downloading exactly this version from its own store…",
-                    plan.name, plan.version
-                ),
-            );
-            start_maintenance(state, plan, verb)
-        }
-        Ok(_plan) => {
-            // New permissions: the approval decides, not the click.
-            ask_plan(state, id, false, |ui| ui.prepare_repair(id));
-            notice(
-                state,
-                format!(
-                    "{} now declares permissions you have not granted, so repair needs your approval first; nothing was downloaded or granted.",
-                    record.name
-                ),
-            );
-            iced::Task::none()
-        }
-        Err(error) => {
-            notice(state, format!("Could not repair {}: {error}", record.name));
-            iced::Task::none()
-        }
-    }
+/// Lightweight status-bar toast for routine, non-blocking extension feedback
+/// (toggling a switch, pinning, dev reload, store toggles, etc.). Errors and
+/// warnings continue to use [`notice`] so they open a clear dialog.
+fn toast(state: &mut AppState, text: String) {
+    state.status_message = Some(text);
 }
 
-/// Download a repair/auto-update plan's archive, verified, and
-/// apply the record only when it lands (`maintenance_ready`).
-/// The plan is kept in panel state meanwhile; a failed download
-/// leaves record and old payload exactly as they were.
-fn start_maintenance(
-    state: &mut AppState,
-    plan: nyawit_extensions::InstallPlan,
-    verb: String,
-) -> iced::Task<Message> {
-    let dir = state.data_dir.join("extensions");
-    let (id, name) = (plan.id.clone(), plan.name.clone());
-    state.extension_ui.maintenance_in_flight.insert(id.clone());
-    state
-        .extension_ui
-        .maintenance_plans
-        .insert(id.clone(), plan.clone());
-    let failure_id = id.clone();
-    let pinned_key = plan
-        .source
-        .store_id()
-        .and_then(|sid| state.extension_ui.store(sid))
-        .and_then(|s| s.pinned_public_key.clone());
-    let revoked_keys: Vec<String> = plan
-        .source
-        .store_id()
-        .and_then(|sid| state.extension_ui.catalogs.get(sid))
-        .map_or_default(|c| c.revoked_keys().to_vec());
-    iced::Task::perform(
-        async move {
-            tokio::task::spawn_blocking(move || {
-                // Signature- and checksum-verified (official or pinned custom
-                // store key) before extract.
-                nyawit_extensions::download_and_install_with_trust(
-                    &dir,
-                    &plan,
-                    pinned_key.as_deref(),
-                    &revoked_keys,
-                    false,
-                )
-                    .map(|_manifest| (id.clone(), name.clone(), verb.clone()))
-                    .map_err(|error| {
-                        (
-                            id.clone(),
-                            format!(
-                                "Could not download {name}: {error} Nothing was changed; the installed version and its files are as they were."
-                            ),
-                        )
-                    })
-            })
-            .await
-            .unwrap_or_else(|error| {
-                // Even a panicked download task names its
-                // extension, so the busy set is always cleared
-                // and repair/update can be tried again.
-                Err((
-                    failure_id,
-                    format!("Could not download the extension: {error}"),
-                ))
-            })
-        },
-        |result| Message::Sidebar(SidebarMsg::ExtensionMaintenanceReady(result)),
-    )
-}
-
-/// A repair/auto-update archive landed (or failed). Success
-/// re-checks the facts that must still hold — same record, same
-/// source, repair still on its version, an automatic update
-/// still unpinned and outside safe mode — then applies the
-/// record, repaints data extensions, re-syncs the auth grant,
-/// refreshes health and notifies inside and outside the panel.
-fn maintenance_ready(
-    state: &mut AppState,
-    result: Result<(String, String, String), (String, String)>,
-) {
-    match result {
-        Ok((id, name, verb)) => {
-            state.extension_ui.maintenance_in_flight.remove(&id);
-            let Some(plan) = state.extension_ui.maintenance_plans.remove(&id) else {
-                return;
-            };
-            let record = state.extension_ui.installed(&id).cloned();
-            let still_valid = record.as_ref().is_some_and(|record| {
-                record.source == plan.source
-                    && match plan.action {
-                        nyawit_extensions::InstallAction::Repair => record.version == plan.version,
-                        nyawit_extensions::InstallAction::Update => {
-                            Some(record.version) == plan.current_version
-                                && !record.is_pinned()
-                                && !state.extension_ui.installed.safe_mode()
-                        }
-                        _ => false,
-                    }
-            });
-            if !still_valid {
-                let text = format!(
-                    "{name} was downloaded, but its installed record changed meanwhile (pin, safe mode, version or source), so the record was not moved. Check it in Extensions; Repair restores the recorded version."
-                );
-                notice(state, text.clone());
-                notify_outside(state, text);
-                let _ = refresh_health(state);
-                return;
-            }
-            let approved = match plan.clone().approve(&plan.added_permissions) {
-                Ok(approved) => approved,
-                Err(error) => {
-                    notice(state, error.to_string());
-                    return;
-                }
-            };
-            match state
-                .extension_ui
-                .installed
-                .apply_install(approved, Some(now_unix()))
-            {
-                Ok(_) => {
-                    state
-                        .extension_ui
-                        .notified_updates
-                        .retain(|(notified_id, _)| notified_id != &id);
-                    let _ = refresh_health(state);
-                    if id == nyawit_extensions::EXAMPLE_AUTH_ID {
-                        let record = state.extension_ui.installed(&id).cloned();
-                        let healthy = !state.extension_ui.corrupt.contains_key(&id);
-                        ext_ui::sync_example_auth_maps(
-                            &mut state.extension_enabled,
-                            &mut state.extension_grants,
-                            record.as_ref(),
-                            state.extension_ui.installed.safe_mode(),
-                            healthy,
-                        );
-                    }
-                    let _ = apply_data_extensions(state, Some(&id));
-                    let text = format!("Extension {name} {verb}.");
-                    notice(state, text.clone());
-                    notify_outside(state, text);
-                }
-                Err(error) => {
-                    let text = format!("Could not finish updating {name}: {error}");
-                    notice(state, text.clone());
-                    notify_outside(state, text);
-                }
-            }
-        }
-        Err((id, error)) => {
-            if !id.is_empty() {
-                state.extension_ui.maintenance_in_flight.remove(&id);
-                state.extension_ui.maintenance_plans.remove(&id);
-            }
-            let _ = refresh_health(state);
-            notice(state, error.clone());
-            notify_outside(state, error);
-        }
-    }
-}
-
-/// The periodic automatic update check: boot and the hourly
-/// subscription tick land here, and the core interval decides
-/// whether a catalog fetch is owed. A disabled official store,
-/// a fetch already running, or a confirmation open all defer
-/// quietly to the next tick — automation never fights the user.
-fn auto_update_tick(state: &mut AppState) -> iced::Task<Message> {
-    if state.extension_ui.auto_check_in_flight
-        || state.sidebar.extension_confirm.is_some()
-        || !nyawit_extensions::auto_update_due(
-            state.extension_ui.auto_update_last_check_unix,
-            now_unix(),
-        )
-    {
-        return iced::Task::none();
-    }
-    let official_enabled = state
-        .extension_ui
-        .store(nyawit_extensions::OFFICIAL_STORE_ID)
-        .is_some_and(|store| store.enabled);
-    if !official_enabled {
-        return iced::Task::none();
-    }
-    state.extension_ui.auto_check_in_flight = true;
-    iced::Task::perform(
-        async {
-            tokio::task::spawn_blocking(|| {
-                nyawit_extensions::fetch_official_catalog()
-                    .map(Box::new)
-                    .map_err(|e| e.to_string())
-            })
-            .await
-            .unwrap_or_else(|e| Err(e.to_string()))
-        },
-        |result| Message::Sidebar(SidebarMsg::ExtensionAutoUpdateCatalogReady(result)),
-    )
-}
-
-/// The automatic check's catalog: sweep it, start every plan
-/// that needs no decision, and notify outside the panel — once
-/// per version — about each update that does (pinned, added
-/// permissions, unsigned, safe mode, kind change). Offline
-/// failure is silent and does not consume the interval, so the
-/// next tick retries.
-fn auto_update_catalog_ready(
-    state: &mut AppState,
-    result: Result<Box<nyawit_extensions::Catalog>, String>,
-) -> iced::Task<Message> {
-    use crate::ui::sidebar::extensions::CatalogStatus;
-    state.extension_ui.auto_check_in_flight = false;
-    let Ok(catalog) = result else {
-        return iced::Task::none();
-    };
-    state.extension_ui.catalogs.put(*catalog);
-    state.extension_ui.catalog_status = CatalogStatus::Loaded;
-    // A confirmation opened while the fetch ran: keep the fresh
-    // catalog, but apply and announce nothing under the dialog,
-    // and do not consume the interval — the next tick retries.
-    if state.sidebar.extension_confirm.is_some() {
-        return iced::Task::none();
-    }
-    state.extension_ui.auto_update_last_check_unix = Some(now_unix());
-    let newly_corrupt = refresh_health(state);
-    notify_corrupt(state, newly_corrupt);
-    let Some(sweep) = state.extension_ui.auto_update_sweep() else {
-        return iced::Task::none();
-    };
-    // Forget notifications for versions no longer ahead of the
-    // installed copy, so a later update to that version (after a
-    // rollback, say) is announced again.
-    let installed_versions: std::collections::BTreeMap<String, nyawit_extensions::Version> = state
-        .extension_ui
-        .installed
-        .extensions()
-        .iter()
-        .map(|record| (record.id.clone(), record.version))
-        .collect();
-    state.extension_ui.notified_updates.retain(|(id, version)| {
-        installed_versions
-            .get(id)
-            .is_some_and(|installed| version > installed)
-    });
-    for skipped in &sweep.skipped {
-        if !state
-            .extension_ui
-            .notified_updates
-            .insert((skipped.id.clone(), skipped.latest_version))
-        {
-            continue;
-        }
-        let reason = match &skipped.reason {
-            nyawit_extensions::AutoUpdateSkip::Pinned => {
-                "it is pinned, so it was not updated automatically. Update it by hand in Extensions to move the pin".to_owned()
-            }
-            nyawit_extensions::AutoUpdateSkip::NeedsApproval {
-                added_permissions,
-            } => format!(
-                "it needs your approval for new permissions ({}) before it can update",
-                added_permissions
-                    .iter()
-                    .map(|permission| permission.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-            nyawit_extensions::AutoUpdateSkip::Unsigned => {
-                "the new release is unsigned, so it never installs automatically. Review it in Extensions".to_owned()
-            }
-            nyawit_extensions::AutoUpdateSkip::SafeMode => {
-                "safe mode is on, so nothing was updated. Turn safe mode off in Extensions to let it update".to_owned()
-            }
-            nyawit_extensions::AutoUpdateSkip::KindChanged => {
-                "the new release is a different kind of extension, so it was not updated automatically. Review it in Extensions".to_owned()
-            }
-        };
-        notify_outside(
-            state,
-            format!(
-                "Extension {} v{} is available (installed v{}), but {reason}.",
-                skipped.name, skipped.latest_version, skipped.current_version
-            ),
-        );
-    }
-    let mut tasks = Vec::new();
-    for plan in sweep.plans {
-        if state.extension_ui.extension_busy(&plan.id) {
-            continue;
-        }
-        let verb = format!("updated automatically to v{}", plan.version);
-        tasks.push(start_maintenance(state, plan, verb));
-    }
-    iced::Task::batch(tasks)
-}
-
-/// Run the pending confirmation. This is the only path that
-/// installs, updates, rolls back, uninstalls, removes a store or
-/// grants a built-in's permissions, and it runs only after the
-/// detail showed the exact version and permissions being
-/// granted. Every fact is re-checked first: a plan is
-/// re-prepared from the current catalog and compared whole,
-/// and the record/store/grant snapshots must still match — if
-/// anything changed since it was shown, nothing is applied and
-/// the fresh facts are asked about instead.
-/// Open the folder picker for a dev/local extension.
-fn pick_local_folder() -> iced::Task<Message> {
-    iced::Task::perform(
-        async {
-            rfd::AsyncFileDialog::new()
-                .set_title("Choose a local extension folder (containing extension.toml)")
-                .pick_folder()
-                .await
-                .map(|handle| handle.path().to_path_buf())
-        },
-        |folder| Message::Sidebar(SidebarMsg::ExtensionLocalFolderPicked(folder)),
-    )
-}
-
-/// Inspect a local extension folder and open its approval in
-/// the detail: the exact manifest, version and permissions,
-/// and what it would override. Nothing is copied yet.
-fn ask_local_install(state: &mut AppState, source_dir: std::path::PathBuf) {
-    let manifest = match nyawit_extensions::inspect_local_extension(&source_dir) {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            notice(
-                state,
-                format!("Could not install from {}: {error}", source_dir.display()),
-            );
-            return;
-        }
-    };
-    if state.extension_ui.extension_busy(&manifest.id) {
-        notice(
-            state,
-            format!(
-                "{} is already being downloaded, repaired or updated; wait for it to finish before installing the local folder over it.",
-                manifest.name
-            ),
-        );
-        return;
-    }
-    match state.extension_ui.prepare_local(&manifest) {
-        Ok(plan) => {
-            let shown_record = state
-                .extension_ui
-                .installed(&manifest.id)
-                .cloned()
-                .map(Box::new);
-            state.sidebar.extension_selected = Some(manifest.id.clone());
-            state.sidebar.extension_version_choice = None;
-            state.sidebar.extension_tab = ExtTab::Installed;
-            state.sidebar.extension_confirm = Some(ExtConfirm::Local {
-                plan: Box::new(plan),
-                source_dir,
-                shown_record,
-            });
-        }
-        Err(error) => notice(state, error),
-    }
-}
-
-fn confirm(state: &mut AppState) -> iced::Task<Message> {
-    let Some(confirm) = state.sidebar.extension_confirm.take() else {
-        return iced::Task::none();
-    };
-    match confirm {
-        ExtConfirm::Plan {
-            plan,
-            rollback,
-            shown_record,
-        } => {
-            let name = plan.name.clone();
-            let action = plan.action;
-            if action == nyawit_extensions::InstallAction::Repair {
-                // Approved repair (it declared new permissions):
-                // re-check every fact, then download first and
-                // apply the record only when the verified archive
-                // lands, like the one-click path.
-                return match state.extension_ui.recheck_plan(
-                    &plan,
-                    rollback,
-                    shown_record.as_deref(),
-                ) {
-                    Ok(fresh) => {
-                        let verb = format!("repaired (v{})", fresh.version);
-                        notice(
-                            state,
-                            format!(
-                                "Repairing {} v{} with the permissions you approved…",
-                                fresh.name, fresh.version
-                            ),
-                        );
-                        start_maintenance(state, fresh, verb)
-                    }
-                    Err(ApplyRefused::Changed(fresh)) => {
-                        let shown_record = state
-                            .extension_ui
-                            .installed(&fresh.id)
-                            .cloned()
-                            .map(Box::new);
-                        state.sidebar.extension_selected = Some(fresh.id.clone());
-                        state.sidebar.extension_confirm = Some(ExtConfirm::Plan {
-                            plan: fresh,
-                            rollback,
-                            shown_record,
-                        });
-                        notice(
-                            state,
-                            format!(
-                                "Something changed since you were asked, so nothing was applied. Review {name} again: the version, source and permissions below are the current ones."
-                            ),
-                        );
-                        iced::Task::none()
-                    }
-                    Err(ApplyRefused::Error(error)) => {
-                        notice(state, error);
-                        iced::Task::none()
-                    }
-                };
-            }
-            match state
-                .extension_ui
-                .apply_confirmed(&plan, rollback, shown_record.as_deref())
-            {
-                Ok(version) => {
-                    // Download only the chosen archive from the
-                    // registry, signature- and checksum-verified
-                    // before extract. The record was applied above
-                    // so the panel shows the approved choice; the
-                    // snapshots ride along so a failed download
-                    // rolls that record back automatically (see
-                    // `download_ready`) instead of leaving a record
-                    // without its payload.
-                    let applied = state
-                        .extension_ui
-                        .installed(&plan.id)
-                        .cloned()
-                        .expect("apply_confirmed just recorded this extension");
-                    let previous_enabled_override = state.extension_enabled.get(&plan.id).copied();
-                    let download = {
-                        let dir = state.data_dir.join("extensions");
-                        let plan = (*plan).clone();
-                        let pinned_key = plan
-                            .source
-                            .store_id()
-                            .and_then(|sid| state.extension_ui.store(sid))
-                            .and_then(|s| s.pinned_public_key.clone());
-                        let revoked_keys: Vec<String> = plan
-                            .source
-                            .store_id()
-                            .and_then(|sid| state.extension_ui.catalogs.get(sid))
-                            .map_or_default(|c| c.revoked_keys().to_vec());
-                        let prefer_offline = rollback;
-                        let name = name.clone();
-                        let failure = ExtensionDownloadFailure {
-                            id: plan.id.clone(),
-                            name: name.clone(),
-                            error: String::new(),
-                            applied,
-                            previous: shown_record.clone(),
-                            previous_enabled_override,
-                        };
-                        iced::Task::perform(
-                            async move {
-                                let mut failure = failure;
-                                tokio::task::spawn_blocking(move || {
-                                    nyawit_extensions::download_and_install_with_trust(
-                                        &dir,
-                                        &plan,
-                                        pinned_key.as_deref(),
-                                        &revoked_keys,
-                                        prefer_offline,
-                                    )
-                                    .map(|_manifest| (plan.id.clone(), name.clone()))
-                                    .map_err(|error| error.to_string())
-                                })
-                                .await
-                                .unwrap_or_else(|error| {
-                                    Err(format!("the download task failed: {error}"))
-                                })
-                                .map_err(|error| {
-                                    failure.error = error;
-                                    Box::new(failure)
-                                })
-                            },
-                            |result| Message::Sidebar(SidebarMsg::ExtensionDownloadReady(result)),
-                        )
-                    };
-                    // Reinstalling clears any uninstall tombstone.
-                    state.extension_enabled.remove(&plan.id);
-                    if plan.id == nyawit_extensions::EXAMPLE_AUTH_ID {
-                        let record = state.extension_ui.installed(&plan.id).cloned();
-                        let dir = state.data_dir.join("extensions");
-                        let healthy = record.as_ref().is_none_or(|record| {
-                            nyawit_extensions::check_installed_payload(&dir, record).is_healthy()
-                        });
-                        ext_ui::sync_example_auth_maps(
-                            &mut state.extension_enabled,
-                            &mut state.extension_grants,
-                            record.as_ref(),
-                            state.extension_ui.installed.safe_mode(),
-                            healthy,
-                        );
-                    }
-                    // A theme/icon install paints as soon as its
-                    // payload is on disk (an update re-reads the
-                    // copy already there; a fresh download lands
-                    // asynchronously and applies on next toggle
-                    // or restart).
-                    if matches!(
-                        plan.kind,
-                        nyawit_extensions::ExtensionKind::Theme
-                            | nyawit_extensions::ExtensionKind::Icons
-                    ) {
-                        let _ = apply_data_extensions(state, Some(&plan.id));
-                    }
-                    state.sidebar.extension_version_choice = None;
-                    if action == nyawit_extensions::InstallAction::Install {
-                        state.sidebar.extension_tab = ExtTab::Installed;
-                    }
-                    notice(
-                        state,
-                        match action {
-                            nyawit_extensions::InstallAction::Install => {
-                                format!("Installing {name} v{version}…")
-                            }
-                            nyawit_extensions::InstallAction::Update => {
-                                format!("Updating {name} to v{version}…")
-                            }
-                            nyawit_extensions::InstallAction::ChangeVersion => {
-                                if rollback {
-                                    format!("Rolling back {name} to v{version}…")
-                                } else {
-                                    format!("Changing {name} to v{version}…")
-                                }
-                            }
-                            nyawit_extensions::InstallAction::Repair => {
-                                format!("Repairing {name} v{version}…")
-                            }
-                        },
-                    );
-                    state
-                        .extension_ui
-                        .downloads_in_flight
-                        .insert(plan.id.clone());
-                    return download;
-                }
-                Err(ApplyRefused::Changed(fresh)) => {
-                    let shown_record = state
-                        .extension_ui
-                        .installed(&fresh.id)
-                        .cloned()
-                        .map(Box::new);
-                    state.sidebar.extension_selected = Some(fresh.id.clone());
-                    state.sidebar.extension_confirm = Some(ExtConfirm::Plan {
-                        plan: fresh,
-                        rollback,
-                        shown_record,
-                    });
-                    notice(
-                        state,
-                        format!(
-                            "Something changed since you were asked, so nothing was applied. Review {name} again: the version, source and permissions below are the current ones."
-                        ),
-                    );
-                }
-                Err(ApplyRefused::Error(error)) => notice(state, error),
-            }
-        }
-        ExtConfirm::Uninstall { record: shown } => {
-            // Bound to the whole record shown: if it moved since
-            // the dialog opened, ask again instead of removing a
-            // different version/grant/source than was approved.
-            match state.extension_ui.installed(&shown.id).cloned() {
-                Some(current) if current != *shown => {
-                    let name = current.name.clone();
-                    state.sidebar.extension_selected = Some(current.id.clone());
-                    state.sidebar.extension_confirm = Some(ExtConfirm::Uninstall {
-                        record: Box::new(current),
-                    });
-                    notice(
-                        state,
-                        format!(
-                            "{name} changed since you were asked, so nothing was removed. Review it again and confirm to uninstall."
-                        ),
-                    );
-                }
-                Some(_) => match state.extension_ui.uninstall(&shown.id) {
-                    Ok(record) => {
-                        // Tombstone: a default uninstalled by the
-                        // user must not be restored from disk on
-                        // the next boot; for example-auth it also
-                        // stops signing at once.
-                        state.extension_enabled.insert(record.id.clone(), false);
-                        state.extension_grants.remove(&record.id);
-                        // Uninstalling the active theme/icon/component pack
-                        // returns those surfaces to the built-ins.
-                        if matches!(
-                            record.kind,
-                            nyawit_extensions::ExtensionKind::Theme
-                                | nyawit_extensions::ExtensionKind::Icons
-                                | nyawit_extensions::ExtensionKind::Component
-                        ) {
-                            let _ = apply_data_extensions(state, None);
-                        }
-                        if state
-                            .sidebar
-                            .extension_workspace_view
-                            .as_ref()
-                            .is_some_and(|(eid, _, _)| eid == &record.id)
-                        {
-                            state.sidebar.extension_workspace_view = None;
-                        }
-                        if state
-                            .sidebar
-                            .extension_ui_panel
-                            .as_ref()
-                            .is_some_and(|(eid, _, _)| eid == &record.id)
-                        {
-                            state.sidebar.extension_ui_panel = None;
-                        }
-                        // Remove the payload and isolated KV storage on uninstall.
-                        let _ = nyawit_extensions::ExtensionStorage::wipe_extension(
-                            &state.data_dir.join("extension-storage"),
-                            &record.id,
-                        );
-                        let payload = state.data_dir.join("extensions").join(&record.id);
-                        let payload_error = if payload.exists() {
-                            std::fs::remove_dir_all(&payload).err()
-                        } else {
-                            None
-                        };
-                        if state
-                            .sidebar
-                            .extension_version_choice
-                            .as_ref()
-                            .is_some_and(|(chosen_id, _)| chosen_id == &record.id)
-                        {
-                            state.sidebar.extension_version_choice = None;
-                        }
-                        notice(
-                            state,
-                            match payload_error {
-                                Some(error) => format!(
-                                    "Uninstalled {}, but its files could not be deleted: {error}",
-                                    record.name
-                                ),
-                                None => format!("Uninstalled {}.", record.name),
-                            },
-                        );
-                    }
-                    Err(error) => notice(state, error),
-                },
-                None => {}
-            }
-        }
-        ExtConfirm::RemoveStore {
-            store: shown,
-            installed_from,
-        } => {
-            let current = state.extension_ui.store(&shown.id).cloned();
-            let current_installed_from = state
-                .extension_ui
-                .installed
-                .extensions()
-                .iter()
-                .filter(|record| record.source.store_id() == Some(shown.id.as_str()))
-                .count();
-            match current {
-                Some(current) if current != *shown || current_installed_from != installed_from => {
-                    let name = current.name.clone();
-                    state.sidebar.extension_confirm = Some(ExtConfirm::RemoveStore {
-                        store: Box::new(current),
-                        installed_from: current_installed_from,
-                    });
-                    notice(
-                        state,
-                        format!(
-                            "Store \"{name}\" changed since you were asked, so nothing was removed. Review it again and confirm to remove."
-                        ),
-                    );
-                }
-                Some(_) => match state.extension_ui.remove_store(&shown.id) {
-                    Ok(store) => notice(
-                        state,
-                        format!(
-                            "Removed store \"{}\". Extensions installed from it stay installed.",
-                            store.name
-                        ),
-                    ),
-                    Err(error) => notice(state, error),
-                },
-                None => {}
-            }
-        }
-        ExtConfirm::Local {
-            plan,
-            source_dir,
-            shown_record,
-        } => {
-            // Re-inspect and re-prepare: a folder or record that
-            // changed under the dialog is asked about again with
-            // the new facts, never installed on stale approval.
-            let fresh = nyawit_extensions::inspect_local_extension(&source_dir)
-                .map_err(|error| error.to_string())
-                .and_then(|manifest| state.extension_ui.prepare_local(&manifest));
-            match fresh {
-                Err(error) => notice(
-                    state,
-                    format!(
-                        "Could not install from {}: {error} Nothing was changed.",
-                        source_dir.display()
-                    ),
-                ),
-                Ok(fresh)
-                    if fresh != *plan
-                        || state
-                            .extension_ui
-                            .installed(&fresh.manifest.id)
-                            .cloned()
-                            .map(Box::new)
-                            != shown_record =>
-                {
-                    let name = fresh.manifest.name.clone();
-                    let shown_record = state
-                        .extension_ui
-                        .installed(&fresh.manifest.id)
-                        .cloned()
-                        .map(Box::new);
-                    state.sidebar.extension_selected = Some(fresh.manifest.id.clone());
-                    state.sidebar.extension_confirm = Some(ExtConfirm::Local {
-                        plan: Box::new(fresh),
-                        source_dir,
-                        shown_record,
-                    });
-                    notice(
-                        state,
-                        format!(
-                            "Something changed since you were asked, so nothing was installed. Review {name} again: the version and permissions below are the current ones."
-                        ),
-                    );
-                }
-                Ok(fresh) if state.extension_ui.extension_busy(&fresh.manifest.id) => {
-                    notice(
-                        state,
-                        format!(
-                            "{} is already being downloaded, repaired or updated, so the local folder was not installed over it. Wait for that to finish, then install the folder again.",
-                            fresh.manifest.name
-                        ),
-                    );
-                }
-                Ok(fresh) => {
-                    let id = fresh.manifest.id.clone();
-                    let name = fresh.manifest.name.clone();
-                    let kind = fresh.manifest.kind;
-                    let overrode = fresh.current_source.clone();
-                    // Files first, record only on success: a
-                    // failed copy leaves the previous install
-                    // (payload and record) exactly as it was.
-                    let dir = state.data_dir.join("extensions");
-                    match nyawit_extensions::install_local_extension_checked(
-                        &dir,
-                        &source_dir,
-                        &fresh.manifest,
-                    ) {
-                        Err(error) => notice(
-                            state,
-                            format!(
-                                "Could not install {name} from {}: {error} Nothing was changed.",
-                                source_dir.display()
-                            ),
-                        ),
-                        Ok(_) => match state.extension_ui.apply_local(fresh) {
-                            Err(error) => notice(
-                                state,
-                                format!(
-                                    "Copied {name} from {}, but recording it failed: {error}",
-                                    source_dir.display()
-                                ),
-                            ),
-                            Ok(version) => {
-                                state.extension_enabled.remove(&id);
-                                let _ = refresh_health(state);
-                                if id == nyawit_extensions::EXAMPLE_AUTH_ID {
-                                    let record = state.extension_ui.installed(&id).cloned();
-                                    let healthy = !state.extension_ui.corrupt.contains_key(&id);
-                                    ext_ui::sync_example_auth_maps(
-                                        &mut state.extension_enabled,
-                                        &mut state.extension_grants,
-                                        record.as_ref(),
-                                        state.extension_ui.installed.safe_mode(),
-                                        healthy,
-                                    );
-                                }
-                                let problem = matches!(
-                                    kind,
-                                    nyawit_extensions::ExtensionKind::Theme
-                                        | nyawit_extensions::ExtensionKind::Icons
-                                )
-                                .then(|| apply_data_extensions(state, Some(&id)))
-                                .flatten();
-                                state.sidebar.extension_tab = ExtTab::Installed;
-                                state.sidebar.extension_selected = Some(id.clone());
-                                cache_extension_metadata(state, &id);
-                                state.sidebar.extension_dev_watcher = Some((
-                                    id.clone(),
-                                    nyawit_extensions::DevWatcher::new(source_dir.clone()),
-                                ));
-                                match problem {
-                                    Some(problem) => {
-                                        let _ =
-                                            state.extension_ui.set_installed_enabled(&id, false);
-                                        let _ = apply_data_extensions(state, None);
-                                        notice(
-                                            state,
-                                            format!(
-                                                "Installed {name} v{version} from a local folder, but switched it off: {problem}"
-                                            ),
-                                        );
-                                    }
-                                    None => notice(
-                                        state,
-                                        match overrode {
-                                            Some(previous) => format!(
-                                                "Installed {name} v{version} from a local folder, overriding the copy from {}. It is now labelled Local and will not update from a store.",
-                                                state.extension_ui.install_source_label(&previous)
-                                            ),
-                                            None => format!(
-                                                "Installed {name} v{version} from a local folder (unverified, labelled Local)."
-                                            ),
-                                        },
-                                    ),
-                                }
-                            }
-                        },
-                    }
-                }
-            }
-        }
-        ExtConfirm::BuiltinGrant {
-            id,
-            name,
-            version,
-            permissions,
-            shown_grant,
-        } => {
-            let Some(ext) = ext_ui::builtin(&id).filter(|ext| ext.actionable) else {
-                return iced::Task::none();
-            };
-            let current_grant = state.extension_grants.get(&id).cloned().unwrap_or_default();
-            if ext.manifest.name != name
-                || ext.manifest.version != version
-                || ext_ui::declared_permissions(ext) != permissions
-                || current_grant != shown_grant
-            {
-                state.sidebar.extension_selected = Some(id.clone());
-                state.sidebar.extension_confirm = Some(ExtConfirm::BuiltinGrant {
-                    id,
-                    name: ext.manifest.name.clone(),
-                    version: ext.manifest.version.clone(),
-                    permissions: ext_ui::declared_permissions(ext),
-                    shown_grant: current_grant,
-                });
-                notice(
-                    state,
-                    format!(
-                        "Something changed since you were asked, so nothing was granted. Review {name} again: the permissions below are the current ones."
-                    ),
-                );
-                return iced::Task::none();
-            }
-            state.extension_grants.insert(id.clone(), permissions);
-            if ext.default_enabled {
-                state.extension_enabled.remove(&id);
-            } else {
-                state.extension_enabled.insert(id, true);
-            }
-            notice(
-                state,
-                format!("{name} switched on with exactly the permissions you approved."),
-            );
-        }
-    }
-    iced::Task::none()
-}
-
+mod maintenance;
+use maintenance::{
+    auto_update_catalog_ready, auto_update_tick, maintenance_ready, repair_asked, start_maintenance,
+};
+mod confirm;
+use confirm::{ask_local_install, confirm, pick_local_folder};
 #[cfg(test)]
 #[path = "extensions_tests.rs"]
 mod tests;

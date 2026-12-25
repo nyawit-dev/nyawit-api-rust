@@ -261,6 +261,7 @@ fn flatten(imported: ImportedCollection, workspace: &mut Workspace) {
                 parent_id: group.parent_id,
                 parent_is_collection: group.parent_is_collection,
                 name: group.name,
+                display_name: group.display_name,
                 sort_order: group.sort_order,
                 docs: group.docs,
                 description: group.description,

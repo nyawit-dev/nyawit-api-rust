@@ -270,6 +270,7 @@ impl Importer<'_> {
             parent_id: parent_id.to_owned(),
             parent_is_collection: false,
             name: text_field(resource, "name").unwrap_or("Untitled folder".to_owned()),
+            display_name: String::new(),
             sort_order,
             docs: split_description(text_field(resource, "description").as_deref()).1,
             description: split_description(text_field(resource, "description").as_deref()).0,

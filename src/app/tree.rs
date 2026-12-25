@@ -688,6 +688,7 @@ mod drop_tests {
             parent_id: parent.to_owned(),
             parent_is_collection,
             name: id.to_owned(),
+            display_name: String::new(),
             sort_order: order,
             docs: String::new(),
             description: String::new(),

@@ -373,6 +373,7 @@ fn insert_into(
                 parent_id: parent_id.to_owned(),
                 parent_is_collection,
                 name,
+                display_name: String::new(),
                 sort_order: i64::try_from(groups.len()).unwrap_or(i64::MAX),
                 docs: String::new(),
                 description: String::new(),
@@ -417,6 +418,7 @@ fn ensure_groups(groups: &mut Vec<ImportedGroup>, collection_id: &str, segments:
                     parent_id: parent_id.to_owned(),
                     parent_is_collection,
                     name,
+                    display_name: String::new(),
                     sort_order: i64::try_from(groups.len()).unwrap_or(i64::MAX),
                     docs: String::new(),
                     description: String::new(),
@@ -441,13 +443,15 @@ fn collect_folder_meta(groups: &[ImportedGroup], prefix: &[String], out: &mut Ve
     for group in groups {
         let mut segments = prefix.to_vec();
         segments.push(group.name.clone());
-        if !group.docs.is_empty()
+        if !group.display_name.is_empty()
+            || !group.docs.is_empty()
             || !group.description.is_empty()
             || !group.tags.is_empty()
             || !group.defaults.is_empty()
         {
             out.push(json!({
                 "path": segments.join("/"),
+                "name": group.display_name,
                 "docs": group.docs,
                 "description": group.description,
                 "tags": group.tags,
@@ -464,6 +468,7 @@ fn set_group_meta(
     groups: &mut Vec<ImportedGroup>,
     collection_id: &str,
     segments: &[String],
+    display_name: String,
     docs: String,
     description: String,
     tags: Vec<String>,
@@ -485,6 +490,14 @@ fn set_group_meta(
     }
     ensure_groups(groups, collection_id, segments);
     if let Some(group) = find(groups, segments) {
+        // `folder.yml`'s `info.name` is what Bruno shows; the
+        // directory segment stays the path identity.
+        let display_name = display_name.trim().to_owned();
+        group.display_name = if display_name == group.name {
+            String::new()
+        } else {
+            display_name
+        };
         group.docs = docs;
         group.description = description;
         group.tags = tags;
@@ -655,6 +668,7 @@ fn import_native(files: &[(String, String)]) -> Result<ImportOutcome, String> {
                 &mut root_groups,
                 &collection.id,
                 &segments,
+                field_text(folder, "name"),
                 bruno::docs_text(folder.get("docs")),
                 bruno::docs_text(folder.get("description")),
                 bruno::info_tags(folder),
@@ -1214,6 +1228,7 @@ fn import_opencollection_project(files: &[(String, String)]) -> Result<ImportOut
                     &mut root_groups,
                     &collection.id,
                     &segments,
+                    field_text(&info, "name"),
                     bruno::docs_text(doc.get("docs")),
                     bruno::info_description(&info),
                     bruno::info_tags(&info),
@@ -1382,10 +1397,15 @@ fn import_bru_project(files: &[(String, String)]) -> Result<ImportOutcome, Strin
     for (_, dir) in &folder_dirs {
         ensure_groups(&mut root_groups, &collection.id, &path_segments(dir));
         if let Some(defaults) = folder_defaults.get(dir) {
+            let meta_name = files
+                .iter()
+                .find(|(path, _)| parent_dir(path) == dir && basename(path) == "folder.bru")
+                .map_or_else(String::new, |(_, text)| bru::meta_of(text).0);
             set_group_meta(
                 &mut root_groups,
                 &collection.id,
                 &path_segments(dir),
+                meta_name,
                 defaults.docs.clone(),
                 defaults.description.clone(),
                 defaults.tags.clone(),
@@ -1944,7 +1964,7 @@ fn opencollection_files(
             let dir = format!("{prefix}{}/", folder_segment(&group.name));
             let mut folder = json!({
                 "info": bruno::info_value(
-                    &group.name,
+                    group.label(),
                     Some("folder"),
                     Some(seq),
                     &group.tags,
@@ -2555,6 +2575,7 @@ mod tests {
             parent_id: "g-display".to_owned(),
             parent_is_collection: false,
             name: "01-customer".to_owned(),
+            display_name: String::new(),
             sort_order: 0,
             docs: String::new(),
             description: String::new(),
@@ -2569,6 +2590,7 @@ mod tests {
                 parent_id: collection.id.clone(),
                 parent_is_collection: true,
                 name: "04-auth".to_owned(),
+                display_name: String::new(),
                 sort_order: 0,
                 docs: String::new(),
                 description: String::new(),
@@ -2582,6 +2604,7 @@ mod tests {
                 parent_id: collection.id.clone(),
                 parent_is_collection: true,
                 name: "07-display-api".to_owned(),
+                display_name: String::new(),
                 sort_order: 1,
                 docs: String::new(),
                 description: String::new(),

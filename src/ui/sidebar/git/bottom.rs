@@ -152,6 +152,6 @@ fn tab(
             ..Default::default()
         }
     })
-    .on_press(Message::Git(GitMsg::SelectGitBottomTab(tab)))
+    .on_press(Message::Git(GitMsg::ToggleGitBottomTab(tab)))
     .into()
 }

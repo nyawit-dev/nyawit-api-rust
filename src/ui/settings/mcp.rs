@@ -17,10 +17,76 @@ use crate::ui::theme::{
 
 use super::{body_text, hint, rows, section, setting_row, switch, switch_maybe};
 
+/// `(len, mtime)` of a file, or `None` when it does not exist.
+type FileStamp = Option<(u64, u128)>;
+
+fn file_stamp(path: &std::path::Path) -> FileStamp {
+    std::fs::metadata(path).ok().map(|meta| {
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |since| since.as_nanos());
+        (meta.len(), mtime)
+    })
+}
+
+/// The MCP config and audit tail as last read from disk, keyed by
+/// the stamps of the files they came from. The view runs every
+/// frame; reading and parsing both files there put synchronous disk
+/// IO in front of Settings' first frame and every frame after it.
+/// A save or a new audit entry changes a stamp and reloads, so the
+/// page still shows live state.
+#[derive(Default)]
+struct McpDiskCache {
+    key: Option<(std::path::PathBuf, [FileStamp; 3])>,
+    config: Option<nyawit_commands::McpConfig>,
+    audit: Vec<serde_json::Value>,
+}
+
+impl McpDiskCache {
+    fn get_or_load(
+        &mut self,
+        key: (std::path::PathBuf, [FileStamp; 3]),
+        load: impl FnOnce() -> (nyawit_commands::McpConfig, Vec<serde_json::Value>),
+    ) -> (nyawit_commands::McpConfig, Vec<serde_json::Value>) {
+        if self.key.as_ref() != Some(&key) {
+            let (config, audit) = load();
+            self.config = Some(config);
+            self.audit = audit;
+            self.key = Some(key);
+        }
+        (self.config.clone().unwrap_or_default(), self.audit.clone())
+    }
+}
+
+thread_local! {
+    static MCP_DISK: std::cell::RefCell<McpDiskCache> =
+        const { std::cell::RefCell::new(McpDiskCache { key: None, config: None, audit: Vec::new() }) };
+}
+
+fn load_cached(dir: &std::path::Path) -> (nyawit_commands::McpConfig, Vec<serde_json::Value>) {
+    let key = (
+        dir.to_path_buf(),
+        [
+            file_stamp(&dir.join(nyawit_commands::CONFIG_FILE)),
+            file_stamp(&dir.join(nyawit_commands::AUDIT_FILE)),
+            file_stamp(&dir.join(format!("{}.1", nyawit_commands::AUDIT_FILE))),
+        ],
+    );
+    MCP_DISK.with(|cache| {
+        cache.borrow_mut().get_or_load(key, || {
+            (
+                nyawit_commands::load_config(dir).unwrap_or_default(),
+                nyawit_commands::audit_tail(dir, 5),
+            )
+        })
+    })
+}
+
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let dir = crate::app::update::settings::mcp_dir(state);
-    let config = nyawit_commands::load_config(&dir).unwrap_or_default();
-    let audit = nyawit_commands::audit_tail(&dir, 5);
+    let (config, audit) = load_cached(&dir);
     let last = audit.last();
     let server = state
         .mcp_server_url
@@ -386,4 +452,34 @@ fn when_closed_chip<'a>(
         }
     })
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_disk_state_is_reloaded_only_when_a_file_stamp_changes() {
+        let loads = std::cell::Cell::new(0);
+        let mut cache = McpDiskCache::default();
+        let key = |audit_len: u64| {
+            (
+                std::path::PathBuf::from("/data"),
+                [Some((10, 1)), Some((audit_len, 2)), None],
+            )
+        };
+        let load = |loads: &std::cell::Cell<i32>| {
+            loads.set(loads.get() + 1);
+            (
+                nyawit_commands::McpConfig::default(),
+                vec![serde_json::json!({"tool": "x"})],
+            )
+        };
+        let (_, audit) = cache.get_or_load(key(100), || load(&loads));
+        let (_, again) = cache.get_or_load(key(100), || load(&loads));
+        assert_eq!(loads.get(), 1, "same stamps: no per-frame disk read");
+        assert_eq!(audit.len(), again.len());
+        let _ = cache.get_or_load(key(160), || load(&loads));
+        assert_eq!(loads.get(), 2, "a new audit entry reloads");
+    }
 }

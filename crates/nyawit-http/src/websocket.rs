@@ -44,6 +44,8 @@ pub struct WsOptions {
     /// Text frames queued for sending before [`WsHandle::send_text`]
     /// waits (and [`WsHandle::try_send_text`] reports full).
     pub outgoing_buffer: usize,
+    /// Extra handshake headers (e.g. from the tab's Headers & Auth tabs).
+    pub headers: Vec<(String, String)>,
 }
 
 impl Default for WsOptions {
@@ -55,6 +57,7 @@ impl Default for WsOptions {
             ping_interval: Some(Duration::from_secs(30)),
             event_buffer: EVENT_BUFFER,
             outgoing_buffer: OUTGOING_BUFFER,
+            headers: Vec::new(),
         }
     }
 }
@@ -255,7 +258,29 @@ async fn serve_once(
     events: &mpsc::Sender<WsEvent>,
     cancel: &CancellationToken,
 ) -> ServeOutcome {
-    let dial = tokio::time::timeout(options.connect_timeout, connect_async(url));
+    let request = {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+        use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
+        let mut req = match url.into_client_request() {
+            Ok(req) => req,
+            Err(err) => {
+                return ServeOutcome::Dropped {
+                    reason: format!("invalid WebSocket URL: {err}"),
+                    made_progress: false,
+                };
+            }
+        };
+        for (key, value) in &options.headers {
+            if let (Ok(name), Ok(val)) = (
+                HeaderName::from_bytes(key.trim().as_bytes()),
+                HeaderValue::from_str(value),
+            ) {
+                req.headers_mut().insert(name, val);
+            }
+        }
+        req
+    };
+    let dial = tokio::time::timeout(options.connect_timeout, connect_async(request));
     let stream = tokio::select! {
         biased;
         () = cancel.cancelled() => return ServeOutcome::Cancelled,

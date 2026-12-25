@@ -68,6 +68,7 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
                     | crate::message::WorkspaceMsg::BruOpenWithoutMigration
                     | crate::message::WorkspaceMsg::BruMigrationRefused
                     | crate::message::WorkspaceMsg::BruMigrationProgress { .. }
+                    | crate::message::WorkspaceMsg::BruMigrationCancelled
                     | crate::message::WorkspaceMsg::BruMigrationFinished(_)
                     | crate::message::WorkspaceMsg::BruMigrationDialogClosed,
                 )
@@ -101,9 +102,6 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
             .set(state.tree_generation.get().wrapping_add(1));
     }
     let before = (state.tabs.active, state.tabs.tabs.len());
-    let status_before = state.status_message.clone();
-    #[cfg(feature = "self-update")]
-    let update_before = update_notice(&state.update);
     let task = dispatch(state, message);
     // A response landing under an open find bar owes a background
     // scan of the new body; spawn it here so no landing path scans
@@ -112,12 +110,6 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
     state
         .tabs
         .enforce_memory_budget(crate::state::tabs::TAB_RESPONSE_BUDGET_BYTES);
-    collect_notifications(state, status_before.as_deref());
-    #[cfg(feature = "self-update")]
-    if let Some(notice) = update_notice(&state.update).filter(|n| Some(n) != update_before.as_ref())
-    {
-        push_notification(state, notice);
-    }
     crate::ui::layout::sync_strip_labels(&mut state.tabs);
     let task = if before == (state.tabs.active, state.tabs.tabs.len()) {
         task
@@ -127,68 +119,9 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
 
     if dirty {
         state.session_dirty = true;
+        state.session_autosave_pending = true;
     }
     task
-}
-
-/// The notifications list keeps the newest entries only; older ones
-/// fall off so a long session cannot grow it without bound.
-const NOTIFICATIONS_KEPT: usize = 50;
-
-fn push_notification(state: &mut AppState, text: String) {
-    if state
-        .notifications
-        .last()
-        .is_some_and(|last| last.text == text)
-    {
-        return;
-    }
-    state.notifications.push(super::Notification {
-        text,
-        read: state.notifications_panel_open,
-    });
-    let excess = state.notifications.len().saturating_sub(NOTIFICATIONS_KEPT);
-    state.notifications.drain(..excess);
-}
-
-/// A status toast that just appeared also lands in the bottom-right
-/// notifications list, so it can be read after the toast fades.
-/// Progress lines ("Parsing…") are not notifications: the outcome
-/// that replaces them is.
-fn collect_notifications(state: &mut AppState, status_before: Option<&str>) {
-    let Some(msg) = state.status_message.as_deref() else {
-        return;
-    };
-    let msg = msg.trim();
-    if msg.is_empty() || Some(msg) == status_before || msg.ends_with('…') || msg.ends_with("...")
-    {
-        return;
-    }
-    let text = msg.to_owned();
-    push_notification(state, text);
-}
-
-/// The notification an update state deserves, if any: a new release,
-/// a finished install awaiting restart, a failure, or a manual check
-/// confirming the app is current.
-#[cfg(feature = "self-update")]
-fn update_notice(update: &super::UpdateState) -> Option<String> {
-    use super::UpdateState;
-    match update {
-        UpdateState::Available(info) => Some(format!("Nyawit API {} is available", info.version)),
-        UpdateState::Ready(version) => Some(format!(
-            "Nyawit API {version} installed — restart to update"
-        )),
-        UpdateState::RolledBack => {
-            Some("Rolled back to the previous version — restart to use it".to_owned())
-        }
-        UpdateState::Failed(err) => Some(format!("Update failed: {err}")),
-        UpdateState::UpToDate => Some(format!(
-            "Nyawit API {} is up to date",
-            env!("CARGO_PKG_VERSION")
-        )),
-        UpdateState::Idle | UpdateState::Checking | UpdateState::Installing => None,
-    }
 }
 
 /// Whether `message` can change the collections tree rows. Deliberately
@@ -207,13 +140,16 @@ fn affects_tree(message: &Message) -> bool {
             | Message::Layout(_)
             | Message::App(
                 crate::message::AppMsg::SpinnerTick
+                    | crate::message::AppMsg::SessionAutosaveTick
                     | crate::message::AppMsg::MenuToggled(_)
                     | crate::message::AppMsg::MenuDismissed
                     | crate::message::AppMsg::TabStripScrolled { .. }
                     | crate::message::AppMsg::ToggleVersionPanel
                     | crate::message::AppMsg::ToggleNotificationsPanel
                     | crate::message::AppMsg::CloseStatusPanels
-                    | crate::message::AppMsg::ClearNotifications
+                    | crate::message::AppMsg::RefreshNotifications
+                    | crate::message::AppMsg::NotificationsLoaded(_)
+                    | crate::message::AppMsg::OpenNotificationUrl(_)
                     | crate::message::AppMsg::DismissStatus(_)
                     | crate::message::AppMsg::FocusNextField
                     | crate::message::AppMsg::FocusPreviousField
@@ -241,24 +177,63 @@ fn affects_tree(message: &Message) -> bool {
                     | crate::message::SidebarMsg::ItemDragHover { .. }
                     | crate::message::SidebarMsg::ItemDragLeave(_)
                     | crate::message::SidebarMsg::TreeScrolled(_)
+                    // Switching the sidebar panel (or the Extensions
+                    // tab/query) does not change tree rows; the
+                    // follow-up work it schedules (Git refresh,
+                    // catalog fetch) arrives as its own message and
+                    // bumps then. Without this, first opening
+                    // Extensions/Git/Settings rebuilt and re-measured
+                    // every tree row on the same frame.
+                    | crate::message::SidebarMsg::PanelSelected(_)
+                    | crate::message::SidebarMsg::ExtensionTabChanged(_)
+                    | crate::message::SidebarMsg::ExtensionQueryChanged(_)
+                    | crate::message::SidebarMsg::ExtensionLocalPathChanged(_)
+            )
+            // Opening/closing Settings does not change tree rows.
+            // Theme and icon-theme changes are separate messages and
+            // still bump, so row icons stay fresh.
+            | Message::Settings(
+                crate::message::SettingsMsg::PageSelected(_)
+                    | crate::message::SettingsMsg::Closed
             )
     )
 }
 
 /// Whether `message` changes persisted session state, i.e. whether a
-/// manual save (or the exit flush) would write anything new. Transient UI
-/// (manual-save ticks, spinner frames, read-only viewer navigation) must
-/// not mark dirty: saving serializes every tab, so marking a selection
-/// scroll dirty would leave a phantom "unsaved" state — and historically
-/// fed a 250 ms autosave tick that rewrote the whole session for no reason.
-/// Expanded editors DO dirty on content edits (their write-back mutates the
-/// snapshot); navigation/selection/search inside them does not.
+/// manual save (or the exit flush, or the session autosave) would write
+/// anything new. Transient UI (autosave ticks, spinner frames, read-only
+/// viewer navigation, protocol feed traffic) must not mark dirty: saving
+/// serializes every tab, so marking a selection scroll dirty would leave
+/// a phantom "unsaved" state and feed the autosave a rewrite for no
+/// reason. Expanded editors DO dirty on content edits (their write-back
+/// mutates the snapshot); navigation/selection/search inside them does
+/// not. The protocol configuration the snapshot keeps (the SSE config
+/// sub-tab, the gRPC request JSON / schema path / picked service and
+/// method) dirties like any other tab field; the WS draft and config
+/// sub-tab already do, as `RequestMsg`s.
 pub(crate) fn marks_session_dirty(message: &Message) -> bool {
     if let Message::Variable(variable) = message {
         return matches!(variable, crate::message::VariableMsg::Save);
     }
     if let Message::Request(crate::message::RequestMsg::FormValueEdited(_, editor_msg)) = message {
         return editor_msg.edits_content();
+    }
+    // Protocol messages are feed traffic and connection state, which
+    // the snapshot never keeps — except the configuration picks below,
+    // which it does. `Discovered` can move the picked service/method
+    // (auto-select, or clear them on failure), so it counts too.
+    if let Message::Sse(sse) = message {
+        return matches!(sse, crate::message::SseMsg::TabSelected(_));
+    }
+    if let Message::Grpc(grpc) = message {
+        return match grpc {
+            crate::message::GrpcMsg::ServiceSelected(_)
+            | crate::message::GrpcMsg::MethodSelected(_)
+            | crate::message::GrpcMsg::SchemaPathChanged(_)
+            | crate::message::GrpcMsg::Discovered { .. } => true,
+            crate::message::GrpcMsg::RequestEdited(editor_msg) => editor_msg.edits_content(),
+            _ => false,
+        };
     }
     // The code editors publish a message for every pointer move over them
     // (hover tracking) and for scrolls and focus changes. None of those
@@ -278,6 +253,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
         message,
         Message::App(
             crate::message::AppMsg::SaveSession
+                | crate::message::AppMsg::SessionAutosaveTick
                 | crate::message::AppMsg::WindowCloseRequested(_)
                 | crate::message::AppMsg::Noop
                 | crate::message::AppMsg::SpinnerTick
@@ -552,6 +528,32 @@ mod dirty_tests {
     use crate::message::RequestMsg;
 
     #[test]
+    fn opening_a_panel_or_settings_does_not_rebuild_the_tree() {
+        use crate::message::{SettingsMsg, SidebarMsg, SidebarPanel};
+        for panel in [
+            SidebarPanel::Collections,
+            SidebarPanel::History,
+            SidebarPanel::Environments,
+            SidebarPanel::Git,
+            SidebarPanel::Extensions,
+        ] {
+            assert!(
+                !affects_tree(&Message::Sidebar(SidebarMsg::PanelSelected(panel))),
+                "panel switch must not rebuild tree rows"
+            );
+        }
+        assert!(!affects_tree(&Message::Settings(SettingsMsg::PageSelected(
+            crate::ui::settings::Page::General
+        ))));
+        assert!(!affects_tree(&Message::Settings(SettingsMsg::Closed)));
+        // Theme/icon changes can change row icons: still rebuild.
+        assert!(affects_tree(&Message::Settings(SettingsMsg::ThemeChanged(1))));
+        assert!(affects_tree(&Message::Settings(
+            SettingsMsg::ExtensionIconsSelected(None)
+        )));
+    }
+
+    #[test]
     fn viewer_navigation_never_dirties_but_edits_do() {
         use crate::ui::widgets::nyawit_editor::Msg as EditorMessage;
 
@@ -713,6 +715,49 @@ mod dirty_tests {
             VariableMsg::DraftChanged("x".to_owned())
         )));
         assert!(marks_session_dirty(&Message::Variable(VariableMsg::Save)));
+    }
+
+    #[test]
+    fn the_autosave_tick_never_dirties_but_protocol_configuration_does() {
+        use crate::message::{GrpcMsg, SseMsg};
+        use crate::ui::widgets::nyawit_editor::Msg as EditorMessage;
+
+        assert!(!marks_session_dirty(&Message::App(
+            crate::message::AppMsg::SessionAutosaveTick
+        )));
+        assert!(!affects_tree(&Message::App(
+            crate::message::AppMsg::SessionAutosaveTick
+        )));
+
+        // The configuration the snapshot keeps dirties, so the autosave
+        // (and a manual save) actually writes it.
+        assert!(marks_session_dirty(&Message::Sse(SseMsg::TabSelected(
+            crate::state::tabs::SseConfigTab::Headers
+        ))));
+        assert!(marks_session_dirty(&Message::Grpc(
+            GrpcMsg::ServiceSelected("greet.v1.Greeter".into())
+        )));
+        assert!(marks_session_dirty(&Message::Grpc(GrpcMsg::MethodSelected(
+            "SayHello".into()
+        ))));
+        assert!(marks_session_dirty(&Message::Grpc(
+            GrpcMsg::SchemaPathChanged("greet.proto".into())
+        )));
+        assert!(marks_session_dirty(&Message::Grpc(GrpcMsg::RequestEdited(
+            EditorMessage::Action(nyawit_editor::Action::InsertChar('x')),
+        ))));
+        assert!(marks_session_dirty(&Message::Grpc(GrpcMsg::Discovered {
+            tab_id: "t".into(),
+            generation: 1,
+            result: Err("nope".into()),
+        })));
+
+        // Feed traffic and connection state still never dirty.
+        assert!(!marks_session_dirty(&Message::Sse(SseMsg::Connect)));
+        assert!(!marks_session_dirty(&Message::Grpc(GrpcMsg::Call)));
+        assert!(!marks_session_dirty(&Message::Grpc(GrpcMsg::RequestEdited(
+            EditorMessage::Release,
+        ))));
     }
 
     #[test]
@@ -1129,33 +1174,204 @@ mod notification_tests {
     use crate::message::AppMsg;
 
     #[test]
-    fn status_toasts_and_update_events_collect_as_notifications() {
+    fn github_notifications_mark_read_preserve_read_state_and_clear() {
         let dir = crate::test_support::TempDir::new("notifications");
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
-        // A progress line is not a notification.
-        state.status_message = Some(crate::i18n::tr("Parsing command…").to_owned());
-        let _ = update(&mut state, Message::App(AppMsg::Noop));
-        assert!(state.notifications.is_empty());
-        // A real status message is, once, unread.
+        // Local status toasts no longer pollute the GitHub notifications bell.
         let _ = update(
             &mut state,
-            Message::App(AppMsg::OpenFailed("Could not open folder".to_owned())),
+            Message::App(AppMsg::OpenFailed("Local error".to_owned())),
+        );
+        assert!(state.notifications.is_empty());
+
+        let loaded = vec![crate::app::Notification {
+            id: "gh-release-1".to_owned(),
+            kind: crate::app::NotificationKind::Info,
+            title: "Nyawit API 0.9.1".to_owned(),
+            body: "Release notes".to_owned(),
+            published_at: "2026-12-24".to_owned(),
+            url: Some(
+                "https://github.com/nyawit-dev/nyawit-api-rust/releases/tag/v0.9.1".to_owned(),
+            ),
+            read: false,
+        }];
+        let _ = update(
+            &mut state,
+            Message::App(AppMsg::NotificationsLoaded(Ok(loaded.clone()))),
         );
         assert_eq!(state.notifications.len(), 1);
-        assert_eq!(state.notifications[0].text, "Could not open folder");
         assert!(!state.notifications[0].read);
-        // The version panel and the notifications panel are separate:
-        // opening one closes the other, and only the notifications
-        // panel marks them read.
+
         let _ = update(&mut state, Message::App(AppMsg::ToggleVersionPanel));
         assert!(state.version_panel_open);
         assert!(!state.notifications_panel_open);
         assert!(!state.notifications[0].read);
+
         let _ = update(&mut state, Message::App(AppMsg::ToggleNotificationsPanel));
         assert!(state.notifications_panel_open);
         assert!(!state.version_panel_open);
         assert!(state.notifications[0].read);
+
+        let _ = update(
+            &mut state,
+            Message::App(AppMsg::NotificationsLoaded(Ok(loaded))),
+        );
+        assert!(state.notifications[0].read);
+
         let _ = update(&mut state, Message::App(AppMsg::ClearNotifications));
         assert!(state.notifications.is_empty());
+        assert!(state.dismissed_notifications.contains("gh-release-1"));
+
+        // Closing and reopening does not re-fetch or bring back cleared items.
+        let _ = update(&mut state, Message::App(AppMsg::ToggleNotificationsPanel));
+        assert!(!state.notifications_panel_open);
+        let _ = update(&mut state, Message::App(AppMsg::ToggleNotificationsPanel));
+        assert!(state.notifications_panel_open);
+        assert!(!state.notifications_loading);
+        assert!(state.notifications.is_empty());
+
+        // Re-fetching keeps cleared IDs hidden, while a new release still appears.
+        let newer = crate::app::Notification {
+            id: "gh-release-2".to_owned(),
+            kind: crate::app::NotificationKind::Warning,
+            title: "Nyawit API 0.9.2".to_owned(),
+            body: "New announcement".to_owned(),
+            published_at: "2026-12-25".to_owned(),
+            url: None,
+            read: false,
+        };
+        let _ = update(
+            &mut state,
+            Message::App(AppMsg::NotificationsLoaded(Ok(vec![
+                newer,
+                crate::app::Notification {
+                    id: "gh-release-1".to_owned(),
+                    kind: crate::app::NotificationKind::Info,
+                    title: "Nyawit API 0.9.1".to_owned(),
+                    body: "Release notes".to_owned(),
+                    published_at: "2026-12-24".to_owned(),
+                    url: None,
+                    read: false,
+                },
+            ]))),
+        );
+        assert_eq!(state.notifications.len(), 1);
+        assert_eq!(state.notifications[0].id, "gh-release-2");
+    }
+
+    /// Regression smoke test: boot -> Settings, Command Palette, Create
+    /// Collection, and Environment Compare picker must all open cleanly
+    /// without being blocked by boot notices or stale modals.
+    #[test]
+    fn ui_flow_smoke_settings_palette_create_collection_and_env_compare() {
+        use crate::message::{PaletteMsg, SettingsMsg, SidebarMsg};
+
+        let dir = crate::test_support::TempDir::new("ui-flow-smoke");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+
+        // Settings opens and closes.
+        let _ = update(
+            &mut state,
+            Message::Settings(SettingsMsg::PageSelected(
+                crate::ui::settings::Page::General,
+            )),
+        );
+        assert!(state.settings_page.is_some(), "Settings view should open");
+        let _ = update(&mut state, Message::Settings(SettingsMsg::Closed));
+        assert!(state.settings_page.is_none(), "Settings view should close");
+
+        // Command palette opens and closes.
+        let _ = update(&mut state, Message::Palette(PaletteMsg::Open));
+        assert!(state.palette_open, "Command palette should open");
+        let _ = update(&mut state, Message::Palette(PaletteMsg::Close));
+        assert!(!state.palette_open, "Command palette should close");
+
+        // Create Collection dialog opens and cancels.
+        let _ = update(
+            &mut state,
+            Message::Sidebar(SidebarMsg::CreateCollectionOpened),
+        );
+        assert!(
+            state.sidebar.create_collection.is_some(),
+            "Create Collection dialog should open"
+        );
+        let _ = update(
+            &mut state,
+            Message::Sidebar(SidebarMsg::CreateCollectionCancelled),
+        );
+        assert!(state.sidebar.create_collection.is_none());
+
+        // Environment Compare picker opens and closes.
+        let _ = update(
+            &mut state,
+            Message::Sidebar(SidebarMsg::EnvironmentCreated),
+        );
+        let _ = update(
+            &mut state,
+            Message::Sidebar(SidebarMsg::EnvironmentCreated),
+        );
+        assert!(state.environments.len() >= 2);
+        let first_id = state.environments[0].id.clone();
+        let _ = update(
+            &mut state,
+            Message::Sidebar(SidebarMsg::EnvironmentComparePickerOpened(first_id)),
+        );
+        assert!(
+            state.sidebar.env_compare_picker.is_some(),
+            "Compare Environment picker dialog should open"
+        );
+        let _ = update(
+            &mut state,
+            Message::Sidebar(SidebarMsg::EnvironmentComparePickerClosed),
+        );
+        assert!(state.sidebar.env_compare_picker.is_none());
+    }
+
+    #[test]
+    fn settings_gear_and_escape_clear_open_popovers_and_menus() {
+        use crate::message::{MenuId, SettingsMsg, SidebarMsg};
+
+        let dir = crate::test_support::TempDir::new("gui-fixes-smoke");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+
+        // Escape / CancelRename closes dropdowns and popovers.
+        state.chrome.open_menu = Some(MenuId::Workspace);
+        state.version_panel_open = true;
+        state.notifications_panel_open = true;
+        state.git.branch_popup_open = true;
+        let _ = update(&mut state, Message::Sidebar(SidebarMsg::CancelRename));
+        assert!(state.chrome.open_menu.is_none());
+        assert!(!state.version_panel_open);
+        assert!(!state.notifications_panel_open);
+        assert!(!state.git.branch_popup_open);
+
+        // Gear Settings clears transient chrome & extension notices so Settings is visible.
+        state.chrome.open_menu = Some(MenuId::Environment);
+        state.version_panel_open = true;
+        state.notifications_panel_open = true;
+        state.palette_open = true;
+        state.sidebar.extension_notice = Some("Old notice".to_owned());
+        let _ = update(
+            &mut state,
+            Message::Settings(SettingsMsg::PageSelected(
+                crate::ui::settings::Page::General,
+            )),
+        );
+        assert!(state.settings_page.is_some());
+        assert!(state.chrome.open_menu.is_none());
+        assert!(!state.version_panel_open);
+        assert!(!state.notifications_panel_open);
+        assert!(!state.palette_open);
+        assert!(state.sidebar.extension_notice.is_none());
+
+        // Reserved Windows folder names are safely suffixed.
+        assert_eq!(
+            crate::state::sidebar::CreateCollectionDialog::derive_folder_name("CON"),
+            "CON-col"
+        );
+        assert_eq!(
+            crate::state::sidebar::CreateCollectionDialog::derive_folder_name("my api."),
+            "my api"
+        );
     }
 }

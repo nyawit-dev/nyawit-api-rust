@@ -2,7 +2,7 @@ use iced::widget::Text;
 
 use crate::message::{
     AppMsg, ImportMsg, LayoutMsg, Message, ProductivityMsg, RequestMsg, SettingsMsg, SidebarMsg,
-    SidebarPanel, ToolsMsg,
+    SidebarPanel, ToolsMsg, WorkspaceMsg,
 };
 use crate::state::tools::ToolsTab;
 use crate::ui::icons;
@@ -51,7 +51,7 @@ const fn suggested(command: Command) -> Command {
     }
 }
 
-pub static COMMANDS: [Command; 38] = [
+pub static COMMANDS: [Command; 44] = [
     suggested(command("New Tab", Some("new_tab"), icons::plus, || {
         Message::Request(RequestMsg::NewTab)
     })),
@@ -123,6 +123,24 @@ pub static COMMANDS: [Command; 38] = [
     }),
     command("Show Source Control", None, icons::git_branch, || {
         Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Git))
+    }),
+    command("Git Init Collection Repo", None, icons::git_branch, || {
+        Message::Workspace(WorkspaceMsg::GitInit)
+    }),
+    command("Git Init Workspace Repo", None, icons::git_branch, || {
+        Message::Workspace(WorkspaceMsg::GitInitWorkspace)
+    }),
+    command("Git Commit Collection", None, icons::git_branch, || {
+        Message::Workspace(WorkspaceMsg::GitCommit)
+    }),
+    command("Git Pull Collection", None, icons::git_branch, || {
+        Message::Workspace(WorkspaceMsg::GitPull)
+    }),
+    command("Git Push Collection", None, icons::git_branch, || {
+        Message::Workspace(WorkspaceMsg::GitPush)
+    }),
+    command("Git Resolve Merge Conflicts", None, icons::git_branch, || {
+        Message::Workspace(WorkspaceMsg::ConflictsOpened)
     }),
     command(
         "Search And Replace In Collections",

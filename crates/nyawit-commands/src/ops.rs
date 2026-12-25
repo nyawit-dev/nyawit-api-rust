@@ -247,6 +247,7 @@ pub(crate) fn ensure_folder(imported: &mut ImportedCollection, chain: &[String])
                     parent_id: parent_id.to_owned(),
                     parent_is_collection,
                     name: first.clone(),
+                    display_name: String::new(),
                     sort_order: i64::try_from(groups.len()).unwrap_or(i64::MAX),
                     docs: String::new(),
                     description: String::new(),

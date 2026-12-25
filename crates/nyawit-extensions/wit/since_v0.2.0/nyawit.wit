@@ -165,7 +165,9 @@ world importer-extension {
     export import-collection: func(bytes: list<u8>, filename: string) -> result<string, string>;
 }
 
-/// The `exporter` world: converts Nyawit collection JSON into exported file bytes.
+/// The `exporter` world: converts Nyawit collection JSON into exported
+/// file bytes. The JSON is secret-redacted by the host before the guest
+/// sees it; there is no include-secrets switch on this path.
 world exporter-extension {
     import host;
     export export-collection: func(collection-json: string) -> result<list<u8>, string>;

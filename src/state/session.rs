@@ -174,6 +174,23 @@ pub struct AppSession {
         skip_serializing_if = "crate::ui::sidebar::extensions::ExtUiState::is_default"
     )]
     pub extension_ui: crate::ui::sidebar::extensions::ExtUiState,
+    /// GitHub notification IDs dismissed by the user via Clear.
+    #[serde(
+        default,
+        deserialize_with = "lenient_or_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub dismissed_notifications: Vec<String>,
+    /// Collections-tree rows left expanded (collection and folder ids,
+    /// sorted), so the tree reopens as it was left. Absent — every
+    /// session saved before this existed — is a fully collapsed tree,
+    /// as those sessions were shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expanded_tree: Vec<String>,
+    /// Requests whose saved-examples rows were left expanded (request
+    /// ids, sorted), like `expanded_tree`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expanded_examples: Vec<String>,
 }
 
 impl Default for AppSession {
@@ -224,6 +241,9 @@ impl Default for AppSession {
             extension_enabled: BTreeMap::new(),
             extension_grants: BTreeMap::new(),
             extension_ui: Default::default(),
+            dismissed_notifications: Vec::new(),
+            expanded_tree: Vec::new(),
+            expanded_examples: Vec::new(),
         }
     }
 }
@@ -401,6 +421,30 @@ mod tests {
         let restored: AppSession =
             serde_json::from_str(&serde_json::to_string(&custom).unwrap()).unwrap();
         assert_eq!(restored.keybindings, custom.keybindings);
+    }
+
+    #[test]
+    fn expanded_tree_is_skipped_at_its_default_and_round_trips() {
+        let json = serde_json::to_value(AppSession::default()).unwrap();
+        assert!(
+            json.get("expanded_tree").is_none(),
+            "a collapsed tree adds nothing to the saved session"
+        );
+        assert!(json.get("expanded_examples").is_none());
+        let back: AppSession = serde_json::from_str(r#"{"tabs": []}"#).unwrap();
+        assert!(
+            back.expanded_tree.is_empty() && back.expanded_examples.is_empty(),
+            "sessions from before the fields restore collapsed, as shown"
+        );
+        let open = AppSession {
+            expanded_tree: vec!["col-a".into(), "folder-b".into()],
+            expanded_examples: vec!["req-c".into()],
+            ..AppSession::default()
+        };
+        let restored: AppSession =
+            serde_json::from_str(&serde_json::to_string(&open).unwrap()).unwrap();
+        assert_eq!(restored.expanded_tree, open.expanded_tree);
+        assert_eq!(restored.expanded_examples, open.expanded_examples);
     }
 
     #[test]

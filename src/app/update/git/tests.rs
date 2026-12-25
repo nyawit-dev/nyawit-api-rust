@@ -1133,6 +1133,13 @@ fn the_git_window_toggles_apart_from_the_commit_panel() {
     );
     settle(&mut state, GitMsg::ToggleGitLog);
     assert!(!state.git.log_open, "the status bar toggle closes it");
+    settle(&mut state, GitMsg::ToggleGitLog);
+    assert!(state.git.log_open);
+    settle(
+        &mut state,
+        GitMsg::ToggleGitBottomTab(crate::state::git::GitBottomTab::Repositories),
+    );
+    assert!(!state.git.log_open, "clicking the open tab closes it");
 }
 
 #[test]

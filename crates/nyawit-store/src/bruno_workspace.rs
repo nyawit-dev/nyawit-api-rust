@@ -339,11 +339,18 @@ pub fn remove_collection(root: &Path, collection_path: &Path) -> Result<bool> {
         return Ok(false);
     }
     let resolved = resolve(root, &collection_path.to_string_lossy());
+    let resolved_canon = fs::canonicalize(&resolved).ok();
     let mut manifest = read_manifest(root)?;
     let before = manifest.collections.len();
-    manifest
-        .collections
-        .retain(|reference| reference.path != resolved);
+    manifest.collections.retain(|reference| {
+        if reference.path == resolved {
+            return false;
+        }
+        if let (Some(target), Ok(other)) = (&resolved_canon, fs::canonicalize(&reference.path)) {
+            return target != &other;
+        }
+        true
+    });
     if manifest.collections.len() == before {
         return Ok(false);
     }

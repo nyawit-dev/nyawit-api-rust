@@ -153,7 +153,8 @@ pub(crate) enum Command {
     Docs(Box<DocsOptions>),
     Git(Box<GitOptions>),
     Mcp(McpOptions),
-    Help,
+    /// Help for one subcommand, or the whole usage for `None`.
+    Help(Option<&'static str>),
     Version,
 }
 
@@ -390,7 +391,72 @@ pub(crate) fn utf8(args: impl IntoIterator<Item = OsString>) -> Result<Vec<Strin
         .collect()
 }
 
+/// The subcommands that carry their own help text.
+const TOPICS: [&str; 9] = [
+    "run", "request", "import", "export", "codegen", "validate", "docs", "git", "mcp",
+];
+
+/// Help for one subcommand (`None` is the whole usage). Every topic
+/// names its usage line and options, so `nyawit-cli mcp --help`
+/// answers without the full manual.
+pub(crate) fn help_for(topic: Option<&str>) -> &'static str {
+    match topic {
+        Some("run") => {
+            "Usage: nyawit-cli run <SOURCE> [OPTIONS]\n\nSends every request in a collection, in the order the app lists them,\nand prints one line per request. SOURCE is a collection file, a Bruno\ncollection or workspace folder, or a saved collection's name or id.\n\nOptions:\n  --request <NAME>   Send only requests with this name or id\n  --env <NAME>       Expand {{variables}} from this environment\n  --var <KEY=VALUE>  Set a variable, over --env; repeatable\n  --timeout <MS>     Timeout per request [default: 30000]\n  --insecure         Accept invalid TLS certificates\n  --no-scripts       Don't run pre-request and test scripts\n  --tests-only       Only requests with a test script or assertion\n  --tags <A,B>       Only requests with any of these tags\n  --exclude-tags <A,B>  Leave out requests with any of these tags\n  --bail             Stop after the first failed request\n  --parallel <N>     Send up to N requests at once [default: 1]\n  --delay <MS>       Wait this long between requests\n  --contract <PATH>  Check exchanges against an OpenAPI document\n  --csv-file-path <PATH> / --json-file-path <PATH>\n                     Run once per data row / array object\n  --iteration-count <N>  Run the collection N times [default: 1]\n  --json             Print the results as JSON\n  --reporter-json/--reporter-html/--reporter-junit <PATH>\n                     Write that report to a file\n  -o, --output <PATH>  Write the report here, in --format's format\n  -f, --format <FORMAT>  json (default), junit or html\n  --data-dir <DIR>   Where the app keeps its data\n  --extensions-dir <DIR>  Where installed extensions live\n  --safe-mode        Disable third-party WASM extensions\n  -h, --help         Print this help"
+        }
+        Some("request") => {
+            "Usage: nyawit-cli request [METHOD] <URL> [OPTIONS]\n\nSends one ad-hoc request. METHOD defaults to GET, or POST when\n--data/--form is given.\n\nOptions:\n  -H 'Name: value'   A header; repeatable\n  --query <K=V>      A query parameter; repeatable\n  -d, --data <BODY>  The request body\n  --body-type <TYPE> none, json, text, form or graphql\n  --form <K=V>       A form field; repeatable\n  --bearer <TOKEN>   Authorization: Bearer <TOKEN>\n  --basic <USER:PASSWORD>  HTTP basic auth\n  --curl '<command>' Import a curl or httpie command instead\n  --var <K=V>        {{variables}} in the URL, headers and body\n  --timeout <MS>     Timeout in milliseconds\n  --insecure         Accept invalid TLS certificates\n  --json             Status, headers and body as JSON\n  -o <PATH>          Write the body to a file\n  --fail             Exit 1 when the status is 400 or more\n  -h, --help         Print this help"
+        }
+        Some("import") => {
+            "Usage: nyawit-cli import <SOURCE> --to <FOLDER> [--force]\n\nReads any supported collection file or folder (Postman, OpenAPI,\nInsomnia, HAR, Bruno/OpenCollection, Nyawit native) and writes it as\na Bruno/OpenCollection folder under --to, one subfolder per\ncollection. Refuses a non-empty folder without --force and never\nwrites secrets.\n\nOptions:\n  --to <FOLDER>      Where to write the folder(s) (required)\n  --force            Write into a non-empty folder\n  -h, --help         Print this help"
+        }
+        Some("export") => {
+            "Usage: nyawit-cli export <SOURCE> [--format <FORMAT>] [-o <PATH>]\n\nWrites one collection as --format native (default), postman,\nopenapi, openapi-yaml, bruno or har, to stdout or -o. Secrets are\nstripped unless --include-secrets.\n\nOptions:\n  --format <FORMAT>  The export format\n  -o, --output <PATH>  Write here instead of stdout\n  --include-secrets  Keep secret values in the export\n  -h, --help         Print this help"
+        }
+        Some("codegen") => {
+            "Usage: nyawit-cli codegen <SOURCE> --lang <LANG> [--request <NAME>]\n\nPrints one request as code: --lang rust, kotlin, csharp, swift,\nnode, python, javascript, go or curl. --request names the request\n(a one-request collection needs none); --curl '<command>' works\nwithout a collection. {{variables}} expand from --env/--var.\n\nOptions:\n  --lang <LANG>      The language to generate (required)\n  --request <NAME>   Which request to generate\n  --env <NAME>       Environment for {{variables}}\n  --var <KEY=VALUE>  Set a variable; repeatable\n  -h, --help         Print this help"
+        }
+        Some("validate") => {
+            "Usage: nyawit-cli validate <SOURCE> [--json] [--strict]\n\nParses the source and reports empty URLs, duplicate names in a\nfolder, invalid JSON bodies and unresolved {{variables}}.\nUnresolved variables are warnings unless --strict; errors exit 1.\n\nOptions:\n  --json             Print the findings as JSON\n  --strict           Unresolved variables are errors too\n  -h, --help         Print this help"
+        }
+        Some("docs") => {
+            "Usage: nyawit-cli docs generate [SOURCE] [OPTIONS]\n\nWrites one standalone HTML documentation page (no CDN, no scripts,\ncredential values masked). SOURCE defaults to the current folder.\nEnvironments ride along only when asked for.\n\nOptions:\n  -o, --output <PATH>  Where to write [default:\n                       <collection>-documentation.html]\n  --envs <A,B>         Environments to include\n  --all-envs           Include every environment\n  --exclude-envs <A,B> Environments to leave out\n  --tags <A,B>         Only document requests with these tags\n  --exclude-tags <A,B> Leave out requests with these tags\n  --data-dir <DIR>     Where the app keeps its data\n  -h, --help           Print this help"
+        }
+        Some("git") => {
+            "Usage: nyawit-cli git <ACTION> [PATH] [OPTIONS]\n\nGit actions on a workspace or collection folder that is a git\nrepository; PATH defaults to the current folder.\n\nActions:\n  git status [PATH] [--json]     Branch, ahead/behind, changed files\n  git diff [PATH] [-- <file>]    Uncommitted changes, or one file's\n  git stage [PATH] <file...>     Stage files (unstage/discard likewise;\n                                 discard also needs --yes)\n  git commit [PATH] -m <MSG> [--all]  Commit staged, or everything\n  git log [PATH] [-n N] [--json] Recent commits [default: 20]\n  git branch [PATH] [<name>]     List branches, or create <name>\n  git switch [PATH] <name>       Switch branch; refuses while dirty\n  git fetch|pull|push [PATH]     Talk to the origin remote\n  git init [PATH]                Make the folder a git repository\n  --path <PATH>                  The folder, said outright\n  -h, --help                     Print this help"
+        }
+        Some("mcp") => {
+            "Usage: nyawit-cli mcp [--headless] [--when-closed launch|headless|error]\n                      [--bridge 127.0.0.1:PORT]\n\nServes the collections checked in the app's MCP menu to AI agents\nover stdio (Model Context Protocol). While the Nyawit API window is\nopen and agents are allowed, tools work in that window and changes\nappear live; otherwise it serves headless.\n\nOptions:\n  --headless         Always serve without a window\n  --when-closed <MODE>  launch, headless or error while the app is\n                     closed, overriding the menu's choice\n  --bridge <127.0.0.1:PORT>  A running app's server, said outright\n  -h, --help         Print this help"
+        }
+        _ => USAGE,
+    }
+}
+
 pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
+    let args: Vec<String> = args.into_iter().collect();
+    // `help <topic>` and `<topic> --help|-h|help` print that topic's
+    // help and exit 0, wherever the flag sits before a `--` separator
+    // (after it, `--help` is a file name, as in `git diff -- --help`).
+    let topic = args
+        .first()
+        .and_then(|a| TOPICS.iter().find(|topic| a == *topic).copied());
+    if let Some(topic) = topic {
+        let asked = args.get(1).is_some_and(|a| a == "help")
+            || args[1..]
+                .iter()
+                .take_while(|arg| arg.as_str() != "--")
+                .any(|arg| matches!(arg.as_str(), "-h" | "--help"));
+        if asked {
+            return Ok(Command::Help(Some(topic)));
+        }
+    }
+    if args.first().is_some_and(|a| a == "help")
+        && let Some(topic) = args
+            .get(1)
+            .and_then(|a| TOPICS.iter().find(|topic| a == *topic).copied())
+    {
+        return Ok(Command::Help(Some(topic)));
+    }
     let mut args = args.into_iter();
     match args.next().as_deref() {
         Some("run") => parse_run(args).map(|options| Command::Run(Box::new(options))),
@@ -406,7 +472,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
         Some("docs") => parse_docs(args).map(|options| Command::Docs(Box::new(options))),
         Some("git") => parse_git(args).map(|options| Command::Git(Box::new(options))),
         Some("mcp") => parse_mcp(args).map(Command::Mcp),
-        Some("-h" | "--help" | "help") => Ok(Command::Help),
+        Some("-h" | "--help" | "help") => Ok(Command::Help(None)),
         Some("-V" | "--version") => Ok(Command::Version),
         Some(other) => Err(format!("unknown command '{other}'")),
         None => Err("missing command".to_owned()),
@@ -1251,7 +1317,23 @@ mod tests {
             parse(["docs".to_owned(), "build".to_owned()]).unwrap_err(),
             "unknown docs command 'build'; use 'generate'"
         );
-        assert_eq!(parse(["--help".to_owned()]).unwrap(), Command::Help);
+        assert_eq!(parse(["--help".to_owned()]).unwrap(), Command::Help(None));
+        for topic in TOPICS {
+            for spelling in [
+                vec![topic.to_owned(), "--help".to_owned()],
+                vec![topic.to_owned(), "-h".to_owned()],
+                vec![topic.to_owned(), "help".to_owned()],
+                vec!["help".to_owned(), topic.to_owned()],
+            ] {
+                assert_eq!(
+                    parse(spelling).unwrap(),
+                    Command::Help(Some(topic)),
+                    "{topic} help"
+                );
+            }
+            assert!(help_for(Some(topic)).contains("Usage: nyawit-cli"));
+        }
+        assert!(help_for(Some("mcp")).contains("--headless"));
     }
 
     fn git(args: &[&str]) -> Result<GitOptions, String> {

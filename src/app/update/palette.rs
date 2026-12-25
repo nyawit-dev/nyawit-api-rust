@@ -14,6 +14,21 @@ pub(super) fn handle(state: &mut AppState, msg: PaletteMsg) -> Task<Message> {
         PaletteMsg::Open => {
             state.palette_open = true;
             state.palette_query.clear();
+            // The palette is the topmost surface the user just asked
+            // for: a menu, context menu, status panel or extension
+            // notice left open underneath it kept its overlay (and
+            // its Escape/click capture) alive over the palette, so
+            // the palette looked dead or never appeared at all.
+            // A pending extension *confirmation* is not touched:
+            // that is a decision waiting, not a notice.
+            state.chrome.open_menu = None;
+            state.chrome.variable_hover = None;
+            state.sidebar.context_menu = None;
+            state.sidebar.extension_notice = None;
+            state.version_panel_open = false;
+            state.notifications_panel_open = false;
+            state.git.branch_popup_open = false;
+            state.global_search = None;
             // Build the corpus once, here: per keystroke it is only
             // searched. The palette is modal while open, so nothing it
             // snapshots can change under it.
@@ -65,6 +80,104 @@ fn refresh(state: &mut AppState) -> Task<Message> {
             y: Some(0.0),
         },
     )
+}
+
+/// What the cached extension commands were built from: the data
+/// directory plus, per installed record, its id, name, version,
+/// effective enabled state and its manifest's `(len, mtime)` stamp.
+/// Any install, update, toggle, safe-mode change or manifest edit
+/// changes the key and rebuilds; an unchanged key reuses the cache.
+type ExtCommandKey = Vec<(String, String, (u64, u64, u64), bool, Option<(u64, u128)>)>;
+
+/// Extension-contributed palette commands, cached across palette
+/// opens. Building them reads and parses every enabled extension's
+/// `extension.toml` from disk; doing that synchronously on every
+/// open put disk IO in front of the palette's first frame.
+#[derive(Default)]
+struct ExtCommandCache {
+    key: Option<ExtCommandKey>,
+    commands: Vec<search::OwnedExtCommand>,
+}
+
+impl ExtCommandCache {
+    fn get_or_build(
+        &mut self,
+        key: ExtCommandKey,
+        build: impl FnOnce() -> Vec<search::OwnedExtCommand>,
+    ) -> Vec<search::OwnedExtCommand> {
+        if self.key.as_ref() != Some(&key) {
+            self.commands = build();
+            self.key = Some(key);
+        }
+        self.commands.clone()
+    }
+}
+
+thread_local! {
+    static EXT_COMMANDS: std::cell::RefCell<ExtCommandCache> =
+        const { std::cell::RefCell::new(ExtCommandCache { key: None, commands: Vec::new() }) };
+}
+
+fn ext_commands(state: &AppState) -> Vec<search::OwnedExtCommand> {
+    let ext_dir = state.data_dir.join("extensions");
+    let mut key: ExtCommandKey = vec![(
+        ext_dir.to_string_lossy().into_owned(),
+        String::new(),
+        (0, 0, 0),
+        false,
+        None,
+    )];
+    let mut enabled: Vec<(String, String)> = Vec::new();
+    for record in state.extension_ui.installed.extensions() {
+        let on = state.extension_ui.installed.effective_enabled(&record.id);
+        let stamp = on.then(|| {
+            std::fs::metadata(ext_dir.join(&record.id).join("extension.toml"))
+                .ok()
+                .map(|meta| {
+                    let mtime = meta
+                        .modified()
+                        .ok()
+                        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map_or(0, |since| since.as_nanos());
+                    (meta.len(), mtime)
+                })
+        });
+        key.push((
+            record.id.clone(),
+            record.name.clone(),
+            (
+                record.version.major,
+                record.version.minor,
+                record.version.patch,
+            ),
+            on,
+            stamp.flatten(),
+        ));
+        if on {
+            enabled.push((record.id.clone(), record.name.clone()));
+        }
+    }
+    EXT_COMMANDS.with(|cache| {
+        cache.borrow_mut().get_or_build(key, || {
+            let mut commands = Vec::new();
+            for (id, name) in &enabled {
+                if let Ok(manifest) =
+                    nyawit_extensions::Manifest::from_path(&ext_dir.join(id).join("extension.toml"))
+                {
+                    for cmd in manifest.commands {
+                        commands.push(search::OwnedExtCommand {
+                            extension_id: id.clone(),
+                            extension_name: name.clone(),
+                            command_id: cmd.id,
+                            title: cmd.title,
+                            category: cmd.category,
+                        });
+                    }
+                }
+            }
+            commands
+        })
+    })
 }
 
 fn corpus(state: &AppState) -> OwnedCorpus {
@@ -152,26 +265,7 @@ fn corpus(state: &AppState) -> OwnedCorpus {
         .iter()
         .filter_map(|tab| tab.saved_as.as_ref().map(|(_, id)| id.clone()))
         .collect();
-    let ext_dir = state.data_dir.join("extensions");
-    let mut ext_commands = Vec::new();
-    for record in state.extension_ui.installed.extensions() {
-        if !state.extension_ui.installed.effective_enabled(&record.id) {
-            continue;
-        }
-        if let Ok(manifest) =
-            nyawit_extensions::Manifest::from_path(&ext_dir.join(&record.id).join("extension.toml"))
-        {
-            for cmd in manifest.commands {
-                ext_commands.push(search::OwnedExtCommand {
-                    extension_id: record.id.clone(),
-                    extension_name: record.name.clone(),
-                    command_id: cmd.id,
-                    title: cmd.title,
-                    category: cmd.category,
-                });
-            }
-        }
-    }
+    let ext_commands = ext_commands(state);
     OwnedCorpus {
         tabs,
         open,
@@ -329,6 +423,21 @@ mod tests {
     }
 
     #[test]
+    fn opening_the_palette_clears_transient_overlays_under_it() {
+        let (mut state, _dir) = state_with_requests(0);
+        state.chrome.open_menu = Some(crate::message::MenuId::Environment);
+        state.sidebar.context_menu = Some("c0".into());
+        state.sidebar.extension_notice = Some("done".into());
+        state.notifications_panel_open = true;
+        send(&mut state, PaletteMsg::Open);
+        assert!(state.palette_open);
+        assert!(state.chrome.open_menu.is_none());
+        assert!(state.sidebar.context_menu.is_none());
+        assert!(state.sidebar.extension_notice.is_none());
+        assert!(!state.notifications_panel_open);
+    }
+
+    #[test]
     fn a_second_confirm_in_the_same_frame_does_nothing() {
         let (mut state, _dir) = state_with_requests(0);
         send(&mut state, PaletteMsg::Open);
@@ -344,6 +453,37 @@ mod tests {
             0,
             "duplicate Enter in the same frame is ignored"
         );
+    }
+
+    #[test]
+    fn extension_commands_are_rebuilt_only_when_the_key_changes() {
+        let builds = std::cell::Cell::new(0);
+        let mut cache = ExtCommandCache::default();
+        let key = |enabled: bool| {
+            vec![(
+                "dev.demo.ext".to_owned(),
+                "Demo".to_owned(),
+                (1, 0, 0),
+                enabled,
+                Some((42, 7)),
+            )]
+        };
+        let build = |builds: &std::cell::Cell<i32>| {
+            builds.set(builds.get() + 1);
+            vec![search::OwnedExtCommand {
+                extension_id: "dev.demo.ext".into(),
+                extension_name: "Demo".into(),
+                command_id: "demo.sync".into(),
+                title: "Sync".into(),
+                category: None,
+            }]
+        };
+        let first = cache.get_or_build(key(true), || build(&builds));
+        let second = cache.get_or_build(key(true), || build(&builds));
+        assert_eq!(builds.get(), 1, "same key: no disk re-read");
+        assert_eq!(first.len(), second.len());
+        let _ = cache.get_or_build(key(false), || build(&builds));
+        assert_eq!(builds.get(), 2, "toggling the extension rebuilds");
     }
 
     /// `cargo test --release bench_palette -- --ignored --nocapture`

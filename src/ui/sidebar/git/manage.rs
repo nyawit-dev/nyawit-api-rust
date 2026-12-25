@@ -3,18 +3,47 @@
 //! Actions queue as git jobs (see `ManageAction`); the lists refresh
 //! with the panel.
 
-use iced::widget::{Space, checkbox, column, container, row, text, text_input};
+use iced::widget::{Space, button as iced_button, checkbox, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::AppState;
 use crate::message::{GitMsg, Message};
-use crate::ui::components::button::{Size, Variant, button, button_with_icon};
+use crate::ui::components::button::{self, Size, Variant, button, button_with_icon};
 use crate::ui::components::{field, hairline, scroll, tooltip};
 use crate::ui::icons;
 use crate::ui::theme::{
     MONO, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_CAPTION, TEXT_LG, TEXT_SM, Tokens,
     UI_FONT_MEDIUM,
 };
+
+/// Secondary button with a crisp SVG icon (used where the glyph is missing
+/// from the subsetted `lucide.ttf`, e.g. `archive` and `tag`).
+fn svg_action_button<'a>(
+    t: &'static Tokens,
+    icon: impl FnOnce(iced::Color) -> Element<'a, Message>,
+    label: &'static str,
+    on_press: Option<Message>,
+) -> Element<'a, Message> {
+    let fg = if on_press.is_some() {
+        t.text
+    } else {
+        t.text_subtle
+    };
+    iced_button(
+        row![
+            icon(fg),
+            text(label).size(TEXT_SM).font(UI_FONT_MEDIUM).color(fg),
+        ]
+        .spacing(SPACE_XS + 2.0)
+        .align_y(Alignment::Center)
+        .height(Length::Fill),
+    )
+    .on_press_maybe(on_press)
+    .height(Size::Regular.height())
+    .padding([0.0, SPACE_LG])
+    .style(move |_, status| button::style(t, Variant::Secondary, status))
+    .into()
+}
 
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let busy = state.git.jobs.is_busy();
@@ -162,14 +191,12 @@ fn stash_form<'a>(state: &'a AppState, t: &'static Tokens, busy: bool) -> Elemen
             .on_toggle(|_| Message::Git(GitMsg::ManageStashUntrackedToggled))
             .size(14)
             .text_size(TEXT_SM),
-        button_with_icon(
+        svg_action_button(
             t,
-            icons::archive(),
+            |color| icons::archive_element(14.0, color),
             "Stash",
-            Variant::Secondary,
-            Size::Regular
-        )
-        .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ManageStashPush))),
+            (!busy).then_some(Message::Git(GitMsg::ManageStashPush)),
+        ),
     ]
     .spacing(SPACE_MD)
     .align_y(Alignment::Center)
@@ -232,14 +259,12 @@ fn tag_form<'a>(state: &'a AppState, t: &'static Tokens, busy: bool) -> Element<
             |value| Message::Git(GitMsg::ManageTagMessageChanged(value)),
             Length::FillPortion(2),
         ),
-        button_with_icon(
+        svg_action_button(
             t,
-            icons::tag(),
+            |color| icons::tag_element(14.0, color),
             "Tag HEAD",
-            Variant::Secondary,
-            Size::Regular
-        )
-        .on_press_maybe((!busy).then_some(Message::Git(GitMsg::ManageCreateTag))),
+            (!busy).then_some(Message::Git(GitMsg::ManageCreateTag)),
+        ),
     ]
     .spacing(SPACE_MD)
     .align_y(Alignment::Center)
