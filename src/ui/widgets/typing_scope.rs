@@ -119,8 +119,15 @@ where
             shell,
             viewport,
         );
-        if let Event::Keyboard(keyboard::Event::KeyPressed { modifiers, .. }) = event
+        if let Event::Keyboard(keyboard::Event::KeyPressed {
+            key, modifiers, ..
+        }) = event
             && is_shortcut_chord(*modifiers)
+            // The command palette is global, as in VS Code: capturing
+            // its chord here (a sidebar field focused) left Ctrl+K
+            // dead — the key guard never saw it and the global
+            // listener skips captured events.
+            && !crate::ui::settings::shortcuts::active_matches("command_palette", key, *modifiers)
             && !shell.is_event_captured()
             && focused_in(&mut self.content, &mut tree.children[0], layout, renderer).is_some()
         {

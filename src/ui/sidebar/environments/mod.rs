@@ -16,7 +16,9 @@
 
 mod editor;
 
-use iced::widget::{Space, button, column, container, hover, row, stack, text, text_input};
+use iced::widget::{
+    Space, button, column, container, hover, mouse_area, row, text, text_input,
+};
 use iced::{Alignment, Background, Element, Length, Padding};
 
 use crate::i18n::t;
@@ -471,13 +473,20 @@ fn environment_row<'a>(
             right: SPACE_XS,
             ..Padding::ZERO
         });
-    if !menu_open {
-        return hover(base, actions);
-    }
-    let panel = menu::scrollable_panel(t, environment_menu(state, t, env), MENU_WIDTH);
+    // Right-click opens the same menu as the "…" button, as on the
+    // collection rows; the row had no right-press handler at all, so
+    // only the button worked. One shape in both states (popover with
+    // the panel absent while closed), like the tree rows: swapping
+    // hover for popover/stack when the menu opened threw away the
+    // row button's press state.
+    let base = mouse_area(base).on_right_press(Message::Sidebar(
+        SidebarMsg::ContextMenuOpened(env.id.clone()),
+    ));
+    let panel =
+        menu_open.then(|| menu::scrollable_panel(t, environment_menu(state, t, env), MENU_WIDTH));
     menu::popover(
-        stack![base, actions],
-        Some(panel),
+        hover(base, actions),
+        panel,
         Align::End,
         Message::Sidebar(SidebarMsg::ContextMenuClosed),
     )

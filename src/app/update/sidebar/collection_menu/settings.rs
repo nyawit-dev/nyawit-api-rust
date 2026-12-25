@@ -58,6 +58,8 @@ pub(super) fn info_opened(state: &mut AppState, id: &str) -> Task<Message> {
                 ],
             )
         } else {
+            state.status_message =
+                Some("Info: that item is no longer in the tree.".to_owned());
             return Task::none();
         };
     if let Some(meta) = item_path(state, id).and_then(|p| std::fs::metadata(p).ok())
@@ -130,6 +132,8 @@ pub(super) fn settings_opened(state: &mut AppState, id: &str) -> Task<Message> {
                     .collect::<Vec<_>>(),
             )
         } else {
+            state.status_message =
+                Some("Settings: that item is no longer in the tree.".to_owned());
             return Task::none();
         };
     state.sidebar.collection_settings = Some(CollectionSettings {

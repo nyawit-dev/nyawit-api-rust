@@ -183,7 +183,10 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialogs::close_confirm_dialog(state)
     } else if state.productivity.open {
         crate::ui::productivity::view(state)
-    } else if state.bru_migration_detail_open {
+    } else if state.bru_migration_detail_open && state.bru_migration_dialog.is_some() {
+        // The detail flag alone renders an empty Space; letting it win
+        // this chain hid every lower modal (palette, Settings, the
+        // collection dialogs) behind nothing visible.
         dialogs::bru_migration_dialog(state)
     } else if let Some(modal) = dialogs::collection::collection_modal(state) {
         modal
@@ -1300,11 +1303,18 @@ mod popup_dismiss_tests {
     use iced_runtime::user_interface::{Cache, UserInterface};
 
     use crate::app::AppState;
-    use crate::message::{AppMsg, GitMsg, Message};
+    use crate::message::{
+        AppMsg, GitMsg, MenuId, Message, PaletteMsg, RunnerMsg, SettingsMsg, SidebarMsg,
+        SidebarPanel, WorkspaceMsg,
+    };
     use crate::test_support::TempDir;
 
     /// What a left press at `at` in the 1280×800 window publishes.
     fn press(state: &AppState, at: Point) -> Vec<Message> {
+        press_button(state, at, mouse::Button::Left)
+    }
+
+    fn press_button(state: &AppState, at: Point, button: mouse::Button) -> Vec<Message> {
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
             crate::ui::theme::UI_FONT,
             Pixels(16.0),
@@ -1319,8 +1329,8 @@ mod popup_dismiss_tests {
         );
         let events = [
             Event::Mouse(mouse::Event::CursorMoved { position: at }),
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            Event::Mouse(mouse::Event::ButtonPressed(button)),
+            Event::Mouse(mouse::Event::ButtonReleased(button)),
         ];
         let mut messages = Vec::new();
         let _ = ui.update(
@@ -1431,6 +1441,132 @@ mod popup_dismiss_tests {
                 .iter()
                 .any(|m| matches!(m, Message::App(AppMsg::CloseStatusPanels))),
             "a press on the panel stays inside: {inside:?}"
+        );
+    }
+
+    /// The chrome actions the GUI sweep reported dead — Settings gear,
+    /// command search, bell, Git/Extensions rail icons — publish their
+    /// messages on a plain press/release, tooltip wrappers included.
+    #[test]
+    fn chrome_clicks_publish_their_actions() {
+        let (_dir, state) = app("chrome-clicks");
+        let gear = press(&state, Point::new(24.0, 745.0));
+        assert!(
+            gear.iter()
+                .any(|m| matches!(m, Message::Settings(SettingsMsg::PageSelected(_)))),
+            "gear: {gear:?}"
+        );
+        let search = press(&state, Point::new(640.0, 18.0));
+        assert!(
+            search
+                .iter()
+                .any(|m| matches!(m, Message::Palette(PaletteMsg::Open))),
+            "search: {search:?}"
+        );
+        let bell = press(&state, Point::new(1200.0, 786.0));
+        assert!(
+            bell.iter()
+                .any(|m| matches!(m, Message::App(AppMsg::ToggleNotificationsPanel))),
+            "bell: {bell:?}"
+        );
+        let git = press(&state, Point::new(24.0, 188.0));
+        assert!(
+            git.iter().any(|m| matches!(
+                m,
+                Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Git))
+            )),
+            "git rail: {git:?}"
+        );
+        let extensions = press(&state, Point::new(24.0, 232.0));
+        assert!(
+            extensions.iter().any(|m| matches!(
+                m,
+                Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Extensions))
+            )),
+            "extensions rail: {extensions:?}"
+        );
+    }
+
+    /// Menu items publish theirs too: New > Create Collection and the
+    /// collection row menu's Run, through the popover overlay.
+    #[test]
+    fn menu_item_clicks_publish_their_actions() {
+        let (_dir, mut state) = app("menu-item-clicks");
+        state.chrome.open_menu = Some(MenuId::SidebarNew);
+        let create = press(&state, Point::new(320.0, 92.0));
+        assert!(
+            create
+                .iter()
+                .any(|m| matches!(m, Message::Sidebar(SidebarMsg::CreateCollectionOpened))),
+            "new > create: {create:?}"
+        );
+
+        state.chrome.open_menu = None;
+        state.collections = vec![crate::domain::collection::Collection {
+            id: "c".into(),
+            name: "C".into(),
+            created_at: 0,
+            source: None,
+            variables: Default::default(),
+            variable_descriptions: Default::default(),
+            docs: String::new(),
+            description: String::new(),
+            tags: Vec::new(),
+            defaults: Default::default(),
+        }];
+        state.sidebar.context_menu = Some("c".into());
+        let run = press(&state, Point::new(180.0, 257.0));
+        assert!(
+            run.iter()
+                .any(|m| matches!(m, Message::Runner(RunnerMsg::Opened(id)) if id == "c")),
+            "collection > run: {run:?}"
+        );
+    }
+
+    /// Right-clicking an environment row opens its menu, like the
+    /// collection rows; only the "…" button used to.
+    #[test]
+    fn right_clicking_an_environment_opens_its_menu() {
+        let (_dir, mut state) = app("env-right-click");
+        state.sidebar.panel = SidebarPanel::Environments;
+        state.environments = vec![crate::domain::environment::AppEnvironment {
+            id: "dev".into(),
+            name: "dev".into(),
+            variables: Default::default(),
+            is_active: false,
+            var_meta: Default::default(),
+            extends: None,
+        }];
+        let messages = press_button(&state, Point::new(180.0, 90.0), mouse::Button::Right);
+        assert!(
+            messages.iter().any(|m| matches!(
+                m,
+                Message::Sidebar(SidebarMsg::ContextMenuOpened(id)) if id == "dev"
+            )),
+            "{messages:?}"
+        );
+    }
+
+    /// A .bru badge click with nothing pending answers in the status
+    /// line instead of silence, and the detail flag alone is no modal.
+    #[test]
+    fn bru_detail_without_a_dialog_is_not_a_silent_modal() {
+        let (_dir, mut state) = app("bru-detail-feedback");
+        state.bru_migration_dialog = None;
+        state.bru_migration_detail_open = true;
+        assert!(!state.modal_open(), "no dialog, no modal");
+        state.bru_migration_detail_open = false;
+        let _ = crate::app::update::update(
+            &mut state,
+            Message::Workspace(WorkspaceMsg::BruMigrationDetailOpened("gone".into())),
+        );
+        assert!(
+            state
+                .status_message
+                .as_deref()
+                .is_some_and(|m| m.contains("No .bru migration pending")),
+            "{:?}",
+            state.status_message
         );
     }
 }

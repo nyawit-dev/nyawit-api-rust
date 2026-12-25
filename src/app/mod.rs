@@ -540,7 +540,7 @@ impl AppState {
             || self.tools_dialog.is_some()
             || self.import_dialog_open
             || self.workspace_dialog.is_some()
-            || self.bru_migration_detail_open
+            || (self.bru_migration_detail_open && self.bru_migration_dialog.is_some())
             || self.collab_dialog.is_some()
             || self.settings_page.is_some()
             || self.sidebar.create_collection.is_some()

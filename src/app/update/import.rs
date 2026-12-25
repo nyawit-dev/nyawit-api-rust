@@ -696,10 +696,19 @@ fn write_zip(path: &std::path::Path, files: &[(String, String)]) -> std::io::Res
 fn generate_docs(state: &mut AppState, col_id: &str) -> Task<Message> {
     crate::app::lazy::ensure_collection(state, col_id);
     state.sidebar.context_menu = None;
+    state.chrome.open_menu = None;
     let Some(collection) = state.collections.iter().find(|c| c.id == col_id) else {
+        state.status_message =
+            Some("Generate Docs: that collection is no longer in the tree.".to_owned());
         return Task::none();
     };
     let name = collection.name.clone();
+    // The save picker is the only other feedback, and where it cannot
+    // appear (no portal/headless) the click looked dead. ExportDone /
+    // ExportFailed replace this line with the outcome.
+    state.status_message = Some(format!(
+        "Generate Docs for '{name}': choose where to save the HTML page…"
+    ));
     let imported = crate::app::tree::collection_from_state(state, collection);
     let environments: Vec<_> = state
         .scoped_environments(Some(col_id))

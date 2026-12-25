@@ -19,6 +19,9 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
             // on Run anyway).
             crate::app::lazy::ensure_collection(state, &collection_id);
             let Some(collection) = state.collections.iter().find(|c| c.id == collection_id) else {
+                state.status_message =
+                    Some("Run: that collection is no longer in the tree.".to_owned());
+                state.sidebar.context_menu = None;
                 return Task::none();
             };
             state.runner_dialog = Some(RunnerDialogState::new(
@@ -38,6 +41,9 @@ pub(super) fn handle(state: &mut AppState, msg: RunnerMsg) -> Task<Message> {
         } => {
             crate::app::lazy::ensure_collection(state, &collection_id);
             let Some(collection) = state.collections.iter().find(|c| c.id == collection_id) else {
+                state.status_message =
+                    Some("Run: that collection is no longer in the tree.".to_owned());
+                state.sidebar.context_menu = None;
                 return Task::none();
             };
             let folder_name = state

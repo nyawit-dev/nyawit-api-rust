@@ -388,6 +388,13 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
             }
             if state.bru_migration_dialog.is_some() {
                 state.bru_migration_detail_open = true;
+            } else {
+                // Badge/menu click with nothing to show (already
+                // migrated, folder gone): say so instead of silence.
+                state.status_message = Some(
+                    "No .bru migration pending for this collection — it is already in YAML format."
+                        .to_owned(),
+                );
             }
             Task::none()
         }
@@ -2048,7 +2055,24 @@ fn open_request_history(state: &mut AppState, request_id: &str) {
         let path = format!("{}/{}", root.to_string_lossy().replace('\\', "/"), rel);
         let (repo_dir, rel_path) =
             split_collection_path(&state.workspace_dir, &state.folder_collections, &path);
-        let commits = crate::services::vcs::file_log(&repo_dir, &rel_path, 50);
+        // Not a repository: file_log would only log the failure and
+        // hand back an empty list, so the dialog looked like a dead
+        // click. Say so in the dialog and the status line instead.
+        let not_a_repo = !repo_dir.join(".git").exists();
+        let error = not_a_repo.then(|| {
+            format!(
+                "{} is not a Git repository yet — use Connect to Git in the collection menu to start tracking history.",
+                repo_dir.display()
+            )
+        });
+        if let Some(error) = &error {
+            state.status_message = Some(error.clone());
+        }
+        let commits = if not_a_repo {
+            Vec::new()
+        } else {
+            crate::services::vcs::file_log(&repo_dir, &rel_path, 50)
+        };
         let (selected, preview) = match commits.first() {
             Some(commit) => (
                 Some(0),
@@ -2066,12 +2090,15 @@ fn open_request_history(state: &mut AppState, request_id: &str) {
             preview,
             blame: None,
             show_blame: false,
-            error: None,
+            error,
         });
         return;
     }
-    state.status_message =
-        Some("This request has no workspace file yet; save it first.".to_owned());
+    state.status_message = Some(if request.is_none() {
+        "Git History: that request is no longer in the tree.".to_owned()
+    } else {
+        "This request has no workspace file yet; save it first.".to_owned()
+    });
 }
 
 /// Reads the open request's per-line blame off the UI thread and sends the

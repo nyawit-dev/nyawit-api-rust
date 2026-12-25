@@ -358,6 +358,8 @@ fn open_create(state: &mut AppState, clone_of: Option<String>) -> Task<Message> 
     let (name, location) = match &clone_of {
         Some(id) => {
             let Some(collection) = state.collections.iter().find(|c| &c.id == id) else {
+                state.status_message =
+                    Some("Clone: that collection is no longer in the tree.".to_owned());
                 return Task::none();
             };
             let location = state
@@ -1211,6 +1213,13 @@ fn reveal_item(state: &mut AppState, id: &str) -> Task<Message> {
     } else {
         path.parent().map_or(path.clone(), Path::to_path_buf)
     };
+    // Opening is external and can fail silently where no file manager
+    // answers; the status line is the visible receipt (OpenFailed
+    // replaces it when the opener reports an error).
+    state.status_message = Some(format!(
+        "Opening {} in the file manager…",
+        target.display()
+    ));
     Task::done(Message::App(AppMsg::OpenUrl(target.display().to_string())))
 }
 
@@ -1227,7 +1236,13 @@ fn open_terminal(state: &mut AppState, id: &str) -> Task<Message> {
         path.parent().map_or(path.clone(), Path::to_path_buf)
     };
     match spawn_terminal(&dir) {
-        Ok(()) => Task::none(),
+        // spawn() succeeding only means the emulator started; where it
+        // then dies (no display, bad profile) this line is still the
+        // receipt that the click did something, and names the folder.
+        Ok(()) => {
+            state.status_message = Some(format!("Opened a terminal in {}", dir.display()));
+            Task::none()
+        }
         Err(e) => {
             state.status_message = Some(format!("Couldn't open a terminal: {e}"));
             Task::none()
