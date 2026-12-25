@@ -627,6 +627,12 @@ fn ask_bru_migration(
         );
     }
     state.chrome.open_menu = None;
+    if matches!(
+        pending,
+        BruOpenAction::SwitchWorkspace(_) | BruOpenAction::WorkspaceFolder(_)
+    ) {
+        state.bru_migration_detail_open = true;
+    }
     state.bru_migration_dialog = Some(BruMigrationDialog::Ask { folders, pending });
     true
 }
@@ -3071,9 +3077,14 @@ mod tests {
             &state.bru_migration_dialog,
             Some(BruMigrationDialog::Ask { .. })
         ));
+        assert!(
+            state.bru_migration_detail_open && state.modal_open(),
+            "switching to a .bru workspace must show the migration dialog"
+        );
         assert_eq!(state.workspaces.active().name, "Default");
         send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
         assert!(state.bru_migration_dialog.is_none());
+        assert!(!state.bru_migration_detail_open);
         assert_eq!(state.workspaces.active().name, "Team");
         assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
         assert!(legacy.join("ping.bru").is_file());
