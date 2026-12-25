@@ -426,11 +426,10 @@ fn defaults_ready(
                 if let Some(catalog) = catalog {
                     let _ = catalog_ready(state, Ok(Box::new(catalog)));
                 }
-                notify_outside(
-                    state,
-                    "Safe mode is on: default extensions were not registered or enabled."
-                        .to_owned(),
-                );
+                let notice = "Safe mode is on: default extensions were not registered or enabled."
+                    .to_owned();
+                state.sidebar.extension_notice = Some(notice.clone());
+                notify_outside(state, notice);
                 return;
             }
             let mut registered = 0;

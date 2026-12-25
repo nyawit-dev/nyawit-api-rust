@@ -445,8 +445,14 @@ mod tests {
             &mut state,
             PaletteMsg::QueryChanged("New Collection".into()),
         );
-        let first = confirm(&mut state, 0);
-        let second = confirm(&mut state, 0);
+        let index = state
+            .palette_results
+            .hits
+            .iter()
+            .position(|hit| hit.label.contains("New Collection"))
+            .expect("the command is listed");
+        let first = confirm(&mut state, index);
+        let second = confirm(&mut state, index);
         assert_eq!(first.units(), 1, "first Enter runs the command");
         assert_eq!(
             second.units(),

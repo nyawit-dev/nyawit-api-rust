@@ -600,8 +600,9 @@ mod tests {
     fn the_connect_confirmation_names_the_exact_git_path() {
         let root = std::path::Path::new("/tmp/ws/collections/api");
         let text = connect_confirm_text(root);
+        let git_dir = root.join(".git");
         assert!(
-            text.contains("/tmp/ws/collections/api/.git"),
+            text.contains(&git_dir.display().to_string()),
             "the .git path is spelled out before creation: {text}"
         );
         assert!(text.contains("workspace.yml"), "{text}");

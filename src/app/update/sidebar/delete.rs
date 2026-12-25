@@ -247,6 +247,9 @@ fn delete_folder(state: &mut AppState, id: &str) {
     // scoped save would leave its files behind to resurrect it.
     crate::app::lazy::ensure_subtree(state, id);
     let group_ids = subtree(state, id);
+    if let Some(collection_id) = workspace::root_collection_of(&state.groups, id) {
+        crate::app::boot::mark_group_dirs_managed(state, &collection_id, &group_ids);
+    }
     let inside = |group: &Option<String>| group.as_ref().is_some_and(|g| group_ids.contains(g));
     let request_ids: HashSet<String> = state
         .requests

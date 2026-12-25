@@ -1116,6 +1116,34 @@ pub(crate) fn group_chain(state: &AppState, group_id: Option<&str>) -> Vec<Strin
     chain
 }
 
+/// Marks the on-disk directories of `group_ids` as managed by the
+/// next scoped write, so deleting a folder also removes its files:
+/// once the groups leave memory nothing else names their
+/// directories, and an unmanaged directory is preserved as an
+/// unloaded stub's home, resurrecting the folder on reload.
+pub(crate) fn mark_group_dirs_managed(
+    state: &mut AppState,
+    collection_id: &str,
+    group_ids: &[String],
+) {
+    let dirs: Vec<String> = group_ids
+        .iter()
+        .map(|id| {
+            group_chain(state, Some(id))
+                .iter()
+                .map(|name| folder_segment(name))
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .collect();
+    state
+        .lazy
+        .loaded_dirs
+        .entry(collection_id.to_owned())
+        .or_default()
+        .extend(dirs);
+}
+
 /// How many same-named request siblings sort before `sort_order` in the
 /// same parent: the occurrence index identity seeds carry.
 pub(crate) fn request_occurrence(

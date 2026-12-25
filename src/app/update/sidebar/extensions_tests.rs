@@ -530,11 +530,8 @@ fn theme_and_icon_defaults_apply_and_toggle() {
         Some(nyawit_extensions::ICONS_DASAR_ID)
     );
 
-    // Switching Siang off then on selects Siang without disabling Hutan.
-    let _ = handle(
-        &mut state,
-        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_SIANG_ID.into()),
-    );
+    // The theme switch is a radio: flipping the inactive Siang pack
+    // selects it without disabling Hutan.
     let _ = handle(
         &mut state,
         SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_SIANG_ID.into()),

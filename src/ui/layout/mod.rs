@@ -1517,7 +1517,11 @@ mod popup_dismiss_tests {
                 .any(|m| matches!(m, Message::Palette(PaletteMsg::Open))),
             "search: {search:?}"
         );
-        let bell = press(&state, Point::new(1200.0, 786.0));
+        // The cluster's exact x depends on platform font metrics,
+        // so scan the status-bar row for the bell.
+        let bell: Vec<Message> = (0..=20)
+            .flat_map(|step| press(&state, Point::new(1100.0 + step as f32 * 8.0, 786.0)))
+            .collect();
         assert!(
             bell.iter()
                 .any(|m| matches!(m, Message::App(AppMsg::ToggleNotificationsPanel))),
