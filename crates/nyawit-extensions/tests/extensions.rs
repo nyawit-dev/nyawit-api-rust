@@ -7,8 +7,9 @@ use std::str::FromStr;
 use nyawit_extensions::{
     AuthExtension, EXAMPLE_AUTH_ID, ExtensionError, ExtensionKind, MAX_MODULE_BYTES,
     MAX_RESPONSE_HEADERS, Manifest, Permission, REDACTED, SignRequest, SignResponse, Variables,
-    example_auth_extension, example_auth_manifest, redact_sign_request, scan_extensions,
-    scrub_secret, valid_extension_id, validate_sign_response,
+    example_auth_extension, example_auth_manifest, redact_body, redact_collection_json,
+    redact_sign_request, scan_extensions, scrub_secret, valid_extension_id,
+    validate_sign_response,
 };
 
 const EXAMPLE_WASM: &[u8] = include_bytes!("../examples/extensions/example-auth/example_auth.wasm");
@@ -781,6 +782,173 @@ fn encoded_secrets_fragment_tokens_and_custom_api_keys_are_redacted() {
         redact_sign_request(&request, &[]).url,
         format!("https://contoh.id/app#/callback?access_token={REDACTED}&next=/home")
     );
+}
+
+#[test]
+fn literal_tokens_under_innocuous_names_are_redacted_by_shape() {
+    // None of these values is in any environment and none sits
+    // under a credential-looking name, so neither caller-supplied
+    // secret values nor the field-name heuristics can catch them;
+    // only their shape can.
+    let jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.\
+               eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IlJpbmdnYSJ9.\
+               SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+    let github = "ghp_1234567890abcdefghijklmnopqrstuvwxyz";
+    let aws = "AKIAIOSFODNN7EXAMPLE";
+    let google = "AIzaSyD1234567890abcdefghijklmnopqrstu";
+    let anthropic = "sk-ant-api03-1234567890abcdefghijklmnopqrstuv";
+    let gitlab = "glpat-1234567890abcdefghij";
+    let random = "aB3dF6hJkL9mNpQrStUvWxYz0123456789AbCdEfGhIjKl";
+    let private_key = "-----BEGIN OPENSSH PRIVATE KEY-----\n\
+                       b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ==\n\
+                       -----END OPENSSH PRIVATE KEY-----";
+    let secrets = [jwt, github, aws, google, anthropic, gitlab, random];
+
+    // Body (transform/codegen/protocol input): innocuous fields.
+    let body = format!(
+        "{{\"nama\":\"Ringga\",\"kota\":\"Padang\",\"catatan\":\"{github}\",\
+         \"data\":\"{jwt}\",\"lain\":\"{aws} {google}\",\"x\":\"{anthropic}\",\
+         \"y\":\"{gitlab}\",\"z\":\"{random}\",\"kunci\":\"{private_key}\",\
+         \"jumlah\":42}}"
+    );
+    let redacted = redact_body(&body, &[]);
+    for secret in secrets {
+        assert!(!redacted.contains(secret), "{secret} leaked:\n{redacted}");
+    }
+    assert!(!redacted.contains("PRIVATE KEY"), "{redacted}");
+    assert!(!redacted.contains("b3BlbnNzaC1rZXktdjE"), "{redacted}");
+    assert!(redacted.contains("\"nama\":\"Ringga\""), "{redacted}");
+    assert!(redacted.contains("\"kota\":\"Padang\""), "{redacted}");
+    assert!(redacted.contains("\"jumlah\":42"), "{redacted}");
+
+    // Headers and URL (auth/transform/codegen/protocol input):
+    // innocuous header names, an innocuous query parameter, a
+    // token as a path segment.
+    let request = SignRequest {
+        method: "GET".to_owned(),
+        url: format!("https://contoh.id/api/{github}?data={aws}&page=2&kota=Padang"),
+        headers: BTreeMap::from([
+            ("X-Custom".to_owned(), jwt.to_owned()),
+            ("X-Lain".to_owned(), format!("nilai {random} di sini")),
+            ("Accept".to_owned(), "application/json".to_owned()),
+        ]),
+        credential_names: Vec::new(),
+    };
+    let redacted = redact_sign_request(&request, &[]);
+    assert_eq!(redacted.headers["X-Custom"], REDACTED);
+    assert_eq!(
+        redacted.headers["X-Lain"],
+        format!("nilai {REDACTED} di sini")
+    );
+    assert_eq!(redacted.headers["Accept"], "application/json");
+    assert_eq!(
+        redacted.url,
+        format!("https://contoh.id/api/{REDACTED}?data={REDACTED}&page=2&kota=Padang")
+    );
+
+    // Collection JSON (exporter / scoped collection-get-json): a
+    // token in a description and in an innocuous body field.
+    let collection = format!(
+        "{{\"name\":\"Demo\",\"description\":\"cadangan {github}\",\
+         \"requests\":[{{\"name\":\"Satu\",\"body\":\"{{\\\"catatan\\\":\\\"{jwt}\\\"}}\"}}]}}"
+    );
+    let redacted = redact_collection_json(&collection, &[]).expect("valid collection json");
+    assert!(!redacted.contains(github), "{redacted}");
+    assert!(!redacted.contains(jwt), "{redacted}");
+    assert!(redacted.contains("Demo"), "{redacted}");
+    assert!(redacted.contains("Satu"), "{redacted}");
+}
+
+#[test]
+fn ordinary_data_is_not_redacted_by_token_patterns() {
+    // Names, cities, numbers, dates, e-mail, URLs, UUIDs, hex
+    // hashes, long identifiers and prefix lookalikes are data a
+    // guest legitimately needs; shape redaction must spare them.
+    let plain = "nama Ringga dari Padang, jumlah 1234567, tanggal 2026-12-25, \
+                 email ringga@contoh.id, versi 1.2.3, \
+                 url https://api.contoh.id/v2/collections/daftar-request?page=2&kota=Padang, \
+                 id 550e8400-e29b-41d4-a716-446655440000, \
+                 sha 02f43c0a1b2c3d4e5f60718293a4b5c6d7e8f90a, \
+                 hash e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855, \
+                 fungsi mengambilDaftarCollectionDariServerUtama123, \
+                 catatan sk-pendek dan hf_abc dan task-force-2026 selesai";
+    assert_eq!(redact_body(plain, &[]), plain);
+
+    let request = SignRequest {
+        method: "GET".to_owned(),
+        url: "https://api.contoh.id/v2/users/550e8400-e29b-41d4-a716-446655440000?page=2"
+            .to_owned(),
+        headers: BTreeMap::from([
+            ("X-Nama".to_owned(), "Ringga dari Padang".to_owned()),
+            (
+                "ETag".to_owned(),
+                "\"e3b0c44298fc1c149afbf4c8996fb924\"".to_owned(),
+            ),
+            ("Accept".to_owned(), "application/json".to_owned()),
+        ]),
+        credential_names: Vec::new(),
+    };
+    let redacted = redact_sign_request(&request, &[]);
+    assert_eq!(redacted.url, request.url);
+    assert_eq!(redacted.headers, request.headers);
+}
+
+#[test]
+fn permission_matrix_allows_the_run_action_sync_combination() {
+    // One integration kind may declare network + collections.read
+    // + collections.write together: its run-action commands fetch,
+    // read the scoped collection, and write the result back.
+    let text = manifest_toml(
+        "permissions = [\"network\", \"collections.read\", \"collections.write\", \
+         \"variables.read\"]\nentry = \"sync.wasm\"\n",
+    )
+    .replace("\"snippets\"", "\"integration\"")
+    .replace("\"0.1.0\"", "\"0.3.0\"");
+    let manifest = Manifest::from_toml(&text).expect("integration sync manifest");
+    assert_eq!(manifest.kind, ExtensionKind::Integration);
+    for permission in [
+        Permission::Network,
+        Permission::CollectionsRead,
+        Permission::CollectionsWrite,
+    ] {
+        assert!(manifest.has_permission(permission), "{permission}");
+    }
+
+    // Importer reads as well as writes (merge into the target).
+    let text = manifest_toml(
+        "permissions = [\"collections.read\", \"collections.write\"]\nentry = \"impor.wasm\"\n",
+    )
+    .replace("\"snippets\"", "\"importer\"");
+    assert!(Manifest::from_toml(&text).is_ok());
+
+    // Permissions irrelevant or dangerous for the kind stay
+    // rejected, including for the widened rows.
+    for (kind, permissions) in [
+        ("integration", "[\"network\", \"auth.sign\"]"),
+        ("integration", "[\"network\", \"ui.panel\"]"),
+        ("integration", "[\"network\", \"ui.component\"]"),
+        ("importer", "[\"collections.write\", \"network\"]"),
+        ("importer", "[\"collections.write\", \"auth.sign\"]"),
+        ("exporter", "[\"collections.read\", \"collections.write\"]"),
+        ("transform", "[\"collections.read\", \"network\"]"),
+        ("protocol", "[\"network\", \"collections.write\"]"),
+        ("codegen", "[\"network\"]"),
+        ("theme", "[\"collections.read\"]"),
+        ("auth", "[\"auth.sign\", \"network\"]"),
+        ("ui", "[\"ui.panel\", \"collections.write\"]"),
+    ] {
+        let text = manifest_toml(&format!(
+            "permissions = {permissions}\nentry = \"x.wasm\"\n"
+        ))
+        .replace("\"snippets\"", &format!("\"{kind}\""));
+        assert!(
+            matches!(
+                Manifest::from_toml(&text),
+                Err(ExtensionError::PermissionNotAllowed { .. })
+            ),
+            "{kind} with {permissions} must be rejected"
+        );
+    }
 }
 
 #[test]
