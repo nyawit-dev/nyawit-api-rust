@@ -4,6 +4,7 @@ use iced::Task;
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::model::{Auth, Request};
 use nyawit_core::run::{Runner, SendOptions};
+pub(crate) use nyawit_core::secrets::auth_secret_values;
 use nyawit_core::script::prepare_scoped;
 use nyawit_core::store::{Change, WorkspaceStore};
 use nyawit_core::template::unresolved_tokens;
@@ -403,85 +404,6 @@ pub(crate) fn guest_variables(env: Option<&AppEnvironment>) -> nyawit_extensions
     variables
 }
 
-/// Resolved auth credentials as secret values to scrub, plus
-/// custom credential names (the API-key header/parameter) to
-/// redact whatever they are called. Shared by every guest
-/// surface — auth, transform, codegen, protocol — so a literal
-/// bearer token or API key in the request's auth config reaches
-/// no guest in plain text.
-pub(crate) fn auth_secret_values<S: AsRef<str>>(auth: &Auth<S>) -> (Vec<String>, Vec<String>) {
-    let mut secrets: Vec<String> = Vec::new();
-    let mut credential_names: Vec<String> = Vec::new();
-    let mut push = |value: &S| {
-        if !value.as_ref().is_empty() {
-            secrets.push(value.as_ref().to_owned());
-        }
-    };
-    match auth {
-        Auth::None => {}
-        Auth::Basic { user, pass } => {
-            push(user);
-            push(pass);
-        }
-        Auth::Bearer { token } => push(token),
-        Auth::ApiKey { name, value, .. } => {
-            if !name.as_ref().is_empty() {
-                credential_names.push(name.as_ref().to_owned());
-            }
-            push(value);
-        }
-        Auth::Cookie { cookies } => push(cookies),
-        Auth::Jwt { secret, .. } => push(secret),
-        Auth::OAuth2 {
-            access_token,
-            client_secret,
-            username,
-            password,
-            ..
-        } => {
-            push(access_token);
-            push(client_secret);
-            push(username);
-            push(password);
-        }
-        Auth::Digest { user, pass } => {
-            push(user);
-            push(pass);
-        }
-        Auth::Ntlm { user, pass, .. } => {
-            push(user);
-            push(pass);
-        }
-        Auth::AwsV4 {
-            access_key_id,
-            secret_access_key,
-            session_token,
-            ..
-        } => {
-            push(access_key_id);
-            push(secret_access_key);
-            push(session_token);
-        }
-        Auth::OAuth1 {
-            consumer_key,
-            consumer_secret,
-            access_token,
-            access_token_secret,
-            verifier,
-            private_key,
-            ..
-        } => {
-            push(consumer_key);
-            push(consumer_secret);
-            push(access_token);
-            push(access_token_secret);
-            push(verifier);
-            push(private_key);
-        }
-    }
-    (secrets, credential_names)
-}
-
 /// Whether `model` carries a `{{$ext.` dynamic-variable token
 /// anywhere a send would expand it.
 pub(crate) fn model_has_dynamic_token(model: &Request) -> bool {
@@ -670,13 +592,15 @@ pub(crate) fn apply_transform_and_validate_response_with_settings(
     active: &[(String, Vec<nyawit_extensions::Permission>)],
     mut response: nyawit_extensions::HttpResponse,
     scoped_env: Option<&AppEnvironment>,
+    auth_secrets: &[String],
     ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
 ) -> Result<(nyawit_extensions::HttpResponse, Vec<nyawit_extensions::AssertionResult>), String> {
     if active.is_empty() {
         return Ok((response, Vec::new()));
     }
     let base_variables = guest_variables(scoped_env);
-    let secret_values = env_secret_values(scoped_env);
+    let mut secret_values = env_secret_values(scoped_env);
+    secret_values.extend(auth_secrets.iter().cloned());
     let secret_refs: Vec<&str> = secret_values.iter().map(String::as_str).collect();
     let mut assertions = Vec::new();
     for (id, granted) in active {

@@ -1,6 +1,7 @@
 //! Which saved values are credentials, so a shared file can leave them out.
 
 use crate::domain::collection::{CollectionSource, SavedRequest};
+use crate::domain::model::Auth;
 use crate::domain::group::{ImportedCollection, ImportedGroup};
 use crate::template::{has_placeholder, is_only_placeholders};
 use crate::url::{decode_query_component, split_fragment, userinfo_password};
@@ -1032,3 +1033,83 @@ curl 'https://x.io/a?access_token=tok-live&page=1' \\
         assert_eq!(mask_secret_values("plain", [] as [&str; 0]), "plain");
     }
 }
+
+/// Resolved auth credentials as secret values to scrub, plus
+/// custom credential names (the API-key header/parameter) to
+/// redact whatever they are called. Shared by every guest
+/// surface — auth, transform, codegen, protocol — so a literal
+/// bearer token or API key in the request's auth config reaches
+/// no guest in plain text.
+pub fn auth_secret_values<S: AsRef<str>>(auth: &Auth<S>) -> (Vec<String>, Vec<String>) {
+    let mut secrets: Vec<String> = Vec::new();
+    let mut credential_names: Vec<String> = Vec::new();
+    let mut push = |value: &S| {
+        if !value.as_ref().is_empty() {
+            secrets.push(value.as_ref().to_owned());
+        }
+    };
+    match auth {
+        Auth::None => {}
+        Auth::Basic { user, pass } => {
+            push(user);
+            push(pass);
+        }
+        Auth::Bearer { token } => push(token),
+        Auth::ApiKey { name, value, .. } => {
+            if !name.as_ref().is_empty() {
+                credential_names.push(name.as_ref().to_owned());
+            }
+            push(value);
+        }
+        Auth::Cookie { cookies } => push(cookies),
+        Auth::Jwt { secret, .. } => push(secret),
+        Auth::OAuth2 {
+            access_token,
+            client_secret,
+            username,
+            password,
+            ..
+        } => {
+            push(access_token);
+            push(client_secret);
+            push(username);
+            push(password);
+        }
+        Auth::Digest { user, pass } => {
+            push(user);
+            push(pass);
+        }
+        Auth::Ntlm { user, pass, .. } => {
+            push(user);
+            push(pass);
+        }
+        Auth::AwsV4 {
+            access_key_id,
+            secret_access_key,
+            session_token,
+            ..
+        } => {
+            push(access_key_id);
+            push(secret_access_key);
+            push(session_token);
+        }
+        Auth::OAuth1 {
+            consumer_key,
+            consumer_secret,
+            access_token,
+            access_token_secret,
+            verifier,
+            private_key,
+            ..
+        } => {
+            push(consumer_key);
+            push(consumer_secret);
+            push(access_token);
+            push(access_token_secret);
+            push(verifier);
+            push(private_key);
+        }
+    }
+    (secrets, credential_names)
+}
+

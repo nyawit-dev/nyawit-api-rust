@@ -191,7 +191,11 @@ impl CliExtensions {
         if self.is_empty() && !has_token {
             return Ok(());
         }
-        let (variables, secrets) = env_to_variables_and_secrets(env);
+        let (variables, mut secrets) = env_to_variables_and_secrets(env);
+        let resolved = request.resolve(Some(env));
+        let (auth_secrets, credential_names) =
+            nyawit_core::secrets::auth_secret_values(&resolved.auth);
+        secrets.extend(auth_secrets);
         let secret_refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
 
         if has_token {
@@ -214,7 +218,7 @@ impl CliExtensions {
                 method: request.method.as_str().to_owned(),
                 url: request.url.clone(),
                 headers: headers.iter().cloned().collect(),
-                credential_names: Vec::new(),
+                credential_names,
             };
             for (id, granted) in &self.auth {
                 let ext = load_versioned_auth_from_dir(&self.extensions_dir, id, granted)
