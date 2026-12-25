@@ -271,7 +271,11 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
         panel = panel.push(banner);
     }
     panel = panel.push(panel_content);
-    if let Some((ext_id, tree)) = state.sidebar.extension_component_slots.get("sidebar.footer") {
+    if let Some((ext_id, tree)) = state
+        .sidebar
+        .extension_component_slots
+        .get("sidebar.footer")
+    {
         let on_action = |action_id: String| {
             Message::Sidebar(crate::message::SidebarMsg::ExtensionUiEvent {
                 extension_id: ext_id.clone(),
