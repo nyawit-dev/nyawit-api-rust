@@ -152,7 +152,6 @@ fn banner_button<'a>(
 }
 
 /// Tier 1 (Workspace): shown under the title bar for workspace-level `.bru` prompts/errors.
-#[allow(dead_code)]
 pub(in crate::ui::layout) fn bru_workspace_banner<'a>(
     state: &'a AppState,
     t: &'static Tokens,
@@ -172,7 +171,6 @@ pub(in crate::ui::layout) fn bru_workspace_banner<'a>(
 }
 
 /// Tier 2 (Collection): shown at the top of the Collections sidebar panel.
-#[allow(dead_code)]
 pub(in crate::ui::layout) fn bru_collection_banner<'a>(
     state: &'a AppState,
     t: &'static Tokens,
@@ -185,7 +183,6 @@ pub(in crate::ui::layout) fn bru_collection_banner<'a>(
 }
 
 /// Tier 3 (File / Request tab): shown above the URL bar when saving/editing a `.bru` collection.
-#[allow(dead_code)]
 pub(in crate::ui::layout) fn bru_file_banner<'a>(
     state: &'a AppState,
     t: &'static Tokens,
@@ -210,15 +207,20 @@ fn tier_banner<'a>(
     match dialog {
         BruMigrationDialog::Ask { folders, pending } => {
             let count: usize = folders.iter().map(|f| f.bru_files).sum();
-            let msg = if matches!(pending, BruOpenAction::SaveCollection(_)) {
-                format!(
+            let msg = match pending {
+                BruOpenAction::SaveCollection(_) => format!(
                     "This {scope} is still legacy .bru ({count} files). Migrate to YAML to save edits."
-                )
-            } else {
-                format!(
+                ),
+                BruOpenAction::SwitchWorkspace(_)
+                | BruOpenAction::WorkspaceFolder(_)
+                | BruOpenAction::CollectionFolder(_) => format!(
+                    "Legacy .bru {scope} detected ({} folder(s), {count} files). Migrate to YAML or open without migrating to continue.",
+                    folders.len()
+                ),
+                BruOpenAction::Boot | BruOpenAction::Reload => format!(
                     "Legacy .bru {scope} detected ({} folder(s), {count} files). Opened read-safe without changing disk.",
                     folders.len()
-                )
+                ),
             };
             Some(compact_banner(
                 t,
