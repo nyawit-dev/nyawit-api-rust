@@ -265,7 +265,7 @@ fn actions_width(row: &Row) -> f32 {
         _ => ACTIONS,
     };
     let base = if git { base + ICON_SM + SPACE_XS } else { base };
-    if bru { base + 38.0 } else { base }
+    if bru { base + 48.0 } else { base }
 }
 
 fn lead_width(row: &Row) -> f32 {
@@ -377,7 +377,10 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
                     .font(MONO)
                     .color(t.status.warning),
             )
-            .padding([1.0, 5.0])
+            // A generous hit area: the badge is the migration entry
+            // point, and at [1, 5] padding a click a few px off the
+            // text landed on the label and only collapsed the row.
+            .padding([3.0, 7.0])
             .style(move |_, status| {
                 let hovered = matches!(
                     status,
@@ -612,5 +615,97 @@ mod tests {
             assert_eq!(style.border.color, t.border_strong, "theme {idx}");
             assert_eq!(style.text_color, t.text, "theme {idx}");
         }
+    }
+
+    /// Clicking the `.bru` badge opens the migration detail (the
+    /// same message as the context menu's Migration item) and does
+    /// not also press/collapse the row.
+    #[test]
+    fn clicking_the_bru_badge_opens_migration_detail_without_pressing_the_row() {
+        use iced::advanced::renderer::{Headless, Style};
+        use iced::{Pixels, Point, Size, mouse};
+        use iced_runtime::user_interface::{Cache, UserInterface};
+
+        let t = Tokens::for_theme(0);
+        let line = Line {
+            row: Row {
+                id: "legacy".to_owned(),
+                name: "Legacy API".to_owned(),
+                depth: 0,
+                kind: RowKind::Collection {
+                    expanded: true,
+                    refreshable: false,
+                    git_connected: false,
+                    legacy_bru: true,
+                },
+            },
+            label: Measured::new("Legacy API", TEXT_MD, Face::Medium),
+            fitted: None,
+        };
+        let cx = Context {
+            t,
+            selected: None,
+            renaming: None,
+            menu: None,
+            drag: None,
+        };
+        let mut renderer = iced::futures::executor::block_on(
+            <iced::Renderer as Headless>::new(
+                crate::ui::theme::UI_FONT,
+                Pixels(16.0),
+                Some("tiny-skia"),
+            ),
+        )
+        .expect("software renderer");
+        let theme = crate::ui::theme::Palette::iced_theme_for(0);
+        let style = Style { text_color: t.text };
+        let size = Size::new(280.0, ROW_HEIGHT);
+        // Scan across the row: exactly the badge's span must publish
+        // the migration detail, and no click there may press the row.
+        let mut badge_clicks = 0;
+        for x in (60..220).step_by(4) {
+            let cursor = mouse::Cursor::Available(Point::new(x as f32, ROW_HEIGHT / 2.0));
+            let mut messages: Vec<Message> = Vec::new();
+            {
+                let mut ui =
+                    UserInterface::build(view(&cx, 0, &line), size, Cache::default(), &mut renderer);
+                let events = [
+                    iced::Event::Mouse(mouse::Event::CursorMoved {
+                        position: Point::new(x as f32, ROW_HEIGHT / 2.0),
+                    }),
+                    iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                    iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+                ];
+                let _ = ui.update(
+                    &events,
+                    cursor,
+                    &mut renderer,
+                    &mut iced::advanced::clipboard::Null,
+                    &mut messages,
+                );
+                ui.draw(&mut renderer, &theme, &style, cursor);
+            }
+            let opens_detail = messages.iter().any(|message| {
+                matches!(
+                    message,
+                    Message::Workspace(crate::message::WorkspaceMsg::BruMigrationDetailOpened(id))
+                        if id == "legacy"
+                )
+            });
+            if opens_detail {
+                badge_clicks += 1;
+                assert!(
+                    !messages.iter().any(|message| matches!(
+                        message,
+                        Message::Sidebar(SidebarMsg::ItemPressed(_))
+                    )),
+                    "badge click at x={x} must not press/collapse the row: {messages:?}"
+                );
+            }
+        }
+        assert!(
+            badge_clicks >= 5,
+            "the badge hit area should span several scan points, got {badge_clicks}"
+        );
     }
 }
