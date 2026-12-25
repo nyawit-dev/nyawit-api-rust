@@ -159,7 +159,10 @@ pub fn scrollable_panel_with_footer<'a, M: Clone + 'a>(
     let body: Element<'a, M> = crate::ui::components::scroll::vertical(t, body_content).into();
     let (footer, footer_items, footer_labels, footer_checked) =
         entry_column(t, footer, items.len());
-    let footer: Element<'a, M> = container(footer).style(move |_| raised_bg(t)).into();
+    let footer: Element<'a, M> = container(footer)
+        .width(Length::Fill)
+        .style(move |_| raised_bg(t))
+        .into();
     items.extend(footer_items);
     labels.extend(footer_labels);
     keyboard_menu(
