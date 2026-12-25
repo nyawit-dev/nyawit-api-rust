@@ -1080,12 +1080,14 @@ where
             }
             Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key,
+                physical_key,
                 modifiers,
                 text: typed,
                 ..
             }) if self.editor.focused => {
                 if let Some(msg) = key_message(
                     key,
+                    *physical_key,
                     *modifiers,
                     typed.as_deref(),
                     self.editor.read_only,
@@ -1100,9 +1102,28 @@ where
     }
 }
 
+/// A command chord by its physical key's Latin letter, for layouts
+/// where the logical key is not that letter (Ctrl+A must still
+/// select all, as the history chords already arrange).
+fn command_letter(
+    key: &Key,
+    physical: iced::keyboard::key::Physical,
+    read_only: bool,
+) -> Option<Msg> {
+    match key.to_latin(physical)?.to_ascii_lowercase() {
+        'a' => Some(Msg::Action(Action::SelectAll)),
+        'c' => Some(Msg::Copy),
+        'x' if !read_only => Some(Msg::Cut),
+        'v' if !read_only => Some(Msg::Paste(String::new())),
+        'f' => Some(Msg::OpenSearch),
+        _ => None,
+    }
+}
+
 /// Terjemahan tombol keyboard menjadi pesan editor.
 fn key_message(
     key: &Key,
+    physical: iced::keyboard::key::Physical,
     modifiers: Modifiers,
     typed: Option<&str>,
     read_only: bool,
@@ -1171,8 +1192,9 @@ fn key_message(
                 Msg::FindNext
             }),
             "/" if !read_only => Some(Msg::Action(Action::ToggleLineComment)),
-            _ => None,
+            _ => command_letter(key, physical, read_only),
         },
+        _ if command => command_letter(key, physical, read_only),
         _ if !read_only && !command && !modifiers.alt() => typed
             .filter(|t| !t.is_empty() && t.chars().all(|c| !c.is_control()))
             .map(|t| Msg::Action(Action::Insert(t.to_owned()))),
@@ -1192,6 +1214,36 @@ mod tests {
         assert_eq!(editor.content(), "set_env(\"a\", 1)");
         let _ = editor.update(&Msg::Action(Action::Undo));
         assert_eq!(editor.content(), "test(\"ok\", true)");
+    }
+
+    #[test]
+    fn ctrl_a_selects_all_by_logical_or_physical_key() {
+        use iced::keyboard::key::{Code, Physical};
+        let cmd = if cfg!(target_os = "macos") {
+            Modifiers::LOGO
+        } else {
+            Modifiers::CTRL
+        };
+        let logical = key_message(
+            &Key::Character("a".into()),
+            Physical::Code(Code::KeyA),
+            cmd,
+            false,
+            false,
+        );
+        assert_eq!(logical, Some(Msg::Action(Action::SelectAll)));
+        // A layout whose A key reports another character still selects.
+        let physical = key_message(
+            &Key::Character("ф".into()),
+            Physical::Code(Code::KeyA),
+            cmd,
+            false,
+            false,
+        );
+        assert_eq!(physical, Some(Msg::Action(Action::SelectAll)));
+        let mut editor = NyawitEditor::new("{\"a\": 1}", "json", false);
+        let _ = editor.update(&Msg::Action(Action::SelectAll));
+        assert_eq!(editor.state.selected_text(), "{\"a\": 1}");
     }
 
     #[test]

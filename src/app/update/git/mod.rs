@@ -280,6 +280,17 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
             state.git.log_open = true;
             Task::none()
         }
+        GitMsg::ToggleGitBottomTab(tab) => {
+            // Clicking the open tab again closes the window, as the
+            // status bar's Log toggle does; another tab just switches.
+            if state.git.log_open && state.git.bottom_tab == tab {
+                state.git.log_open = false;
+            } else {
+                state.git.bottom_tab = tab;
+                state.git.log_open = true;
+            }
+            Task::none()
+        }
         GitMsg::OpenConflict(path) => {
             if state.git.conflicts.iter().any(|c| c.path == path) {
                 state.git.conflict_dialog = Some(path);

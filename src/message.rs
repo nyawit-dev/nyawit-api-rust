@@ -1536,6 +1536,8 @@ pub enum GitMsg {
     ToggleGitLog,
     /// Show this tab of the bottom Git tool window, opening it.
     SelectGitBottomTab(crate::state::git::GitBottomTab),
+    /// The bottom window's own tab: clicking the open one closes it.
+    ToggleGitBottomTab(crate::state::git::GitBottomTab),
     /// Open the resolution dialog for this conflicted file.
     OpenConflict(String),
     /// Close the conflict resolution dialog without settling anything.
