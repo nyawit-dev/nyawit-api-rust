@@ -19,6 +19,18 @@ use crate::state::sidebar::{
 /// is never a double-click (Bruno and Postman both open the tab).
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
+/// Writes a folder collection to disk at once after a tree creation
+/// (new folder, new request, clone): Bruno creates the file when the
+/// row appears, and a row that only lives in memory vanishes on the
+/// next restart. A failed write says so instead of looking saved.
+fn persist_created(state: &mut AppState, collection_id: &str) {
+    if state.folder_collections.contains_key(collection_id)
+        && let Err(e) = crate::app::boot::write_folder_collection(state, collection_id)
+    {
+        state.status_message = Some(format!("Couldn't save to the collection folder: {e}"));
+    }
+}
+
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
     match msg {
         SidebarMsg::RequestOpened(id) => {
@@ -503,9 +515,10 @@ fn new_request(state: &mut AppState, parent_id: &str, parent_is_collection: bool
     state.tabs.open_request(&request);
     state
         .requests
-        .entry(collection_id)
+        .entry(collection_id.clone())
         .or_default()
         .push(request);
+    persist_created(state, &collection_id);
 }
 
 pub(super) fn new_group(
@@ -529,8 +542,8 @@ pub(super) fn new_group(
     } else {
         workspace::root_collection_of(&state.groups, parent_id)
     };
-    if let Some(collection_id) = collection_id
-        && let Some(root) = state.folder_collections.get(&collection_id).cloned()
+    if let Some(collection_id) = &collection_id
+        && let Some(root) = state.folder_collections.get(collection_id).cloned()
     {
         let mut chain =
             crate::app::boot::group_chain(state, (!parent_is_collection).then_some(parent_id));
@@ -550,6 +563,9 @@ pub(super) fn new_group(
     state.write(vec![Change::AddGroup(group.clone())]);
     state.groups.push(group);
     expand_to(state, parent_id, parent_is_collection);
+    if let Some(collection_id) = collection_id {
+        persist_created(state, &collection_id);
+    }
 }
 
 /// Duplicates a request next to the original and opens the copy straight
@@ -587,6 +603,7 @@ fn clone_request(state: &mut AppState, id: &str, collection_id: &str) -> Task<Me
         .entry(collection_id.to_owned())
         .or_default()
         .push(copy);
+    persist_created(state, collection_id);
     start_rename(state, target)
 }
 

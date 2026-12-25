@@ -890,3 +890,67 @@ fn always_open_and_ctrl_shift_click_open_new_tabs() {
     send(&mut state, side(SidebarMsg::ItemDragEnd));
     assert_eq!(state.tabs.tabs.len(), 3, "Ctrl+Shift+click: new tab");
 }
+
+/// Kelompok 1 kehilangan data: a folder created empty, a request
+/// created inside it, and a cloned request must all reach disk at
+/// once and survive a restart — a row that only lives in memory, or
+/// a save the scoped write silently skips, is data loss.
+#[test]
+fn created_folder_request_and_clone_reach_disk_and_survive_restart() {
+    let (mut state, dir) = app();
+    let root = state.workspace_dir.join("collections").join("a");
+
+    send(
+        &mut state,
+        side(SidebarMsg::NewGroupIn {
+            parent_id: "a".into(),
+            parent_is_collection: true,
+        }),
+    );
+    let folder_yml = root.join("New Folder").join("folder.yml");
+    assert!(folder_yml.is_file(), "empty folder written: {folder_yml:?}");
+
+    let group_id = state
+        .groups
+        .iter()
+        .find(|g| g.name == "New Folder")
+        .expect("the new folder")
+        .id
+        .clone();
+    send(
+        &mut state,
+        side(SidebarMsg::NewRequestIn {
+            parent_id: group_id,
+            parent_is_collection: false,
+        }),
+    );
+    let request_yml = root.join("New Folder").join("new-request.yml");
+    assert!(
+        request_yml.is_file(),
+        "request in the new folder written: {request_yml:?}"
+    );
+
+    send(
+        &mut state,
+        side(SidebarMsg::CloneRequest {
+            id: "r1".into(),
+            collection_id: "a".into(),
+        }),
+    );
+    send(&mut state, side(SidebarMsg::RenameFinished));
+    let clone_yml = root.join("r1-copy.yml");
+    assert!(clone_yml.is_file(), "clone written: {clone_yml:?}");
+
+    let mut reloaded = crate::app::boot::load(dir.path().to_path_buf());
+    let folder = reloaded
+        .groups
+        .iter()
+        .find(|g| g.name == "New Folder")
+        .expect("folder survives restart")
+        .id
+        .clone();
+    crate::app::lazy::load_group_level(&mut reloaded, &folder);
+    let mut names = order(&reloaded, "a");
+    names.sort();
+    assert_eq!(names, vec!["New Request", "r1", "r1 copy", "r2"]);
+}

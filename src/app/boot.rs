@@ -1303,6 +1303,28 @@ pub(crate) fn bru_file_op_blocked(state: &mut AppState, collection_id: &str) -> 
     false
 }
 
+/// A folder's directory name, mirroring the exporter's segment rule:
+/// the group's own name with only filesystem-illegal characters replaced.
+fn folder_segment(name: &str) -> String {
+    let segment: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let segment = segment.trim().trim_end_matches('.').trim();
+    if segment.is_empty() || segment == "." || segment == ".." {
+        "folder".to_owned()
+    } else {
+        segment.to_owned()
+    }
+}
+
 /// Writes one Bruno-style collection folder from current state, with its
 /// own environments — the write a Save makes, immediately, exactly as
 /// Bruno writes the request's file when its tab is saved. Auth values go
@@ -1363,6 +1385,33 @@ pub(crate) fn write_folder_collection(
                 .filter_map(|r| state.lazy.stub_paths.get(&r.id).cloned())
                 .collect()
         });
+    // A group created or cloned in this session was never read from
+    // disk, so its directory is in no loaded set yet — a scoped write
+    // would skip its folder.yml and everything inside it while still
+    // reporting success (the false save). Every group whose children
+    // are in memory (not an unloaded stub) manages its own directory.
+    state
+        .lazy
+        .loaded_dirs
+        .entry(collection_id.to_owned())
+        .or_default()
+        .insert(String::new());
+    for group in &groups {
+        if state.lazy.unloaded_groups.contains(&group.id) {
+            continue;
+        }
+        let dir = group_chain(state, Some(&group.id))
+            .iter()
+            .map(|name| folder_segment(name))
+            .collect::<Vec<_>>()
+            .join("/");
+        state
+            .lazy
+            .loaded_dirs
+            .entry(collection_id.to_owned())
+            .or_default()
+            .insert(dir);
+    }
     let loaded_dirs = state.lazy.loaded_dirs.get(collection_id).cloned();
     let envs: Vec<crate::domain::environment::AppEnvironment> = state
         .environments
