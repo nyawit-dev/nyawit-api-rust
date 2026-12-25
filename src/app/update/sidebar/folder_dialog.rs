@@ -5,7 +5,7 @@ use iced::Task;
 
 use crate::app::AppState;
 use crate::message::{FolderDialogMsg, Message};
-use crate::state::sidebar::{FolderDialog, folder_name_input_id};
+use crate::state::sidebar::{FolderDialog, folder_name_input_id, new_collection_name_input_id};
 
 use super::tree::{NEW_COLLECTION, NEW_FOLDER, new_collection, new_group};
 
@@ -34,6 +34,9 @@ pub(super) fn handle(state: &mut AppState, msg: FolderDialogMsg) -> Task<Message
         }
         FolderDialogMsg::NewCollectionToggled => {
             dialog.new_collection = dialog.new_collection.is_none().then(String::new);
+            if dialog.new_collection.is_some() {
+                return iced::widget::operation::focus(new_collection_name_input_id());
+            }
         }
         FolderDialogMsg::NewCollectionNameChanged(name) => {
             if let Some(typed) = dialog.new_collection.as_mut() {

@@ -14,7 +14,8 @@ use crate::message::{AppMsg, Message, SidebarMsg};
 use crate::state::sidebar::{
     CollectionFile, CollectionSettings, CreateCollectionDialog, FileEditor, InfoDialog,
     MoveWorkspace, NewFileDialog, NewFileKind, OpenApiDialog, RemoveCollection, SettingsRowKind,
-    SettingsTab, ShareDialog, ShareFormat, ShareTab,
+    SettingsTab, ShareDialog, ShareFormat, ShareTab, create_collection_folder_input_id,
+    create_collection_name_input_id,
 };
 
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
@@ -60,10 +61,17 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
             Task::none()
         }
         SidebarMsg::CreateCollectionFolderEditToggled => {
-            if let Some(dialog) = &mut state.sidebar.create_collection {
+            let editing = if let Some(dialog) = &mut state.sidebar.create_collection {
                 dialog.folder_editing = !dialog.folder_editing;
+                dialog.folder_editing
+            } else {
+                false
+            };
+            if editing {
+                iced::widget::operation::focus(create_collection_folder_input_id())
+            } else {
+                Task::none()
             }
-            Task::none()
         }
         SidebarMsg::CreateCollectionFolderReset => {
             if let Some(dialog) = &mut state.sidebar.create_collection {
@@ -384,7 +392,9 @@ fn open_create(state: &mut AppState, clone_of: Option<String>) -> Task<Message> 
         name_error: false,
         error: None,
     });
-    Task::none()
+    // Typing must land in Name at once, as in the workspace dialogs;
+    // without this the first keystrokes went nowhere.
+    iced::widget::operation::focus(create_collection_name_input_id())
 }
 
 /// Bruno's collision rule: a taken folder name gains ` 1`, ` 2`, …

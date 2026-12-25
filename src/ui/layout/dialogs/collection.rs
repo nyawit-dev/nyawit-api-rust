@@ -8,7 +8,10 @@ use iced::{Alignment, Element, Length, Padding};
 use crate::app::AppState;
 use crate::i18n::t;
 use crate::message::{Message, SidebarMsg};
-use crate::state::sidebar::{NewFileKind, SettingsRowKind, SettingsTab, ShareFormat, ShareTab};
+use crate::state::sidebar::{
+    NewFileKind, SettingsRowKind, SettingsTab, ShareFormat, ShareTab,
+    create_collection_folder_input_id, create_collection_name_input_id,
+};
 use crate::ui::components::button::{Size, Variant, button_on};
 use crate::ui::components::icon_button::{IconSize, icon_button};
 use crate::ui::components::{Surface, field, scroll};
@@ -50,6 +53,7 @@ pub(super) fn create_collection_dialog(state: &AppState) -> Element<'_, Message>
     let mut body = column![
         label(t, "Name"),
         name_field(t, "", &dialog.name)
+            .id(create_collection_name_input_id())
             .on_input(|s| side(SidebarMsg::CreateCollectionNameChanged(s)))
             .on_submit(side(SidebarMsg::CreateCollectionConfirmed)),
     ];
@@ -71,39 +75,46 @@ pub(super) fn create_collection_dialog(state: &AppState) -> Element<'_, Message>
             "Browse",
             side(SidebarMsg::CreateCollectionBrowse),
         ));
-    if !dialog.name.trim().is_empty() {
-        body = body
-            .push(Space::new().height(SPACE_LG))
-            .push(label(t, "Folder Name"));
-        if dialog.folder_editing {
-            body = body.push(
-                name_field(t, "", &dialog.folder_name)
-                    .on_input(|s| side(SidebarMsg::CreateCollectionFolderNameChanged(s)))
-                    .on_submit(side(SidebarMsg::CreateCollectionConfirmed)),
-            );
+    // Always shown, even before a name is typed: appearing on the
+    // first keystroke grew the dialog and moved the footer buttons
+    // under the user's cursor.
+    body = body
+        .push(Space::new().height(SPACE_LG))
+        .push(label(t, "Folder Name"));
+    if dialog.folder_editing {
+        body = body.push(
+            name_field(t, "", &dialog.folder_name)
+                .id(create_collection_folder_input_id())
+                .on_input(|s| side(SidebarMsg::CreateCollectionFolderNameChanged(s)))
+                .on_submit(side(SidebarMsg::CreateCollectionConfirmed)),
+        );
+    } else {
+        let folder = if dialog.folder_name.trim().is_empty() {
+            "\u{2014}".to_owned()
         } else {
-            body = body.push(
-                row![
-                    icons::example().size(SPACE_LG).color(t.status.warning),
-                    text(dialog.folder_name.clone())
-                        .size(TEXT_MD)
-                        .font(MONO)
-                        .color(t.status.warning),
-                    Space::new().width(Length::Fill),
-                    icon_button(t, icons::edit(), IconSize::Small)
-                        .on_press(side(SidebarMsg::CreateCollectionFolderEditToggled)),
-                ]
-                .spacing(SPACE_MD)
-                .align_y(Alignment::Center),
-            );
-        }
-        if dialog.folder_edited {
-            body = body.push(link_button(
-                t,
-                "Reset folder name",
-                side(SidebarMsg::CreateCollectionFolderReset),
-            ));
-        }
+            dialog.folder_name.clone()
+        };
+        body = body.push(
+            row![
+                icons::example().size(SPACE_LG).color(t.status.warning),
+                text(folder)
+                    .size(TEXT_MD)
+                    .font(MONO)
+                    .color(t.status.warning),
+                Space::new().width(Length::Fill),
+                icon_button(t, icons::edit(), IconSize::Small)
+                    .on_press(side(SidebarMsg::CreateCollectionFolderEditToggled)),
+            ]
+            .spacing(SPACE_MD)
+            .align_y(Alignment::Center),
+        );
+    }
+    if dialog.folder_edited {
+        body = body.push(link_button(
+            t,
+            "Reset folder name",
+            side(SidebarMsg::CreateCollectionFolderReset),
+        ));
     }
     if let Some(error) = &dialog.error {
         body = body.push(note(error.clone(), t.on_raised.status.error));

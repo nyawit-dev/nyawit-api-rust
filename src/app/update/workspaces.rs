@@ -1156,6 +1156,21 @@ fn switch_now(state: &mut AppState, id: &str) -> Task<Message> {
         state.status_message = Some(crate::i18n::tr("That workspace no longer exists.").to_owned());
         return Task::none();
     };
+    // A workspace whose folder was deleted or moved outside the app
+    // must not silently come back as a fresh empty one: that masks
+    // the loss and recreates a folder at the old path. Stay put and
+    // say so; the switcher menu can still close/delete the entry.
+    let dir = state.workspaces.dir_of(&info);
+    if !dir.is_dir() {
+        state.status_message = Some(crate::i18n::tr_format(
+            "Couldn't switch to workspace '{name}': its folder {path} no longer exists.",
+            &[
+                ("name", info.name.clone()),
+                ("path", dir.display().to_string()),
+            ],
+        ));
+        return Task::none();
+    }
 
     // The current workspace keeps everything: switching away is an
     // explicit transition, so its session is saved and every queued
@@ -1165,7 +1180,6 @@ fn switch_now(state: &mut AppState, id: &str) -> Task<Message> {
     crate::app::session::persist_session(state);
     crate::app::session::save_before_exit(state);
 
-    let dir = state.workspaces.dir_of(&info);
     let state_root = crate::app::boot::bruno_state_root(&state.data_dir, &dir);
     let registry_dir = crate::app::boot::collection_registry_dir(&state.data_dir, &dir);
     let target_folders = match nyawit_store::CollectionFolderRegistry::load_or_create(&registry_dir)
@@ -2328,6 +2342,35 @@ mod tests {
         let state = crate::app::boot::load(dir.path().to_path_buf());
         assert_eq!(state.workspaces.active().name, "Work");
         assert_eq!(state.collections.len(), 1);
+    }
+
+    #[test]
+    fn switching_to_a_workspace_whose_folder_is_gone_is_refused() {
+        let dir = TempDir::new("workspaces-missing-folder");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        create(&mut state, "Work");
+        assert_eq!(state.workspaces.active().name, "Work");
+        let work_dir = state.workspace_dir.clone();
+        let work_id = state.workspaces.active_id().to_owned();
+        send(&mut state, WorkspaceMsg::Switch("default".into()));
+        assert_eq!(state.workspaces.active().name, "Default");
+
+        std::fs::remove_dir_all(&work_dir).unwrap();
+        send(&mut state, WorkspaceMsg::Switch(work_id));
+        assert_eq!(
+            state.workspaces.active().name,
+            "Default",
+            "the switch is refused, staying in the current workspace"
+        );
+        assert!(
+            state
+                .status_message
+                .as_deref()
+                .is_some_and(|m| m.contains("no longer exists")),
+            "status explains: {:?}",
+            state.status_message
+        );
+        assert!(!work_dir.exists(), "the folder is not recreated silently");
     }
 
     #[test]
