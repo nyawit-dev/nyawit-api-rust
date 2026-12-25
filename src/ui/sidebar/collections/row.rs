@@ -594,11 +594,7 @@ mod tests {
         }
         assert_eq!(*METHOD_COLUMN % SPACE_XS, 0.0, "on the spacing grid");
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::examples_chevron_style;
     use crate::ui::theme::Tokens;
     use iced::Background;
 
