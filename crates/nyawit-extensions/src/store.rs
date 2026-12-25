@@ -620,10 +620,24 @@ pub struct CatalogVersion {
     /// `capabilities` list). Shown to and approved by the user
     /// before install, exactly like `permissions`: a package whose
     /// manifest declares a capability the catalog did not list is
-    /// refused at install time, never silently widened. Absent
-    /// means the primary kind only.
+    /// refused at install time, never silently widened.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<ExtensionKind>,
+    /// Whether the catalog *stated* `capabilities` for this
+    /// release at all (per version, or entry-level in the
+    /// registry shape), as opposed to a legacy entry that omits
+    /// the field. The distinction matters for the refusal
+    /// message and for registry hygiene, never for widening:
+    /// absent and explicitly-empty both approve the primary
+    /// `kind` only, so a legacy single-kind entry from the
+    /// official registry stays installable, while a
+    /// multi-capability package behind a legacy entry is
+    /// refused until the registry declares its capabilities.
+    /// Serialised always, so the offline cache preserves it;
+    /// catalogs written before this field existed read as
+    /// not-declared (legacy), which is the safe reading.
+    #[serde(default)]
+    pub capabilities_declared: bool,
     /// Release date as declared by the store (`YYYY-MM-DD`), display
     /// only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -636,6 +650,13 @@ pub struct CatalogVersion {
 }
 
 impl CatalogVersion {
+    /// Whether the catalog stated this release's capability set:
+    /// the field was present, or a non-empty list was built
+    /// programmatically (stating it by construction).
+    pub fn capabilities_stated(&self) -> bool {
+        self.capabilities_declared || !self.capabilities.is_empty()
+    }
+
     /// Primary `kind` plus declared `capabilities`, deduplicated:
     /// the full capability set the user is asked to approve.
     pub fn all_capabilities(&self, kind: ExtensionKind) -> Vec<ExtensionKind> {
@@ -723,6 +744,33 @@ impl CatalogVersion {
             seen_caps.push(*capability);
         }
         Ok(())
+    }
+}
+
+/// Record, per release, whether the catalog JSON actually
+/// stated `capabilities` (see
+/// [`CatalogVersion::capabilities_declared`]). Serde alone cannot
+/// tell an absent field from an explicitly empty list, and the
+/// two must not be conflated in refusal messages: absent is a
+/// legacy entry approving the primary kind only. Matching is by
+/// position, the order serde preserved. Unparseable JSON leaves
+/// the flags as deserialised (the caller already validated it).
+pub(crate) fn mark_declared_capabilities(json: &str, catalog: &mut Catalog) {
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(json) else {
+        return;
+    };
+    let Some(entries) = root["extensions"].as_array() else {
+        return;
+    };
+    for (extension, entry) in catalog.extensions.iter_mut().zip(entries) {
+        let Some(versions) = entry["versions"].as_array() else {
+            continue;
+        };
+        for (release, version) in extension.versions.iter_mut().zip(versions) {
+            if version.get("capabilities").is_some() || entry.get("capabilities").is_some() {
+                release.capabilities_declared = true;
+            }
+        }
     }
 }
 
@@ -855,6 +903,19 @@ impl CatalogExtension {
                     .iter()
                     .any(|cap| cap.allowed_permissions().contains(permission))
                 {
+                    // A legacy entry that never stated
+                    // `capabilities` approves the primary kind
+                    // only; say so plainly instead of a bare
+                    // matrix refusal, so the registry fix is
+                    // obvious: declare the capabilities per
+                    // version. The entry is still refused —
+                    // never widened to fit the permissions.
+                    if !release.capabilities_stated() {
+                        return Err(invalid(format!(
+                            "extension {:?} version {} declares permission {permission}, which its kind {} alone may not hold, and the catalog does not declare `capabilities` for this version: a catalog entry without `capabilities` approves the primary kind only, so the registry must declare the additional capabilities per version",
+                            self.id, release.version, self.kind
+                        )));
+                    }
                     return Err(ExtensionError::PermissionNotAllowed {
                         kind: self.kind,
                         permission: *permission,
@@ -913,6 +974,7 @@ impl Catalog {
     pub fn from_json(store: &Store, json: &str) -> Result<Self> {
         let mut catalog: Catalog = serde_json::from_str(json)
             .map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
+        mark_declared_capabilities(json, &mut catalog);
         if catalog.store_id.is_empty() {
             catalog.store_id.clone_from(&store.id);
         }
@@ -1073,6 +1135,7 @@ pub(crate) mod tests {
             size_bytes: Some(1024),
             permissions: vec![Permission::AuthSign, Permission::VariablesRead],
             capabilities: Vec::new(),
+            capabilities_declared: false,
             released_at: Some("2026-12-23".to_owned()),
             yanked: false,
         }
@@ -1275,8 +1338,19 @@ pub(crate) mod tests {
             Err(ExtensionError::ChecksumInvalid { .. })
         ));
 
+        // The fixture entry never stated `capabilities`, so the
+        // refusal names the registry fix instead of a bare matrix
+        // error; with capabilities stated it is the matrix error.
         let mut bad_permission = catalog(&official);
         bad_permission.extensions[0].versions[0].permissions = vec![Permission::Network];
+        let err = bad_permission
+            .validate(&official)
+            .expect_err("network outside the auth row");
+        assert!(
+            err.to_string().contains("does not declare `capabilities`"),
+            "{err}"
+        );
+        bad_permission.extensions[0].versions[0].capabilities_declared = true;
         assert!(matches!(
             bad_permission.validate(&official),
             Err(ExtensionError::PermissionNotAllowed { .. })

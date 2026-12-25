@@ -296,15 +296,21 @@ pub(crate) fn import_with_extension(
         .map_err(|e| format!("Importer extension {id} failed: {e}"))
 }
 
-/// Export Nyawit collection JSON using an active `exporter` WASM extension.
+/// Export Nyawit collection JSON using an active `exporter` WASM
+/// extension. The host redacts secrets out of the JSON before the
+/// guest sees it (see `nyawit_extensions::redact_collection_json`);
+/// `secret_values` are the resolved secrets the document itself may
+/// not name, scrubbed wherever they occur.
 pub(crate) fn export_with_extension(
     extensions_dir: &std::path::Path,
     id: &str,
     granted: &[nyawit_extensions::Permission],
     collection_json: &str,
+    secret_values: &[String],
 ) -> Result<Vec<u8>, String> {
+    let secret_refs: Vec<&str> = secret_values.iter().map(String::as_str).collect();
     nyawit_extensions::load_exporter_from_dir(extensions_dir, id, granted)
-        .and_then(|ext| ext.export_collection(collection_json))
+        .and_then(|ext| ext.export_collection(collection_json, &secret_refs))
         .map_err(|e| format!("Exporter extension {id} failed: {e}"))
 }
 
@@ -366,15 +372,31 @@ fn export_collection_with_extension(
         .into_iter()
         .cloned()
         .collect();
-    // Reuse the standard exporter's secret-redaction rule before passing JSON
-    // into any third-party WASM exporter extension.
+    // A third-party WASM exporter guest never receives plain
+    // secrets: the include-secrets choice applies to the built-in
+    // exporters only, so it is forced off here, and the host
+    // redacts the JSON again before the guest sees it. The known
+    // secret values ride along only so the host can scrub them.
     let options = crate::services::import::ExportOptions {
-        include_secrets: state.sidebar.export_include_secrets,
+        include_secrets: false,
     };
     let collection_json = crate::services::import::postman::export_with_environments(
         &imported,
         &environments,
         options,
+    );
+    let mut secret_values: Vec<String> = environments
+        .iter()
+        .flat_map(|env| crate::app::request_ops::env_secret_values(Some(env)))
+        .collect();
+    secret_values.extend(
+        imported
+            .collection
+            .defaults
+            .secret_variables
+            .values()
+            .filter(|value| !value.is_empty())
+            .cloned(),
     );
     let ext_dir = state.data_dir.join("extensions");
     let ext_id = ext_id.to_owned();
@@ -387,7 +409,13 @@ fn export_collection_with_extension(
                 .await?;
             let path = file.path().to_path_buf();
             let bytes = tokio::task::spawn_blocking(move || {
-                export_with_extension(&ext_dir, &ext_id, &granted, &collection_json)
+                export_with_extension(
+                    &ext_dir,
+                    &ext_id,
+                    &granted,
+                    &collection_json,
+                    &secret_values,
+                )
             })
             .await
             .map_err(|e| format!("Exporter task failed: {e}"))

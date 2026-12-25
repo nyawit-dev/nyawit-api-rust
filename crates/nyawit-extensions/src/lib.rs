@@ -64,7 +64,7 @@ pub use http_allowlist::HttpAllowlist;
 pub use health::{ExtensionHealth, check_installed_payload};
 pub use host::{
     AuthExtension, DEFAULT_FUEL, MAX_MODULE_BYTES, MAX_RESPONSE_HEADERS, REDACTED, SignRequest,
-    SignResponse, Variables, load_auth_extension_from_dir, redact_body, redact_sign_request,
+    SignResponse, Variables, load_auth_extension_from_dir, redact_body, redact_collection_json, redact_sign_request,
     scrub_secret, validate_sign_response,
 };
 pub use installed::{
@@ -90,8 +90,8 @@ pub use component_host::{
 };
 pub use manifest::{
     ApiContract, ContributedCommand, ContributedSetting, ContributedView, ExtensionKind,
-    HOST_API_VERSION, HOST_API_VERSION_V0_1, HOST_API_VERSION_V0_2, Manifest,
-    SUPPORTED_API_VERSIONS, api_version_compatible, parse_version, valid_extension_id,
+    HOST_API_VERSION, HOST_API_VERSION_V0_1, HOST_API_VERSION_V0_2, HOST_API_VERSION_V0_3, Manifest,
+    SUPPORTED_API_VERSIONS, SUPPORTED_API_VERSIONS_LABEL, api_version_compatible, parse_version, valid_extension_id,
     valid_license,
 };
 pub use permission::{Permission, UnknownPermission};
@@ -118,5 +118,5 @@ pub use trust::{
     CATALOG_SCHEMA_VERSION, CatalogTrustMetadata, ReleaseChannel, custom_store_auto_update_allowed,
     select_latest_for_channel, verify_pinned_custom_store_signature,
 };
-pub use v03_host::{OutboundHttpHandler, V03Extension, V03HostContext};
+pub use v03_host::{OutboundHttpHandler, V03Extension, V03HostContext, load_v03_from_dir};
 pub use version::Version;

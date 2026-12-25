@@ -672,6 +672,244 @@ pub fn redact_body(text: &str, secret_values: &[&str]) -> String {
     redact_inline_auth_tokens(&out)
 }
 
+/// The collection JSON as an `exporter` (or v0.3 scoped-collection)
+/// guest is allowed to see it: the same redaction rule `transform`
+/// and `codegen` guests already get, applied to the whole document
+/// instead of one request.
+///
+/// Fail-closed by construction:
+///
+/// - input that is not valid JSON is refused outright — a guest
+///   never receives the raw text "just in case" it was a collection;
+/// - every credential-named field (`Authorization`, `api_key`,
+///   `password`, `token`, …), every secret-marked variable
+///   (`secret: true`, `type: "secret"`, a `secret_variables` map or
+///   name list), and every header/variable entry whose name is a
+///   credential has its value replaced by [`REDACTED`], unless the
+///   value is already just a `{{variable}}` placeholder;
+/// - the values found that way are then scrubbed out of *every*
+///   other string in the document (descriptions, scripts, bodies,
+///   URLs — any encoding, via [`scrub_secret`]), together with the
+///   caller-supplied `secret_values` the document itself may not
+///   name (resolved environment secrets above all);
+/// - every remaining string still passes [`redact_body`] and, when
+///   it carries a URL, the URL userinfo/query/fragment redaction,
+///   so a literal credential typed into a body or script is masked
+///   by its field name even when no caller knew its value.
+///
+/// Over-redaction of a field merely *named* like a credential is
+/// acceptable; under-redaction is the failure this avoids. There is
+/// deliberately no "include secrets" switch on this path: a guest
+/// that needs the plain value is a guest that can exfiltrate it.
+pub fn redact_collection_json(collection_json: &str, secret_values: &[&str]) -> Result<String> {
+    let mut document: serde_json::Value = serde_json::from_str(collection_json).map_err(|e| {
+        ExtensionError::Guest(format!(
+            "exporter input is not valid collection JSON ({e}); refusing to hand the raw text to a guest"
+        ))
+    })?;
+    let mut secrets: Vec<String> = secret_values
+        .iter()
+        .filter(|secret| !secret.is_empty())
+        .map(|secret| (*secret).to_owned())
+        .collect();
+    let mut secret_names: Vec<String> = Vec::new();
+    collect_collection_secrets(&document, &mut secrets, &mut secret_names);
+    redact_collection_value(&mut document, &secrets, &secret_names, "");
+    serde_json::to_string(&document).map_err(|e| ExtensionError::Json(e.to_string()))
+}
+
+/// Normalised JSON key for shape matching: lowercase alphanumerics
+/// only, so `secret_variables`, `secretVariables` and
+/// `secret-variables` are the same key.
+fn normalised_key(key: &str) -> String {
+    key.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Whether `value` is already only a `{{variable}}` placeholder —
+/// a reference, not a secret — and may cross to a guest as-is.
+fn is_placeholder_only(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed.starts_with("{{") && trimmed.ends_with("}}") && !trimmed[2..].contains("{{")
+}
+
+/// First pass of [`redact_collection_json`]: learn every secret
+/// value and secret variable name the document itself declares, so
+/// the second pass can scrub those values wherever else they occur.
+fn collect_collection_secrets(
+    value: &serde_json::Value,
+    secrets: &mut Vec<String>,
+    secret_names: &mut Vec<String>,
+) {
+    let push_secret = |secrets: &mut Vec<String>, candidate: &str| {
+        if !candidate.is_empty()
+            && !is_placeholder_only(candidate)
+            && candidate != REDACTED
+            && !secrets.iter().any(|known| known == candidate)
+        {
+            secrets.push(candidate.to_owned());
+        }
+    };
+    match value {
+        serde_json::Value::Object(map) => {
+            // A name/value entry (header, variable, auth field):
+            // secret when marked secret, typed secret, or named
+            // like a credential.
+            let entry_name = ["key", "name"]
+                .iter()
+                .find_map(|field| map.get(*field).and_then(serde_json::Value::as_str));
+            if let (Some(name), Some(entry_value)) = (
+                entry_name,
+                map.get("value").and_then(serde_json::Value::as_str),
+            ) {
+                let marked = map
+                    .get("secret")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false)
+                    || map
+                        .get("type")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|kind| kind.eq_ignore_ascii_case("secret"));
+                if marked || is_credential_name(name) {
+                    push_secret(secrets, entry_value);
+                    if marked && !secret_names.iter().any(|known| known == name) {
+                        secret_names.push(name.to_owned());
+                    }
+                }
+            }
+            for (key, child) in map {
+                let norm = normalised_key(key);
+                match norm.as_str() {
+                    // A map of secret variables: every value is a
+                    // secret, every key a secret name.
+                    "secretvariables" | "secrets" => match child {
+                        serde_json::Value::Object(entries) => {
+                            for (name, entry) in entries {
+                                if !secret_names.iter().any(|known| known == name) {
+                                    secret_names.push(name.clone());
+                                }
+                                if let Some(text) = entry.as_str() {
+                                    push_secret(secrets, text);
+                                }
+                                collect_collection_secrets(entry, secrets, secret_names);
+                            }
+                        }
+                        // A list of secret variable names.
+                        serde_json::Value::Array(names) => {
+                            for name in names.iter().filter_map(serde_json::Value::as_str) {
+                                if !secret_names.iter().any(|known| known == name) {
+                                    secret_names.push(name.to_owned());
+                                }
+                            }
+                        }
+                        _ => collect_collection_secrets(child, secrets, secret_names),
+                    },
+                    "secretnames" => {
+                        if let serde_json::Value::Array(names) = child {
+                            for name in names.iter().filter_map(serde_json::Value::as_str) {
+                                if !secret_names.iter().any(|known| known == name) {
+                                    secret_names.push(name.to_owned());
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                        // Identifier fields name a credential; they
+                        // are not themselves credential values.
+                        if !matches!(norm.as_str(), "key" | "name" | "type")
+                            && is_credential_name(key)
+                            && let Some(text) = child.as_str()
+                        {
+                            push_secret(secrets, text);
+                        }
+                        collect_collection_secrets(child, secrets, secret_names);
+                    }
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_collection_secrets(item, secrets, secret_names);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Second pass of [`redact_collection_json`]: replace credential
+/// values structurally, then scrub every known secret and every
+/// credential-shaped string pattern out of what remains.
+fn redact_collection_value(
+    value: &mut serde_json::Value,
+    secrets: &[String],
+    secret_names: &[String],
+    parent_key: &str,
+) {
+    match value {
+        serde_json::Value::Object(map) => {
+            let entry_name = ["key", "name"]
+                .iter()
+                .find_map(|field| map.get(*field).and_then(serde_json::Value::as_str))
+                .map(str::to_owned);
+            let entry_is_secret = entry_name.as_ref().is_some_and(|name| {
+                is_credential_name(name) || secret_names.iter().any(|known| known == name)
+            }) || map
+                .get("secret")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+                || map
+                    .get("type")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|kind| kind.eq_ignore_ascii_case("secret"));
+            for (key, child) in map.iter_mut() {
+                let norm = normalised_key(key);
+                let credential_field = !matches!(norm.as_str(), "key" | "name" | "type")
+                    && (is_credential_name(key)
+                        || secret_names.iter().any(|known| known == key)
+                        || (norm == "value" && entry_is_secret)
+                        // Everything inside a secret-variables map.
+                        || matches!(parent_key, "secretvariables" | "secrets"));
+                if credential_field {
+                    match child {
+                        serde_json::Value::String(text)
+                            if !text.is_empty() && !is_placeholder_only(text) =>
+                        {
+                            *text = REDACTED.to_owned();
+                            continue;
+                        }
+                        serde_json::Value::String(_) => continue,
+                        // A credential field holding a structure
+                        // (auth object, header list): recurse so
+                        // its own credential fields are masked,
+                        // never pass it through untouched.
+                        _ => {}
+                    }
+                }
+                redact_collection_value(child, secrets, secret_names, &norm);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                redact_collection_value(item, secrets, secret_names, parent_key);
+            }
+        }
+        serde_json::Value::String(text) => {
+            if is_placeholder_only(text) {
+                return;
+            }
+            let secret_refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
+            let mut out = redact_body(text, &secret_refs);
+            if out.contains("://") {
+                out = redact_url(&out, &[]);
+            }
+            *text = out;
+        }
+        _ => {}
+    }
+}
+
 /// `"password": "value"` / `'api-key': 'value'` / `"token": value`
 /// with the value replaced. The key string itself survives.
 fn redact_quoted_credential_fields(text: &str) -> String {
@@ -1250,7 +1488,62 @@ mod redact_body_tests {
         let out = redact_body(r#"{"note":"the value is s3cr3t-value ok"}"#, &["s3cr3t-value"]);
         assert!(!out.contains("s3cr3t-value"), "{out}");
     }
+    #[test]
+    fn collection_json_is_redacted_structurally_and_by_value() {
+        let collection = r#"{
+            "name": "Demo",
+            "description": "token is env-secret-value, keep the rest",
+            "auth": {"type": "bearer", "token": "bearer-literal-1"},
+            "headers": [
+                {"key": "Authorization", "value": "Bearer bearer-literal-1"},
+                {"key": "Accept", "value": "application/json"}
+            ],
+            "variables": [
+                {"key": "innocent", "value": "env-secret-value", "secret": true},
+                {"key": "typed", "value": "typed-secret-2", "type": "secret"},
+                {"key": "base", "value": "https://user:pass@api.example.com/v1?api_key=query-secret&ok=1"},
+                {"key": "ref", "value": "{{innocent}}"}
+            ],
+            "secret_variables": {"hidden": "map-secret-3"},
+            "body": "{\"password\":\"body-literal-4\"}",
+            "script": "const k = 'map-secret-3';"
+        }"#;
+        let out = redact_collection_json(collection, &["caller-secret-5"]).expect("valid JSON");
+        for secret in [
+            "env-secret-value",
+            "bearer-literal-1",
+            "typed-secret-2",
+            "map-secret-3",
+            "body-literal-4",
+            "query-secret",
+            "user:pass",
+        ] {
+            assert!(!out.contains(secret), "{secret} leaked: {out}");
+        }
+        assert!(out.contains(REDACTED), "{out}");
+        assert!(out.contains("application/json"), "{out}");
+        assert!(out.contains("keep the rest"), "{out}");
+        assert!(out.contains("{{innocent}}"), "placeholder survives: {out}");
+        assert!(out.contains("ok=1"), "{out}");
+        // The redacted document is still valid JSON with the
+        // same shape.
+        let parsed: serde_json::Value = serde_json::from_str(&out).expect("still JSON");
+        assert_eq!(parsed["name"], "Demo");
+        assert_eq!(parsed["headers"][0]["value"], REDACTED);
+        assert_eq!(parsed["variables"][3]["value"], "{{innocent}}");
+    }
+
+    #[test]
+    fn collection_json_redaction_fails_closed_on_invalid_json() {
+        for bad in ["", "not json", "{\"name\":", "[1,2", "password=hunter2"] {
+            assert!(
+                redact_collection_json(bad, &[]).is_err(),
+                "invalid collection JSON must be refused, not handed raw: {bad:?}"
+            );
+        }
+    }
 }
+
 
 #[cfg(test)]
 mod disk_loader_tests {

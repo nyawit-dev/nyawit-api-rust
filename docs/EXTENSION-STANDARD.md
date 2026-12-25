@@ -122,8 +122,10 @@ Aturan:
 - `version` wajib SemVer. Naik mayor untuk perubahan perilaku yang
   mematahkan, minor untuk fitur, patch untuk perbaikan.
 - `api-version` wajib menyatakan versi kontrak WIT yang dipakai (§6).
-  Host saat ini mendukung **`0.1.x`** (legacy core-WASM) dan **`0.2.x`**
-  (WebAssembly Component Model). Ejaan lama `api_version` diterima host
+  Host saat ini mendukung **`0.1.x`** (legacy core-WASM), **`0.2.x`**, dan
+  **`0.3.x`** (WebAssembly Component Model; v0.3 adalah superset v0.2,
+  §6). Versi minor di luar itu (mis. `0.4.x`) ditolak sampai kontrak dan
+  linker-nya benar-benar ada di host. Ejaan lama `api_version` diterima host
   sebagai alias; penulisan baru wajib `api-version`.
 - `author` dan `description` wajib terisi; `license` wajib identifier
   SPDX yang jelas (ekspresi `AND`/`OR` diterima) dan file `LICENSE`
@@ -225,8 +227,8 @@ Aturan sandbox, tanpa kecuali:
   non-standar tanpa ekstensi `protocol` aktif juga error eksplisit,
   bukan diam-diam dikirim sebagai HTTP. Menonaktifkan ekstensi yang
   rusak adalah cara user menyatakan hook itu memang tidak dipakai.
-- Redaksi secret berlaku di semua hook yang menerima request/response,
-  bukan hanya `sign-request`: `transform` (request dan response),
+- Redaksi secret berlaku di semua hook yang menerima request/response
+  **dan collection**, bukan hanya `sign-request`: `transform` (request dan response),
   `validate`, `codegen`, dan `protocol` menerima salinan ter-redaksi
   yang sama — header kredensial, parameter token, userinfo URL,
   nilai secret yang dikenal host (dari variabel secret environment
@@ -241,6 +243,20 @@ Aturan sandbox, tanpa kecuali:
   bisa memuat `{{redacted}}`. Variabel non-secret yang nilainya
   mengandung nilai secret ditandai secret (taint) dan tidak diberikan
   ke guest. Tidak ada izin yang membuka secret polos ke guest.
+- `exporter` menerima collection JSON yang **sudah ter-redaksi host**
+  dengan aturan yang sama (`redact_collection_json`): field bernama
+  kredensial, variabel bertanda secret (`secret: true`,
+  `type: "secret"`, map/daftar `secret_variables`), dan setiap
+  kemunculan nilai secret yang dikenal host di string mana pun
+  (deskripsi, script, body, URL) diganti `{{redacted}}`; nilai yang
+  sudah berupa placeholder `{{variabel}}` tetap. Input yang bukan
+  JSON collection valid **ditolak**, bukan diteruskan mentah ke
+  guest (fail-closed), dan output guest yang memuat nilai secret
+  yang dikenal host ditolak. **Tidak ada sakelar include-secrets**
+  pada jalur exporter: pilihan include-secrets dialog export hanya
+  berlaku untuk exporter bawaan aplikasi, tidak pernah untuk guest.
+  Aturan yang sama berlaku untuk `collection-get-json` v0.3: akses
+  collection ter-scope bukan akses secret.
   Modul guest adalah WASM biner (teks WAT ditolak) dengan batas ukuran
   yang ditetapkan host.
 - Ekstensi tidak bisa mengubah workspace, pengaturan MCP, izin ekstensi
@@ -258,48 +274,56 @@ Aturan sandbox, tanpa kecuali:
   - `wit/since_v0.1.0/nyawit.wit` — kontrak **ABI inti (legacy)**, dijalankan
     oleh `src/host.rs` (`AuthExtension`).
   - `wit/since_v0.2.0/nyawit.wit` — kontrak **WebAssembly Component Model**,
-    dijalankan oleh `src/component_host.rs` (`ComponentAuthExtension`).
-- Dispatcher `VersionedAuthExtension` (`load_versioned_auth_from_dir`)
-  memilih host/linker secara otomatis berdasarkan `api-version` manifest;
-  modul `0.1.x` dimuat sebagai core module (`\0asm\x01\0\0\0`), modul
-  `0.2.x` dimuat sebagai Component (`\0asm\x0d\0\x01\0`). Versi di luar
-  `0.1.x` / `0.2.x` ditolak (`UnsupportedApiVersion`).
+    dijalankan oleh `src/component_host.rs`.
+  - `wit/since_v0.3.0/nyawit.wit` — kontrak Component Model **superset
+    v0.2**: semua world kategori v0.2 ada dengan export yang sama,
+    antarmuka host menambah storage KV terisolasi, HTTP allowlist
+    domain, akses collection ter-scope, dan audit; ditambah world
+    generik `v03-extension` (`run-action`) untuk command ekstensi.
+    World kategori dijalankan `src/component_host.rs`, world
+    `run-action` oleh `src/v03_host.rs` (`V03Extension`,
+    `load_v03_from_dir`).
+- Dispatcher memilih host/linker secara otomatis berdasarkan
+  `api-version` manifest (`VersionedAuthExtension` untuk `auth`,
+  dispatch per world di component host untuk kategori lain): modul
+  `0.1.x` dimuat sebagai core module (`\0asm\x01\0\0\0`), modul
+  `0.2.x`/`0.3.x` dimuat sebagai Component (`\0asm\x0d\0\x01\0`)
+  pada world kontraknya masing-masing. Versi di luar
+  `0.1.x`/`0.2.x`/`0.3.x` ditolak (`UnsupportedApiVersion`).
 - Target kompilasi ekstensi kode:
   - `api-version = "0.1.x"`: `wasm32-unknown-unknown` (export `memory`,
     `alloc`, dan `sign_request` JSON).
-  - `api-version = "0.2.x"`: `wasm32-wasip2` / Component Model,
-    **tanpa import WASI**. Tidak ada SDK Nyawit: generate bindings dari
-    file WIT di atas dengan tooling bahasa masing-masing (mis.
-    `wit-bindgen` untuk Rust, `componentize-py` untuk Python,
-    `jco` untuk JavaScript) lalu implementasikan world kategorinya.
-  - `wit/since_v0.3.0/nyawit.wit` dan runtime `V03Extension` ada di
-    repo sebagai permukaan eksperimental, tetapi manifest host saat
-    ini hanya menerima `api-version` `0.1.x`/`0.2.x`; jangan terbitkan
-    ekstensi `0.3.x` sampai host menerimanya secara resmi.
+  - `api-version = "0.2.x"` / `"0.3.x"`: `wasm32-wasip2` / Component
+    Model, **tanpa import WASI**. Tidak ada SDK Nyawit: generate
+    bindings dari file WIT versi yang dinyatakan manifest dengan
+    tooling bahasa masing-masing (mis. `wit-bindgen` untuk Rust,
+    `componentize-py` untuk Python, `jco` untuk JavaScript) lalu
+    implementasikan world kategorinya (atau world `v03-extension`
+    untuk command `run-action` pada `0.3.x`).
 - Menambah hook/tipe baru boleh di versi minor API. Mengubah atau
   menghapus yang sudah terbit dilarang; buat versi API baru dan dukung
   versi lama minimal dua rilis aplikasi.
 - Hook yang tidak diisi memakai perilaku default kosong; ekstensi hanya
   mengisi hook kategorinya.
 - Input/output hook adalah data terstruktur (JSON pada ABI inti v0.1,
-  tipe WIT bertipe kuat pada Component Model v0.2). Ekstensi dilarang
+  tipe WIT bertipe kuat pada Component Model v0.2/v0.3). Ekstensi dilarang
   mengandalkan format internal aplikasi di luar kontrak.
 
 Hook yang direncanakan / aktif:
 
 | Hook | Kategori | Status Host | Kontrak |
 | --- | --- | --- | --- |
-| `sign-request` | `auth` | **Aktif** (`0.1.x` & `0.2.x`, wired di GUI & Runner, E2E verified) | `{method,url,headers}` → `{headers}` |
-| `dynamic-variable` | `dynamic-variable` | **Aktif** (`0.2.x`, wired di send path, E2E verified) | `{name,args}` → `{value}` |
-| `transform-request` | `transform` | **Aktif** (`0.2.x`, wired di send path, E2E verified) | request (redacted) → request |
-| `transform-response` | `transform` | **Aktif** (`0.2.x`, wired di `HttpResponse`, E2E verified) | response → response |
-| `validate` | `transform` | **Aktif** (`0.2.x`, wired ke tab Tests, E2E verified) | response → daftar hasil assertion |
-| `import` / `export` | `importer`/`exporter` | **Aktif** (`0.2.x`, wired di dialog Import/Export, E2E verified) | bytes ↔ collection JSON |
-| `generate` | `codegen` | **Aktif** (`0.2.x`, wired di CodegenDialog, E2E verified) | request (redacted) → kode |
-| `on-run-finished` | `integration` | **Aktif** (`0.2.x`, wired di Runner, E2E verified) | hasil runner → — |
-| `render-view` / `on-ui-event` | `ui` | **Aktif** (`0.2.x`, panel + event loop di detail ekstensi, E2E verified) | pohon komponen deklaratif (arena) ↔ event |
-| `send-protocol` | `protocol` | **Aktif** (`0.2.x`, wired untuk scheme non-HTTP/WS/gRPC, E2E verified) | request (redacted) → response |
-| `render-component` / `on-component-event` | `component` | **Aktif** (`0.2.x`, slot `status.badge` terpasang di status bar, E2E verified) | pohon komponen deklaratif ↔ event |
+| `sign-request` | `auth` | **Aktif** (`0.1.x`, `0.2.x` & `0.3.x`, wired di GUI & Runner, E2E verified) | `{method,url,headers}` → `{headers}` |
+| `dynamic-variable` | `dynamic-variable` | **Aktif** (`0.2.x`/`0.3.x`, wired di send path, E2E verified) | `{name,args}` → `{value}` |
+| `transform-request` | `transform` | **Aktif** (`0.2.x`/`0.3.x`, wired di send path, E2E verified) | request (redacted) → request |
+| `transform-response` | `transform` | **Aktif** (`0.2.x`/`0.3.x`, wired di `HttpResponse`, E2E verified) | response → response |
+| `validate` | `transform` | **Aktif** (`0.2.x`/`0.3.x`, wired ke tab Tests, E2E verified) | response → daftar hasil assertion |
+| `import` / `export` | `importer`/`exporter` | **Aktif** (`0.2.x`/`0.3.x`, wired di dialog Import/Export, E2E verified) | bytes ↔ collection JSON (ter-redaksi ke guest) |
+| `generate` | `codegen` | **Aktif** (`0.2.x`/`0.3.x`, wired di CodegenDialog, E2E verified) | request (redacted) → kode |
+| `on-run-finished` | `integration` | **Aktif** (`0.2.x`/`0.3.x`, wired di Runner, E2E verified) | hasil runner → — |
+| `render-view` / `on-ui-event` | `ui` | **Aktif** (`0.2.x`/`0.3.x`, panel + event loop di detail ekstensi, E2E verified) | pohon komponen deklaratif (arena) ↔ event |
+| `send-protocol` | `protocol` | **Aktif** (`0.2.x`/`0.3.x`, wired untuk scheme non-HTTP/WS/gRPC, E2E verified) | request (redacted) → response |
+| `render-component` / `on-component-event` | `component` | **Aktif** (`0.2.x`/`0.3.x`, slot `status.badge` terpasang di status bar, E2E verified) | pohon komponen deklaratif ↔ event |
 
 Host API yang aktif:
 - `v0.1.0`: `env.get_variable` (non-secret saja, dibatasi `variables.read`).
@@ -307,11 +331,20 @@ Host API yang aktif:
   dan `host.log(level, message)` (masuk ring buffer diagnostik per ekstensi
   maks. 100 entri lewat `recent_extension_logs` / `clear_extension_logs`,
   ditampilkan di halaman detail ekstensi).
-- `v0.3.0` (`wit/since_v0.3.0/nyawit.wit` + runtime linker `V03Extension`
-  di `v03_host.rs`, E2E verified): `storage` (KV terisolasi per ekstensi,
-  maks. 512 key / 64 KiB/nilai), `http_allowlist` (HTTPS-only, blokir
-  loopback/IP privat), scoped `collections`, dan `audit` (ring buffer audit
-  mutasi).
+- `v0.3.0` (`wit/since_v0.3.0/nyawit.wit`; world kategori di
+  `component_host.rs`, world `run-action` di `v03_host.rs`):
+  `storage` (KV terisolasi per ekstensi, maks. 512 key / 64 KiB/nilai;
+  tersedia di hook kategori bila ekstensi dimuat dari disk, root
+  `extension-storage` di samping folder `extensions`),
+  `http_allowlist` (HTTPS-only, blokir loopback/IP privat), scoped
+  `collections` (JSON ter-redaksi, §5), dan `audit` (ring buffer audit
+  mutasi). `http-request` dan akses collection **fail-closed di hook
+  kategori** — tidak ada allowlist/scope user yang diberikan untuk
+  panggilan hook, dan host tidak mengarangnya; keduanya hidup di
+  world `run-action`, tempat aplikasi memberikan allowlist domain dan
+  daftar collection ter-scope secara eksplisit per panggilan.
+  `run-action` sendiri terikat manifest + grant saat dimuat lewat
+  `load_v03_from_dir` dan ter-batas ukuran action/payload/hasil.
 - Dukungan CLI, Palette & DX: `[[commands]]` dari ekstensi aktif tampil
   live di Command Palette (`> ...`); `nyawit-cli run` mendukung
   `--extensions-dir` & `--safe-mode` (`auth` & `dynamic-variable`,
@@ -324,7 +357,8 @@ Host API yang aktif:
   jangan mengandalkannya.)
 
 Host API jaringan berdaftar host, key-value store per ekstensi, dan
-collections scoped masuk versi API berikutnya sesuai rencana tahap.
+collections scoped adalah permukaan v0.3 di atas; perluasan berikutnya
+masuk versi API baru sesuai rencana tahap.
 
 ## 7. Tema, ikon, snippet (data saja)
 
@@ -398,7 +432,17 @@ Meniru Zed:
    `kind` utama), izin, checksum, URL arsip. Kapabilitas yang tidak
    dinyatakan katalog tidak akan disetujui aplikasi (§21.3): paket
    yang manifestnya menyatakan kapabilitas di luar katalog ditolak
-   saat install dan tidak aktif saat aktivasi.
+   saat install dan tidak aktif saat aktivasi. Entri katalog lama
+   yang **tidak menyatakan** `capabilities` sama sekali dibaca
+   sebagai persetujuan `kind` utama saja: ekstensi sah satu-kind
+   (termasuk dari registry resmi) tetap bisa dipasang, tetapi paket
+   multi-kapabilitas di balik entri lama itu ditolak dengan pesan
+   yang menyebut perbaikan registry-nya — nyatakan `capabilities`
+   per versi — dan tidak pernah diperlebar diam-diam. Ekstensi
+   default yang terpasang otomatis tanpa dialog persetujuan hanya
+   boleh satu-kind; default yang tumbuh kapabilitas tambahan wajib
+   lewat install manual yang menampilkan dan menyetujui kapabilitas
+   itu.
 4. Di aplikasi, menu Extensions menampilkan katalog dan ekstensi
    terpasang: pasang, perbarui, hapus, aktif/nonaktif, izin tiap ekstensi.
 5. Ekstensi lokal dari folder disk boleh dipasang untuk pengembangan,
@@ -409,7 +453,8 @@ Meniru Zed:
 ## 13. Contoh minimal, kontrak WIT, dan CLI packaging/validator
 
 Tidak ada SDK. Yang disediakan proyek adalah kontrak WIT terbuka
-(`crates/nyawit-extensions/wit/since_v0.1.0/` dan `since_v0.2.0/`) dan
+(`crates/nyawit-extensions/wit/since_v0.1.0/`, `since_v0.2.0/`, dan
+`since_v0.3.0/`) dan
 CLI pengembang `nyawit-ext-cli` (crate `crates/nyawit-ext-cli`).
 Alur membuat ekstensi kode:
 
@@ -441,10 +486,15 @@ Alur membuat ekstensi kode:
    tanda tangan base64 untuk dinyatakan di katalog. Kunci privat
    tidak pernah masuk paket atau repo.
 6. Katalog registry wajib menyatakan untuk tiap versi: `kind`,
-   `capabilities` (kapabilitas tambahan di luar `kind`, boleh kosong),
-   dan `permissions` persis seperti manifest paket. Aplikasi
+   `capabilities` (kapabilitas tambahan di luar `kind`, boleh kosong
+   tetapi **wajib dinyatakan eksplisit** untuk entri baru), dan
+   `permissions` persis seperti manifest paket. Aplikasi
    menampilkan kapabilitas + izin itu di dialog persetujuan dan
-   menolak paket yang manifestnya menyatakan lebih (§21.3).
+   menolak paket yang manifestnya menyatakan lebih (§21.3). Entri
+   lama tanpa `capabilities` tetap dibaca aman sebagai satu-kind
+   saja (bukan sebagai izin kapabilitas ekstra), jadi registry
+   lama tidak mematahkan ekstensi satu-kind yang sah, dan paket
+   multi-kapabilitas tidak bisa menyelinap lewat entri lama.
 - Ekstensi auth contoh v0.1 (core-WASM):
   `crates/nyawit-extensions/examples/extensions/example-auth/`
   (manifest `nyawit.example-auth`, izin `auth.sign` + `variables.read`,
@@ -724,8 +774,13 @@ katalog live berada di repo `nyawit-extensions` (`apps/nyawit-api/index.json`).
   kapabilitas atau izin di luar yang ditampilkan ditolak saat
   install (fail-closed), dan manifest di disk yang berubah melebihi
   grant membuat ekstensi corrupt/tidak aktif sampai user menyetujui
-  ulang. Katalog yang tidak menyatakan `capabilities` berarti hanya
-  `kind` utama yang disetujui. Install versi bukan terbaru wajib diberitahukan
+  ulang. Katalog yang tidak menyatakan `capabilities` (entri lama)
+  berarti hanya `kind` utama yang disetujui: ekstensi satu-kind yang
+  sah tetap terpasang, paket multi-kapabilitas ditolak dengan pesan
+  yang menyebut kewajiban registry menyatakan `capabilities` per
+  versi, dan tidak ada jalur yang memperlebar persetujuan itu
+  diam-diam — termasuk auto-install ekstensi default dan update
+  otomatis. Install versi bukan terbaru wajib diberitahukan
   berarti ekstensi terpin ke versi itu.
 - Urutan Install v1 wajib: unduh ke folder sementara → periksa
   ukuran dan SHA-256 → verifikasi tanda tangan Ed25519 terhadap

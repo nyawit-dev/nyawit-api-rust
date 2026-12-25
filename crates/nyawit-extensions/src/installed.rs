@@ -316,6 +316,12 @@ pub struct InstallPlan {
     /// `kind` plus the catalog release's `capabilities`. The
     /// package manifest must declare exactly this set.
     pub capabilities: Vec<ExtensionKind>,
+    /// Whether the catalog stated `capabilities` for this
+    /// release (see `CatalogVersion::capabilities_declared`).
+    /// Carried into the download check so a legacy entry whose
+    /// package declares more is refused with the registry fix
+    /// named, not a bare mismatch.
+    pub capabilities_declared: bool,
     /// Capabilities the new version declares that the user has
     /// not already granted — shown in the consent dialog beside
     /// `added_permissions`. Empty for a capability-neutral update.
@@ -711,7 +717,7 @@ impl InstalledRegistry {
         if !release.api_compatible() {
             return Err(ExtensionError::UnsupportedApiVersion {
                 found: release.api_version.clone(),
-                supported: crate::manifest::HOST_API_VERSION,
+                supported: crate::manifest::SUPPORTED_API_VERSIONS_LABEL,
             });
         }
         self.plan_for(catalog, store_kind, extension, release, false)
@@ -804,7 +810,7 @@ impl InstalledRegistry {
         if !release.api_compatible() {
             return Err(ExtensionError::UnsupportedApiVersion {
                 found: release.api_version.clone(),
-                supported: crate::manifest::HOST_API_VERSION,
+                supported: crate::manifest::SUPPORTED_API_VERSIONS_LABEL,
             });
         }
         let mut plan = self.plan_for(catalog, store_kind, extension, release, true)?;
@@ -1026,6 +1032,7 @@ impl InstalledRegistry {
             permissions: release.permissions.clone(),
             added_permissions,
             capabilities,
+            capabilities_declared: release.capabilities_stated(),
             added_capabilities,
         })
     }

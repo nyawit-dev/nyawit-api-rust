@@ -1,7 +1,29 @@
+/// Nyawit API extension contract, API version 0.3.0 (WebAssembly
+/// Component Model).
+///
+/// v0.3 is a strict superset of v0.2: every v0.2 kind world exists
+/// here with the same exports, and the host interface adds isolated
+/// KV storage, domain-allowlisted HTTPS requests, scoped collection
+/// access, and audit logs. A manifest declaring `api-version =
+/// "0.3.x"` is dispatched to these worlds by the component host;
+/// `0.2.x` manifests keep using `wit/since_v0.2.0`. There is no
+/// Nyawit SDK: generate bindings from this file with your language's
+/// own WIT tooling and implement the world of your kind.
+///
+/// Secret values never cross to a guest on any world: requests and
+/// collection JSON are redacted by the host first (`{{redacted}}`),
+/// and `get-variable` only ever returns non-secret variables.
 package nyawit:extensions@0.3.0;
 
-/// Core v0.3 host interface: extends v0.2 with isolated KV storage,
-/// domain-allowlisted HTTPS requests, scoped collection access, and audit logs.
+/// Core v0.3 host interface: the v0.2 surface plus isolated KV
+/// storage, domain-allowlisted HTTPS requests, scoped collection
+/// access, and audit logs. In kind-hook worlds the host supplies
+/// variables, logging and (when loaded from disk) storage;
+/// `http-request` and the collection functions fail closed there
+/// because no user allowlist/scope was supplied for that call —
+/// they are live on the `v03-extension` `run-action` world, where
+/// the application passes the user's allowlist and scoped
+/// collections explicitly.
 interface host {
     enum log-level {
         trace,
@@ -11,7 +33,109 @@ interface host {
         error,
     }
 
+    /// One HTTP header pair crossing the host/guest boundary.
+    record header {
+        name: string,
+        value: string,
+    }
+
+    /// The request handed to an extension for signing, already redacted by the
+    /// host: credential headers, token-like query/fragment parameters, URL
+    /// userinfo, and known secret values are replaced by `{{redacted}}`.
+    record sign-request {
+        /// HTTP method, e.g. "GET".
+        method: string,
+        /// Resolved request URL with credentials redacted.
+        url: string,
+        /// Request headers with credential values redacted to `{{redacted}}`.
+        headers: list<header>,
+    }
+
+    /// Headers returned by a signing extension.
+    record sign-result {
+        /// Headers to set on the outgoing request. Validated strictly by the host.
+        headers: list<header>,
+    }
+
+    /// Redacted HTTP request handed to `codegen` or `transform` extensions.
+    record codegen-request {
+        method: string,
+        url: string,
+        headers: list<header>,
+        body: option<string>,
+    }
+
+    /// HTTP response handed to `transform` / validator extensions.
+    record http-response {
+        status: u16,
+        headers: list<header>,
+        body: string,
+    }
+
+    /// One custom validation/assertion outcome returned by `transform.validate`.
+    record assertion-result {
+        name: string,
+        passed: bool,
+        message: option<string>,
+    }
+
+    /// Summary of a finished collection run passed to `integration` extensions.
+    record run-summary {
+        collection-name: string,
+        total: u32,
+        passed: u32,
+        failed: u32,
+        skipped: u32,
+        duration-ms: u64,
+    }
+
+    /// Layout direction for a declarative UI container node.
+    enum ui-direction {
+        row,
+        column,
+    }
+
+    /// One node inside a flat, arena-indexed declarative UI tree rendered by Iced.
+    /// Using integer indices instead of recursive types keeps WIT/ABI bounded and
+    /// prevents stack-overflow or cyclic-tree crashes.
+    record ui-node {
+        /// Widget kind: "container", "text", "heading", "button", "badge", "divider", "spacer".
+        kind: string,
+        /// Display label / content when applicable.
+        text: option<string>,
+        /// Event action identifier sent back on interaction.
+        action-id: option<string>,
+        /// Layout direction for container nodes.
+        direction: ui-direction,
+        /// Indices of child nodes inside `ui-tree.nodes`.
+        children: list<u32>,
+    }
+
+    /// A declarative UI tree rooted at `nodes[root]`.
+    record ui-tree {
+        root: u32,
+        nodes: list<ui-node>,
+    }
+
+    /// User interaction dispatched back to a `ui` extension.
+    record ui-event {
+        view-id: string,
+        action-id: string,
+        payload: option<string>,
+    }
+
+    /// Request handed to a custom `protocol` extension.
+    record protocol-request {
+        scheme: string,
+        url: string,
+        headers: list<header>,
+        body: option<string>,
+    }
+
+    /// Look up a non-secret environment variable by name.
+    /// Returns `none` when missing, secret, or lacking `variables.read`.
     get-variable: func(name: string) -> option<string>;
+    /// Emit a diagnostic log message to the host logger.
     log: func(level: log-level, message: string);
 
     // Isolated per-extension key-value storage (max 512 keys, 64 KiB/value).
@@ -45,4 +169,84 @@ world v03-extension {
     /// Generic capability action entry point for v0.3 extensions using
     /// isolated storage, allowlisted HTTPS, and scoped collections.
     export run-action: func(action: string, payload: string) -> result<string, string>;
+}
+
+/// The `auth` Component Model world (`api-version = "0.3.x"`).
+world extension {
+    use host.{header, sign-request, sign-result};
+
+    import host;
+    export sign-request: func(request: sign-request) -> result<sign-result, string>;
+}
+
+/// The `dynamic-variable` Component Model world (`api-version = "0.3.x"`).
+world dynamic-variable-extension {
+    import host;
+    export resolve-variable: func(name: string, args: list<string>) -> result<string, string>;
+}
+
+/// The `codegen` Component Model world (`api-version = "0.3.x"`).
+world codegen-extension {
+    use host.{codegen-request, header};
+
+    import host;
+    export generate-code: func(request: codegen-request) -> result<string, string>;
+}
+
+/// The `transform` (request/response transform + validator) world (`api-version = "0.3.x"`).
+world transform-extension {
+    use host.{assertion-result, codegen-request, http-response};
+
+    import host;
+    export transform-request: func(request: codegen-request) -> result<codegen-request, string>;
+    export transform-response: func(response: http-response) -> result<http-response, string>;
+    export validate: func(response: http-response) -> result<list<assertion-result>, string>;
+}
+
+/// The `importer` world: converts raw imported file bytes into Nyawit collection JSON.
+world importer-extension {
+    import host;
+    export import-collection: func(bytes: list<u8>, filename: string) -> result<string, string>;
+}
+
+/// The `exporter` world: converts Nyawit collection JSON into exported
+/// file bytes. The JSON is secret-redacted by the host before the guest
+/// sees it; there is no include-secrets switch on this path.
+world exporter-extension {
+    import host;
+    export export-collection: func(collection-json: string) -> result<list<u8>, string>;
+}
+
+/// The `integration` world: reacts to completed collection runs.
+world integration-extension {
+    use host.{run-summary};
+
+    import host;
+    export on-run-finished: func(summary: run-summary) -> result<_, string>;
+}
+
+/// The `ui` world: renders declarative UI trees on Iced and handles user events.
+world ui-extension {
+    use host.{ui-event, ui-tree};
+
+    import host;
+    export render-view: func(view-id: string) -> result<ui-tree, string>;
+    export on-ui-event: func(event: ui-event) -> result<option<ui-tree>, string>;
+}
+
+/// The `protocol` world: handles a custom send protocol outside HTTP/WS/SSE/gRPC.
+world protocol-extension {
+    use host.{header, http-response, protocol-request};
+
+    import host;
+    export send-protocol: func(request: protocol-request) -> result<http-response, string>;
+}
+
+/// The `component` world: renders reusable custom UI component variants.
+world component-extension {
+    use host.{ui-event, ui-tree};
+
+    import host;
+    export render-component: func(component-id: string, props-json: string) -> result<ui-tree, string>;
+    export on-component-event: func(event: ui-event) -> result<option<ui-tree>, string>;
 }

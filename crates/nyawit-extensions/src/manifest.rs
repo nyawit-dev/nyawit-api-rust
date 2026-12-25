@@ -31,14 +31,28 @@ pub const HOST_API_VERSION_V0_1: &str = "0.1.0";
 /// WebAssembly Component Model contract (`wit/since_v0.2.0`).
 pub const HOST_API_VERSION_V0_2: &str = "0.2.0";
 
+/// WebAssembly Component Model contract with the v0.3 host surface
+/// (`wit/since_v0.3.0`): the v0.2 kind worlds plus isolated storage,
+/// allowlisted HTTP and scoped collections on the `run-action` world.
+pub const HOST_API_VERSION_V0_3: &str = "0.3.0";
+
 /// All extension API versions this host dispatches (Zed-style multi-version
 /// linker selection).
-pub const SUPPORTED_API_VERSIONS: [&str; 2] = [HOST_API_VERSION_V0_1, HOST_API_VERSION_V0_2];
+pub const SUPPORTED_API_VERSIONS: [&str; 3] = [
+    HOST_API_VERSION_V0_1,
+    HOST_API_VERSION_V0_2,
+    HOST_API_VERSION_V0_3,
+];
+
+/// Human-readable supported-range label for error messages: patch
+/// releases of each listed minor are accepted (see
+/// [`api_version_compatible`]).
+pub const SUPPORTED_API_VERSIONS_LABEL: &str = "0.1.x, 0.2.x and 0.3.x";
 
 /// The latest extension API version this host implements. Manifests declare the
 /// version they were written against in `api-version`; see
 /// [`api_version_compatible`] for the acceptance rule.
-pub const HOST_API_VERSION: &str = HOST_API_VERSION_V0_2;
+pub const HOST_API_VERSION: &str = HOST_API_VERSION_V0_3;
 
 /// Which host contract/linker matches an extension's `api-version`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -47,6 +61,10 @@ pub enum ApiContract {
     V0_1Core,
     /// WebAssembly Component Model ABI (`wit/since_v0.2.0`, `src/component_host.rs`).
     V0_2Component,
+    /// WebAssembly Component Model ABI with the v0.3 host surface
+    /// (`wit/since_v0.3.0`, `src/component_host.rs` kind worlds and
+    /// `src/v03_host.rs` `run-action` world).
+    V0_3Component,
 }
 
 impl ApiContract {
@@ -55,6 +73,7 @@ impl ApiContract {
         match (api.0, api.1) {
             (0, 1) => Some(ApiContract::V0_1Core),
             (0, 2) => Some(ApiContract::V0_2Component),
+            (0, 3) => Some(ApiContract::V0_3Component),
             _ => None,
         }
     }
@@ -361,7 +380,7 @@ impl Manifest {
         if !api_version_compatible(api) {
             return Err(ExtensionError::UnsupportedApiVersion {
                 found: self.api_version.clone(),
-                supported: HOST_API_VERSION,
+                supported: SUPPORTED_API_VERSIONS_LABEL,
             });
         }
         let mut seen: Vec<Permission> = Vec::new();
@@ -643,8 +662,10 @@ pub fn parse_version(field: &'static str, value: &str) -> Result<(u64, u64, u64)
 
 /// Whether an extension written against `api` can run on this host.
 ///
-/// Mirrors Zed's multi-version WIT host: both `0.1.x` (legacy core-WASM) and
-/// `0.2.x` (WebAssembly Component Model) are supported simultaneously.
+/// Mirrors Zed's multi-version WIT host: `0.1.x` (legacy core-WASM),
+/// `0.2.x` and `0.3.x` (WebAssembly Component Model) are supported
+/// simultaneously. A future minor (`0.4.x`) is refused until its
+/// contract and linker actually exist in this host.
 pub fn api_version_compatible(api: (u64, u64, u64)) -> bool {
     ApiContract::from_version(api).is_some()
 }

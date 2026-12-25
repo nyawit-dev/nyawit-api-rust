@@ -10,25 +10,37 @@
 //!   `Permission::Network`, optional pluggable HTTP executor callback)
 //! - `host.collection-get-json` / `host.collection-put-json` (gated by
 //!   `Permission::CollectionsRead` / `Permission::CollectionsWrite`, recorded
-//!   in [`crate::audit`])
+//!   in [`crate::audit`]; the JSON handed to the guest is secret-redacted
+//!   first, exactly like an `exporter` guest's input)
+//!
+//! The kind worlds of the same contract (auth, transform, exporter, …)
+//! are dispatched by `crate::component_host`; this module is the
+//! generic `run-action` world the application drives from extension
+//! commands, with the user's domain allowlist and scoped collections
+//! supplied explicitly per call.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 
 use crate::audit::record_audit;
-use crate::component_host::is_wasm_component;
+use crate::component_host::{is_wasm_component, read_extension_wasm};
 use crate::error::{ExtensionError, Result};
-use crate::host::{DEFAULT_FUEL, MAX_MODULE_BYTES, Variables};
+use crate::host::{DEFAULT_FUEL, MAX_MODULE_BYTES, Variables, redact_collection_json};
+use crate::manifest::{ApiContract, Manifest, SUPPORTED_API_VERSIONS_LABEL};
 use crate::http_allowlist::HttpAllowlist;
 use crate::permission::Permission;
 use crate::storage::ExtensionStorage;
 
 const MAX_V03_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 const MAX_V03_LOG_BYTES: usize = 4 * 1024;
+/// Largest `run-action` action name accepted.
+pub const MAX_V03_ACTION_BYTES: usize = 1024;
+/// Largest `run-action` payload / result and scoped-collection JSON.
+pub const MAX_V03_PAYLOAD_BYTES: usize = 16 * 1024 * 1024;
 
 mod v03_bindings {
     wasmtime::component::bindgen!({
@@ -171,14 +183,21 @@ impl v03_bindings::nyawit::extensions::host::Host for V03State {
         {
             return Err(format!("collection {collection_id:?} is not in scope"));
         }
-        let map = self
-            .ctx
-            .collections
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        map.get(&collection_id)
-            .cloned()
-            .ok_or_else(|| format!("collection {collection_id:?} not found"))
+        let json = {
+            let map = self
+                .ctx
+                .collections
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            map.get(&collection_id)
+                .cloned()
+                .ok_or_else(|| format!("collection {collection_id:?} not found"))?
+        };
+        // Scoped access is not secret access: the guest receives
+        // the same redacted document an exporter guest gets, and
+        // a stored document that is not valid collection JSON is
+        // refused rather than handed over raw.
+        redact_collection_json(&json, &[]).map_err(|e| e.to_string())
     }
 
     fn collection_put_json(
@@ -197,6 +216,14 @@ impl v03_bindings::nyawit::extensions::host::Host for V03State {
         {
             return Err(format!("collection {collection_id:?} is not in scope"));
         }
+        if json.len() > MAX_V03_PAYLOAD_BYTES {
+            return Err(format!(
+                "collection JSON is {} bytes, over the {MAX_V03_PAYLOAD_BYTES} byte limit",
+                json.len()
+            ));
+        }
+        serde_json::from_str::<serde_json::Value>(&json)
+            .map_err(|e| format!("collection JSON is not valid JSON: {e}"))?;
         let mut map = self
             .ctx
             .collections
@@ -208,14 +235,20 @@ impl v03_bindings::nyawit::extensions::host::Host for V03State {
     }
 }
 
-/// A compiled WebAssembly Component Model `v0.3.0` extension instance.
+/// A compiled WebAssembly Component Model `v0.3.x` extension
+/// instance (the generic `run-action` world).
 pub struct V03Extension {
     engine: Engine,
     component: Component,
+    manifest: Option<Manifest>,
 }
 
 impl V03Extension {
-    /// Compile a binary `v0.3.0` WebAssembly component (`\0asm\x0d\x00\x01\0`).
+    /// Compile a binary `v0.3.x` WebAssembly component
+    /// (`\0asm\x0d\x00\x01\0`) without a manifest. Prefer
+    /// [`V03Extension::from_manifest_and_component`] /
+    /// [`load_v03_from_dir`], which also verify the manifest
+    /// targets `0.3.x` and the user granted its permissions.
     pub fn from_component_bytes(wasm: &[u8]) -> Result<Self> {
         if wasm.len() > MAX_MODULE_BYTES {
             return Err(ExtensionError::Guest(format!(
@@ -234,11 +267,88 @@ impl V03Extension {
         let engine = Engine::new(&config).map_err(|e| ExtensionError::Guest(e.to_string()))?;
         let component =
             Component::new(&engine, wasm).map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        Ok(Self { engine, component })
+        Ok(Self {
+            engine,
+            component,
+            manifest: None,
+        })
+    }
+
+    /// Load a `0.3.x` extension from its validated manifest,
+    /// binary component bytes, and user-granted permissions: the
+    /// manifest must target `api-version = "0.3.x"`, declare an
+    /// `entry`, and every permission it declares must be granted.
+    pub fn from_manifest_and_component(
+        manifest: Manifest,
+        wasm: &[u8],
+        granted: &[Permission],
+    ) -> Result<Self> {
+        manifest.validate()?;
+        if manifest.api_contract() != Some(ApiContract::V0_3Component) {
+            return Err(ExtensionError::UnsupportedApiVersion {
+                found: manifest.api_version.clone(),
+                supported: SUPPORTED_API_VERSIONS_LABEL,
+            });
+        }
+        if manifest.entry.is_none() {
+            return Err(ExtensionError::MissingEntry {
+                id: manifest.id.clone(),
+                kind: manifest.kind,
+            });
+        }
+        for permission in &manifest.permissions {
+            if !granted.contains(permission) {
+                return Err(ExtensionError::MissingGrant {
+                    id: manifest.id.clone(),
+                    permission: *permission,
+                });
+            }
+        }
+        let mut extension = Self::from_component_bytes(wasm)?;
+        extension.manifest = Some(manifest);
+        Ok(extension)
+    }
+
+    /// The manifest this extension was loaded with, when loaded
+    /// through [`V03Extension::from_manifest_and_component`].
+    pub fn manifest(&self) -> Option<&Manifest> {
+        self.manifest.as_ref()
     }
 
     /// Invoke the guest's `run-action(action, payload)` export under `ctx`.
+    /// Action, payload and result are size-bounded; when this
+    /// extension was loaded with a manifest, `ctx` must name the
+    /// same extension and may not claim permissions beyond the
+    /// manifest's declared (and granted) set.
     pub fn run_action(&self, action: &str, payload: &str, ctx: V03HostContext) -> Result<String> {
+        if action.is_empty() || action.len() > MAX_V03_ACTION_BYTES {
+            return Err(ExtensionError::Guest(format!(
+                "run-action action is {} bytes, outside 1..={MAX_V03_ACTION_BYTES}",
+                action.len()
+            )));
+        }
+        if payload.len() > MAX_V03_PAYLOAD_BYTES {
+            return Err(ExtensionError::Guest(format!(
+                "run-action payload is {} bytes, over the {MAX_V03_PAYLOAD_BYTES} byte limit",
+                payload.len()
+            )));
+        }
+        if let Some(manifest) = &self.manifest {
+            if ctx.extension_id != manifest.id {
+                return Err(ExtensionError::Guest(format!(
+                    "run-action context is for {:?}, not {:?}",
+                    ctx.extension_id, manifest.id
+                )));
+            }
+            for permission in &ctx.granted_permissions {
+                if !manifest.permissions.contains(permission) {
+                    return Err(ExtensionError::MissingGrant {
+                        id: manifest.id.clone(),
+                        permission: *permission,
+                    });
+                }
+            }
+        }
         let storage = match &ctx.storage_root {
             Some(root) => Some(ExtensionStorage::open(root, &ctx.extension_id)?),
             None => None,
@@ -266,9 +376,34 @@ impl V03Extension {
             .map_err(|e| ExtensionError::Guest(e.to_string()))?;
         let instance = v03_bindings::V03Extension::instantiate(&mut store, &self.component, &linker)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        instance
+        let output = instance
             .call_run_action(&mut store, action, payload)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?
-            .map_err(ExtensionError::Guest)
+            .map_err(ExtensionError::Guest)?;
+        if output.len() > MAX_V03_PAYLOAD_BYTES {
+            return Err(ExtensionError::Guest(format!(
+                "run-action result is {} bytes, over the {MAX_V03_PAYLOAD_BYTES} byte limit",
+                output.len()
+            )));
+        }
+        Ok(output)
     }
+}
+
+/// Load a validated `0.3.x` extension's `run-action` world from
+/// `extensions_dir/<id>/` (symlink-refusing, like the kind
+/// loaders), verifying the manifest targets `0.3.x` and the user
+/// granted every permission it declares. The returned extension
+/// carries its manifest; callers build a [`V03HostContext`] with
+/// the user's allowlist/scoped collections and storage root
+/// (`<extensions_dir>/../extension-storage`, the layout the kind
+/// loaders use) per call.
+pub fn load_v03_from_dir(
+    extensions_dir: &Path,
+    id: &str,
+    granted: &[Permission],
+) -> Result<Arc<V03Extension>> {
+    let (manifest, wasm) = read_extension_wasm(extensions_dir, id)?;
+    let extension = V03Extension::from_manifest_and_component(manifest, &wasm, granted)?;
+    Ok(Arc::new(extension))
 }

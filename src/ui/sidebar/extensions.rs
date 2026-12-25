@@ -1653,6 +1653,7 @@ pub(crate) fn fixture_catalog() -> Catalog {
             size_bytes: None,
             permissions: permissions.to_vec(),
             capabilities: Vec::new(),
+            capabilities_declared: true,
             released_at: Some(released_at.to_owned()),
             yanked: false,
         }
