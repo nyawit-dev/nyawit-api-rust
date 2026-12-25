@@ -684,7 +684,6 @@ fn redact_quoted_credential_fields(text: &str) -> String {
             i += 1;
             continue;
         }
-        let quote = bytes[i];
         let Some(key_end) = scan_quoted(bytes, i) else {
             break;
         };

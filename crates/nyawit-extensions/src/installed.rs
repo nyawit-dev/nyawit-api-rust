@@ -1197,6 +1197,7 @@ impl InstalledRegistry {
         installed_at_unix: Option<u64>,
     ) -> Result<&InstalledExtension> {
         let plan = approved.plan;
+        let granted_capabilities = plan.manifest.all_capabilities();
         let version = Version::parse(&plan.manifest.version)?;
         let index = self
             .extensions
@@ -1216,7 +1217,7 @@ impl InstalledRegistry {
                 record.kind = plan.manifest.kind;
                 record.source = InstallSource::Local;
                 record.granted_permissions = approved.granted_permissions;
-                record.granted_capabilities = plan.manifest.all_capabilities();
+                record.granted_capabilities = granted_capabilities;
                 record.checksum_sha256 = None;
                 record.installed_at_unix = installed_at_unix;
                 if record.pinned_version.is_some() {
@@ -1233,7 +1234,7 @@ impl InstalledRegistry {
                     source: InstallSource::Local,
                     enabled: true,
                     granted_permissions: approved.granted_permissions,
-                    granted_capabilities: plan.manifest.all_capabilities(),
+                    granted_capabilities,
                     pinned_version: None,
                     previous_version: None,
                     checksum_sha256: None,

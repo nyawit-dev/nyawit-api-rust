@@ -4,6 +4,7 @@
 //! plus two messages: toggle on the trigger, dismiss from the popover.
 
 use iced::advanced::widget::{Operation, Tree};
+use iced::advanced::renderer::Renderer as _;
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use iced::widget::{Space, Text, button, column, container, row, text};
 use iced::{

@@ -1228,6 +1228,7 @@ mod tests {
             &Key::Character("a".into()),
             Physical::Code(Code::KeyA),
             cmd,
+            None,
             false,
             false,
         );
@@ -1237,6 +1238,7 @@ mod tests {
             &Key::Character("ф".into()),
             Physical::Code(Code::KeyA),
             cmd,
+            None,
             false,
             false,
         );
