@@ -225,6 +225,14 @@ fn score(text: &str, query: &str) -> Option<u8> {
 
 /// A match on the name outranks any match on secondary text.
 fn rank(name: &str, secondary: &[&str], query: &str) -> Option<u8> {
+    if query.is_empty() {
+        // Browsing (the palette just opened): everything matches
+        // equally and the caps keep the original order. Without
+        // this, opening the palette lowercased every request name,
+        // URL and path in the corpus — thousands of allocations
+        // before the first frame, for a score that is always 3.
+        return Some(3);
+    }
     let named = score(&name.to_lowercase(), query).map(|s| s + 3);
     let other = secondary
         .iter()
@@ -544,6 +552,40 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].label, "Demo: Sync Schemas");
         assert_eq!(hits[0].sub, "Demo Ext (ext)");
+    }
+
+    #[test]
+    fn browsing_with_an_empty_query_keeps_order_and_caps() {
+        // The just-opened palette: no ranking work, the first
+        // requests in corpus order up to the browsing cap.
+        let names = ["Request 0", "Request 1", "Request 2", "Request 3", "Request 4"];
+        let ids = ["r0", "r1", "r2", "r3", "r4"];
+        let requests: Vec<RequestItem<'_>> = names
+            .iter()
+            .zip(&ids)
+            .map(|(name, id)| RequestItem {
+                id,
+                method: "GET",
+                name,
+                url: "/x",
+                path: "Acme API",
+            })
+            .collect();
+        let corpus = Corpus {
+            tabs: Vec::new(),
+            open: HashSet::new(),
+            requests,
+            history: &[],
+            ext_commands: &[],
+            now_ms: 0,
+        };
+        let hits = search(&corpus, "");
+        assert_eq!(
+            labels(&hits, Group::Requests),
+            vec!["Request 0", "Request 1"],
+            "browsing cap, original order"
+        );
+        assert_eq!(rank("Anything", &["/url"], ""), Some(3));
     }
 
     #[test]
