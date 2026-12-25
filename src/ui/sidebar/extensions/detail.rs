@@ -754,6 +754,7 @@ fn local_detail<'a>(
         .iter()
         .map(|permission| permission.as_str().to_owned())
         .collect();
+    body = body.push(capabilities_row(t, &manifest.all_capabilities()));
     body = body.push(permissions_row(t, &permissions));
     detail_shell(t, body)
 }
@@ -854,6 +855,7 @@ fn record_detail<'a>(
     if let Some(reason) = state.extension_ui.corrupt_reason(&record.id) {
         body = body.push(corrupt_warning(t, record, reason));
     }
+    body = body.push(capabilities_row(t, &record.granted_capability_set()));
     body = body.push(permissions_row(t, &permissions));
     body = push_ui_panel_and_logs(state, t, body, &record.id);
     detail_shell(t, body)
@@ -1305,6 +1307,16 @@ fn market_detail<'a>(
                 .collect()
         },
     );
+    let shown_capabilities: Vec<nyawit_extensions::ExtensionKind> = installed.map_or_else(
+        || {
+            chosen.map_or_else(
+                || vec![entry.kind],
+                |release| release.all_capabilities(entry.kind),
+            )
+        },
+        |record| record.granted_capability_set(),
+    );
+    body = body.push(capabilities_row(t, &shown_capabilities));
     body = body.push(permissions_row(t, &shown_permissions));
     if let Some(record) = installed {
         body = push_ui_panel_and_logs(state, t, body, &record.id);
@@ -1412,6 +1424,37 @@ fn pin_button<'a>(t: &'static Tokens, id: &str, pinned: bool) -> Element<'a, Mes
             "Pin version (block auto-updates)"
         },
         None,
+    )
+}
+
+fn capabilities_row<'a>(
+    t: &'static Tokens,
+    capabilities: &[nyawit_extensions::ExtensionKind],
+) -> Element<'a, Message> {
+    let chips: Vec<Element<'a, Message>> = capabilities
+        .iter()
+        .map(|cap| chip(t, cap.as_str().to_owned()))
+        .collect();
+    detail_card(
+        t,
+        column![
+            row![
+                icons::shield_element(14.0, t.accent_text),
+                text(crate::i18n::tr("Capabilities"))
+                    .size(TEXT_SM)
+                    .font(UI_FONT_MEDIUM)
+                    .color(t.text),
+            ]
+            .spacing(SPACE_MD - 2.0)
+            .align_y(Alignment::Center),
+            row(chips).spacing(SPACE_XS).wrap(),
+            hint(
+                t,
+                "Only these capabilities were approved. A package declaring more is refused.",
+            ),
+        ]
+        .spacing(SPACE_MD),
+        SPACE_LG,
     )
 }
 

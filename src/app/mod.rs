@@ -634,10 +634,11 @@ impl AppState {
         out
     }
 
-    /// All installed, enabled (respecting Safe Mode), healthy extensions that
-    /// carry `capability` (primary `kind` or `capabilities`) and whose
-    /// recorded grant matches every permission in their manifest on disk.
-    /// Sorted by id for deterministic order.
+    /// All installed, enabled (respecting Safe Mode), healthy,
+    /// non-quarantined extensions that carry `capability`
+    /// (primary `kind` or `capabilities`) and whose manifest on
+    /// disk stays inside the recorded grant (kind, capabilities
+    /// and permissions). Sorted by id for deterministic order.
     fn active_capability_extensions(
         &self,
         capability: nyawit_extensions::ExtensionKind,
@@ -650,28 +651,88 @@ impl AppState {
             .iter()
             .filter(|record| self.extension_ui.installed.effective_enabled(&record.id))
             .filter_map(|record| {
-                if !nyawit_extensions::check_installed_payload(&dir, record).is_healthy() {
+                if nyawit_extensions::is_extension_quarantined(&record.id)
+                    || !nyawit_extensions::check_installed_payload(&dir, record).is_healthy()
+                {
                     return None;
                 }
                 let manifest = nyawit_extensions::Manifest::from_path(
                     &dir.join(&record.id).join("extension.toml"),
                 )
                 .ok()?;
-                if !manifest.has_capability(capability) {
+                if !manifest.has_capability(capability)
+                    || !record.manifest_within_grant(&manifest)
+                {
                     return None;
                 }
-                let mut declared = manifest.permissions.clone();
-                let mut granted = record.granted_permissions.clone();
-                declared.sort();
-                granted.sort();
-                if granted != declared {
-                    return None;
-                }
-                Some((record.id.clone(), granted))
+                Some((record.id.clone(), record.granted_permissions.clone()))
             })
             .collect();
         active.sort_by(|a, b| a.0.cmp(&b.0));
         active
+    }
+
+    /// Enabled extensions carrying `capability` that cannot run:
+    /// quarantined, corrupt payload, unreadable manifest, or a
+    /// manifest wider than the recorded grant. Safe mode and a
+    /// stored off switch are the user's own choice and never
+    /// count as broken. Callers on a send path must fail closed
+    /// on these instead of silently sending unsigned /
+    /// untransformed / with a literal dynamic token.
+    pub(crate) fn broken_capability_extensions(
+        &self,
+        capability: nyawit_extensions::ExtensionKind,
+    ) -> Vec<(String, String)> {
+        if self.extension_ui.installed.safe_mode() {
+            return Vec::new();
+        }
+        let dir = self.data_dir.join("extensions");
+        let mut broken: Vec<(String, String)> = self
+            .extension_ui
+            .installed
+            .extensions()
+            .iter()
+            .filter(|record| record.enabled)
+            .filter_map(|record| {
+                let manifest = nyawit_extensions::Manifest::from_path(
+                    &dir.join(&record.id).join("extension.toml"),
+                )
+                .ok();
+                let carries = manifest
+                    .as_ref()
+                    .is_some_and(|manifest| manifest.has_capability(capability))
+                    || (manifest.is_none() && record.kind == capability);
+                if !carries {
+                    return None;
+                }
+                if nyawit_extensions::is_extension_quarantined(&record.id) {
+                    let reason = nyawit_extensions::extension_quarantine_reason(&record.id)
+                        .unwrap_or_else(|| "repeated failures".to_owned());
+                    return Some((
+                        record.id.clone(),
+                        format!("quarantined after repeated failures ({reason})"),
+                    ));
+                }
+                if let Some(reason) =
+                    nyawit_extensions::check_installed_payload(&dir, record).corrupt_reason()
+                {
+                    return Some((record.id.clone(), reason.to_owned()));
+                }
+                match manifest {
+                    None => Some((
+                        record.id.clone(),
+                        "its manifest is missing or unreadable".to_owned(),
+                    )),
+                    Some(manifest) if !record.manifest_within_grant(&manifest) => Some((
+                        record.id.clone(),
+                        "its manifest declares capabilities or permissions that were never granted; approve it again in Extensions".to_owned(),
+                    )),
+                    Some(_) => None,
+                }
+            })
+            .collect();
+        broken.sort_by(|a, b| a.0.cmp(&b.0));
+        broken
     }
 
     /// All active `auth`-capable extensions.

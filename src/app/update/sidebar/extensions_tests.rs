@@ -215,6 +215,7 @@ fn uninstall_and_store_removal_re_ask_when_their_facts_move() {
         },
         enabled: true,
         granted_permissions: Vec::new(),
+        granted_capabilities: Vec::new(),
         pinned_version: None,
         previous_version: None,
         checksum_sha256: None,
@@ -383,6 +384,54 @@ fn installed_switches_toggle_and_example_auth_syncs_the_signer() {
     assert!(state.extension_ui.installed(snippets).is_none());
 }
 
+#[test]
+fn safe_mode_registers_no_defaults_and_enables_nothing() {
+    let (mut state, _dir) = app();
+    state.extension_ui.installed.enter_safe_mode();
+    // A defaults payload arriving while safe mode is on (the
+    // download started before, or was raced) must not register
+    // or enable any default extension.
+    let manifests = vec![
+        nyawit_extensions::Manifest::from_toml(
+            "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+        )
+        .expect("snippet manifest"),
+        nyawit_extensions::example_auth_manifest(),
+    ];
+    defaults_ready(&mut state, Ok(Box::new((None, manifests))));
+    assert!(
+        state
+            .extension_ui
+            .installed(nyawit_extensions::SNIPPETS_DASAR_ID)
+            .is_none(),
+        "no default registered in safe mode"
+    );
+    assert!(
+        state
+            .extension_ui
+            .installed(nyawit_extensions::EXAMPLE_AUTH_ID)
+            .is_none(),
+        "example-auth default not registered in safe mode"
+    );
+    assert!(
+        state
+            .sidebar
+            .extension_notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("Safe mode")),
+        "the skip is visible: {:?}",
+        state.sidebar.extension_notice
+    );
+    // And nothing already installed is effectively enabled.
+    for record in state.extension_ui.installed.extensions() {
+        assert!(
+            !state.extension_ui.installed.effective_enabled(&record.id),
+            "{} enabled in safe mode",
+            record.id
+        );
+    }
+}
+
 /// Write one default data pack (manifest + payload) under the
 /// state's extensions dir and register it enabled, as the
 /// defaults download does.
@@ -420,6 +469,7 @@ fn install_data_pack(
             },
             enabled: true,
             granted_permissions: Vec::new(),
+            granted_capabilities: Vec::new(),
             pinned_version: None,
             previous_version: None,
             checksum_sha256: None,

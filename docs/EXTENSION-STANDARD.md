@@ -1,7 +1,11 @@
 # Standar Ekstensi Nyawit API / Nyawit API Extension Standard
 
 Status: standar resmi v0.2 (mendukung dual-versi `0.1.x` core-WASM dan
-`0.2.x` WebAssembly Component Model), branch `feature-experimental`.
+`0.2.x` WebAssembly Component Model), branch `development`.
+**Tidak ada SDK ekstensi Nyawit** (keputusan pemilik proyek): kontraknya
+adalah WIT terbuka di §6 plus CLI packaging/validator di §13. Pembuat
+ekstensi bebas memakai bahasa apa pun yang bisa menghasilkan WASM sesuai
+versi API, dan membuat bindings sendiri dengan tooling WIT bahasanya.
 Dokumen ini pedoman wajib pengembang ekstensi Nyawit API. Kata **wajib**,
 **dilarang**, dan **sebaiknya** dipakai dalam arti normatif. Rencana
 pengembangan ada di [EXTENSIONS-WASM-PLAN.md](EXTENSIONS-WASM-PLAN.md),
@@ -208,9 +212,35 @@ Aturan sandbox, tanpa kecuali:
   `Host`/`Content-Length`/`Transfer-Encoding`/`Connection` dilarang.
 - Kegagalan guest pada hook yang user aktifkan bersifat fail-closed:
   pengiriman dibatalkan dengan pesan jelas, bukan terkirim tanpa
-  tanda tangan diam-diam. Klaim permukaan hook harus jujur: ekstensi
-  auth contoh saat ini hanya menandatangani request dari tab request,
-  bukan runner/CLI/MCP/protokol lain.
+  tanda tangan diam-diam. Berlaku untuk semua hook jalur kirim:
+  ekstensi `auth` yang enabled tetapi rusak/karantina/di luar grant
+  membatalkan kirim (tidak terkirim tanpa tanda tangan), ekstensi
+  `transform` yang rusak membatalkan kirim (tidak terkirim apa
+  adanya), token `{{$ext.…}}` yang tidak bisa di-resolve — termasuk
+  karena tidak ada ekstensi `dynamic-variable` aktif, guest gagal
+  dimuat, atau guest gagal — adalah error terlihat, bukan literal
+  token yang terkirim. Output `dynamic-variable` yang mengandung
+  placeholder `{{…}}` ditolak host, jadi guest tidak bisa menyisipkan
+  rujukan variabel secret untuk diisi aplikasi. Scheme protokol
+  non-standar tanpa ekstensi `protocol` aktif juga error eksplisit,
+  bukan diam-diam dikirim sebagai HTTP. Menonaktifkan ekstensi yang
+  rusak adalah cara user menyatakan hook itu memang tidak dipakai.
+- Redaksi secret berlaku di semua hook yang menerima request/response,
+  bukan hanya `sign-request`: `transform` (request dan response),
+  `validate`, `codegen`, dan `protocol` menerima salinan ter-redaksi
+  yang sama — header kredensial, parameter token, userinfo URL,
+  nilai secret yang dikenal host (dari variabel secret environment
+  dan kredensial auth yang sudah ter-resolve: Bearer, API key, Basic,
+  cookie, JWT, OAuth, digest, NTLM, AWS SigV4, OAuth1), serta literal
+  secret yang diketik langsung di body pada field bernama kredensial
+  (JSON/form `password`, `api_key`, `token`, dst., baris
+  `X-Api-Key: …`, dan token inline `Bearer …`/`Basic …`) diganti
+  `{{redacted}}` sebelum masuk guest. Response yang diberikan ke
+  `transform-response`/`validate` juga ter-redaksi (`Set-Cookie` dan
+  field kredensial body ikut), jadi hasil transform yang ditampilkan
+  bisa memuat `{{redacted}}`. Variabel non-secret yang nilainya
+  mengandung nilai secret ditandai secret (taint) dan tidak diberikan
+  ke guest. Tidak ada izin yang membuka secret polos ke guest.
   Modul guest adalah WASM biner (teks WAT ditolak) dengan batas ukuran
   yang ditetapkan host.
 - Ekstensi tidak bisa mengubah workspace, pengaturan MCP, izin ekstensi
@@ -237,9 +267,15 @@ Aturan sandbox, tanpa kecuali:
 - Target kompilasi ekstensi kode:
   - `api-version = "0.1.x"`: `wasm32-unknown-unknown` (export `memory`,
     `alloc`, dan `sign_request` JSON).
-  - `api-version = "0.2.x"`: `wasm32-wasip2` / Component Model (disusun
-    dengan SDK `crates/nyawit-extension-api`, trait `Extension`, dan macro
-    `register_extension!`, **tanpa import WASI**).
+  - `api-version = "0.2.x"`: `wasm32-wasip2` / Component Model,
+    **tanpa import WASI**. Tidak ada SDK Nyawit: generate bindings dari
+    file WIT di atas dengan tooling bahasa masing-masing (mis.
+    `wit-bindgen` untuk Rust, `componentize-py` untuk Python,
+    `jco` untuk JavaScript) lalu implementasikan world kategorinya.
+  - `wit/since_v0.3.0/nyawit.wit` dan runtime `V03Extension` ada di
+    repo sebagai permukaan eksperimental, tetapi manifest host saat
+    ini hanya menerima `api-version` `0.1.x`/`0.2.x`; jangan terbitkan
+    ekstensi `0.3.x` sampai host menerimanya secara resmi.
 - Menambah hook/tipe baru boleh di versi minor API. Mengubah atau
   menghapus yang sudah terbit dilarang; buat versi API baru dan dukung
   versi lama minimal dua rilis aplikasi.
@@ -282,9 +318,10 @@ Host API yang aktif:
   fail-closed); `trust.rs` menyediakan policy
   `schema_version`/`expires_at`/`revoked_keys`, channel `stable`/`beta`,
   pinned Ed25519 custom store, dan aturan auto-update store kustom;
-  `dx.rs` menyediakan `CrashGuard` (auto Safe Mode saat crash berulang,
-  aktif di startup GUI), `DevWatcher`, cache arsip rollback offline, dan
-  tombol *Report bug* terisi otomatis.
+  `dx.rs` menyediakan `CrashGuard`, `DevWatcher`, cache arsip rollback
+  offline, dan tombol *Report bug* terisi otomatis. (Auto Safe Mode
+  crash-loop dari `CrashGuard` belum terbukti terpasang di startup GUI;
+  jangan mengandalkannya.)
 
 Host API jaringan berdaftar host, key-value store per ekstensi, dan
 collections scoped masuk versi API berikutnya sesuai rencana tahap.
@@ -335,7 +372,7 @@ collections scoped masuk versi API berikutnya sesuai rencana tahap.
 
 Sebelum publikasi, ekstensi wajib lulus:
 
-1. Validasi manifest dan izin (`nyawit-extension validate`).
+1. Validasi manifest dan izin (`nyawit-ext-cli validate <DIR>`).
 2. Build bersih ke target versi API-nya, tanpa warning yang disembunyikan.
 3. Tes hook kategorinya, termasuk input kosong dan input rusak.
 4. Tes sandbox: mencoba membaca secret, file, dan jaringan tanpa izin
@@ -353,22 +390,61 @@ Meniru Zed:
 
 1. Repo registry `nyawit-dev/extensions` adalah sumber kebenaran daftar
    ekstensi; isinya rujukan repo tiap ekstensi, bukan kodenya.
-2. CI registry menjalankan `nyawit-extension` CLI: build `.wasm`,
+2. CI registry menjalankan `nyawit-ext-cli`: build `.wasm`,
    validasi manifest/izin/tes standar ini, buat arsip + `manifest.json` +
    checksum.
 3. Katalog diterbitkan sebagai file statis yang dibaca aplikasi: id,
-   versi, kategori, izin, checksum, URL arsip.
+   versi, kategori, **kapabilitas** (`capabilities` per versi, di luar
+   `kind` utama), izin, checksum, URL arsip. Kapabilitas yang tidak
+   dinyatakan katalog tidak akan disetujui aplikasi (§21.3): paket
+   yang manifestnya menyatakan kapabilitas di luar katalog ditolak
+   saat install dan tidak aktif saat aktivasi.
 4. Di aplikasi, menu Extensions menampilkan katalog dan ekstensi
    terpasang: pasang, perbarui, hapus, aktif/nonaktif, izin tiap ekstensi.
 5. Ekstensi lokal dari folder disk boleh dipasang untuk pengembangan,
    ditandai jelas "lokal", izin tetap ditampilkan.
-6. Update yang menambah izin, mengganti publisher, atau menurunkan versi
-   API ditolak sampai user menyetujui ulang.
+6. Update yang menambah izin **atau kapabilitas**, mengganti publisher,
+   atau menurunkan versi API ditolak sampai user menyetujui ulang.
 
-## 13. Contoh minimal dan SDK
+## 13. Contoh minimal, kontrak WIT, dan CLI packaging/validator
 
-- Guest SDK resmi: `crates/nyawit-extension-api` (trait `Extension` dengan
-  default impl, macro `register_extension!`, dan salinan WIT `since_v0.2.0`).
+Tidak ada SDK. Yang disediakan proyek adalah kontrak WIT terbuka
+(`crates/nyawit-extensions/wit/since_v0.1.0/` dan `since_v0.2.0/`) dan
+CLI pengembang `nyawit-ext-cli` (crate `crates/nyawit-ext-cli`).
+Alur membuat ekstensi kode:
+
+1. `nyawit-ext-cli new <DIR> --id <publisher.nama> --name <Nama>
+   --kind <kind> [--author …] [--license <SPDX>]` membuat
+   `extension.toml`, `README.md`, `LICENSE`, dan payload data/starter
+   sesuai kategori. Manifest hasil scaffold sudah divalidasi.
+2. Implementasikan world WIT kategori itu dengan bahasa pilihan
+   sendiri: generate bindings dari file `.wit` versi API yang
+   dinyatakan manifest, tanpa import WASI, lalu build komponen WASM
+   (target §6) menjadi file `entry` di manifest (mis.
+   `extension.wasm`). Untuk proyek Rust, `nyawit-ext-cli build <DIR>`
+   adalah jalan pintas `cargo build --target wasm32-wasip2 --release`
+   lalu menyalin artefak `.wasm` ke path `entry`; bahasa lain memakai
+   build tool-nya sendiri dan menaruh hasil di path yang sama.
+3. `nyawit-ext-cli validate <DIR>` adalah validator resmi: manifest
+   (field, id, versi, `api-version`, kind + `capabilities`, matriks
+   izin, path payload), payload tema/ikon/snippet, dan file `entry`
+   (ada, tidak kosong, magic WASM). Lolos validator wajib sebelum
+   packaging; validator yang sama dipakai aplikasi saat install.
+4. `nyawit-ext-cli package <DIR> [-o <FILE.nyawit-ext>]` memvalidasi
+   dulu, lalu membuat arsip `.nyawit-ext` (tar.gz) berisi folder
+   ekstensi dan mencetak ukuran + SHA-256-nya; checksum itulah yang
+   dinyatakan katalog. `nyawit-ext-cli inspect
+   <FILE.nyawit-ext>` membaca manifest di dalam arsip dan mencetak
+   id/nama/versi/kind/lisensi/ukuran/SHA-256 tanpa memasangnya.
+5. `nyawit-ext-cli keygen <OUT_DIR>` membuat pasangan kunci Ed25519
+   dan `nyawit-ext-cli sign <FILE> --key <PRIVATE_KEY_FILE>` mencetak
+   tanda tangan base64 untuk dinyatakan di katalog. Kunci privat
+   tidak pernah masuk paket atau repo.
+6. Katalog registry wajib menyatakan untuk tiap versi: `kind`,
+   `capabilities` (kapabilitas tambahan di luar `kind`, boleh kosong),
+   dan `permissions` persis seperti manifest paket. Aplikasi
+   menampilkan kapabilitas + izin itu di dialog persetujuan dan
+   menolak paket yang manifestnya menyatakan lebih (§21.3).
 - Ekstensi auth contoh v0.1 (core-WASM):
   `crates/nyawit-extensions/examples/extensions/example-auth/`
   (manifest `nyawit.example-auth`, izin `auth.sign` + `variables.read`,
@@ -378,9 +454,12 @@ Meniru Zed:
 - Ekstensi default tema, ikon, snippet, dan auth diunduh dari repo
   registry resmi `nyawit-dev/nyawit-extensions` (tidak lagi dibundel di
   dalam crate aplikasi).
-- Saat Safe Mode aktif (toggle UI atau flag CLI `--safe-mode`) atau payload
-  terdeteksi corrupt oleh health check, eksekusi `auth` (dan seluruh
-  ekstensi pihak ketiga) wajib berhenti.
+- Saat Safe Mode aktif (toggle UI atau flag CLI `--safe-mode`) tidak
+  ada ekstensi yang enabled — termasuk ekstensi bawaan/default —
+  dan aplikasi tidak mengunduh atau mendaftarkan ekstensi default
+  dalam keadaan aktif. Pilihan enabled user tidak diubah; keluar
+  Safe Mode mengembalikan keadaan sebelumnya. Payload corrupt oleh
+  health check juga tidak pernah dieksekusi.
 
 ## 14. Perubahan standar ini
 
@@ -556,8 +635,9 @@ Bagian ini mengikat sejak standar v0.1 lanjutan (keputusan Tuan
 - **Pin versi**: user boleh memin ekstensi ke versi tertentu; ekstensi
   terpin dilarang di-update otomatis sampai pin dilepas.
 - **Mode aman**: aplikasi wajib menyediakan satu perintah menonaktifkan
-  semua ekstensi pihak ketiga sekaligus (bawaan tetap jalan); keluar
-  mode aman mengembalikan keadaan aktif/nonaktif sebelumnya.
+  semua ekstensi sekaligus, termasuk bawaan/default, tanpa mengunduh
+  atau mendaftarkan default aktif; keluar mode aman mengembalikan
+  keadaan aktif/nonaktif sebelumnya.
 - **Statistik tanpa data pribadi**: katalog boleh menampilkan jumlah
   pasang agregat dari registry. Aplikasi dan ekstensi dilarang mengirim
   data pribadi, isi collection, atau telemetri pemakaian tanpa izin
@@ -636,15 +716,22 @@ katalog live berada di repo `nyawit-extensions` (`apps/nyawit-api/index.json`).
   dilarang dipasang baru; ekstensi yanked yang sudah terpasang tidak
   dihapus paksa dan user diarahkan update/rollback.
 - Sebelum install, aplikasi wajib menampilkan versi terpilih,
-  changelog, izin dan selisih izin terhadap versi terpasang,
+  changelog, **kapabilitas** (`kind` + `capabilities`) dan selisih
+  kapabilitasnya, izin dan selisih izin terhadap versi terpasang,
   kompatibilitas, ukuran, checksum, status tanda tangan, publisher,
-  dan store asal. Install versi bukan terbaru wajib diberitahukan
+  dan store asal. Persetujuan user terikat pada set kapabilitas +
+  izin yang ditampilkan itu: manifest paket yang menyatakan
+  kapabilitas atau izin di luar yang ditampilkan ditolak saat
+  install (fail-closed), dan manifest di disk yang berubah melebihi
+  grant membuat ekstensi corrupt/tidak aktif sampai user menyetujui
+  ulang. Katalog yang tidak menyatakan `capabilities` berarti hanya
+  `kind` utama yang disetujui. Install versi bukan terbaru wajib diberitahukan
   berarti ekstensi terpin ke versi itu.
 - Urutan Install v1 wajib: unduh ke folder sementara → periksa
   ukuran dan SHA-256 → verifikasi tanda tangan Ed25519 terhadap
   kunci store/publisher yang dinyatakan → cocokkan manifest di dalam
   paket dengan katalog (id, versi, izin, `target-apps`, standar) →
-  persetujuan izin user → ekstrak ke staging → pindah atomik ke
+  persetujuan kapabilitas + izin user → ekstrak ke staging → pindah atomik ke
   folder ekstensi. Gagal di langkah mana pun wajib membuang file
   sementara, dilarang memasang sebagian, dan versi lama wajib tidak
   tersentuh.
@@ -655,10 +742,11 @@ katalog live berada di repo `nyawit-extensions` (`apps/nyawit-api/index.json`).
   di-update otomatis sampai pin dilepas; update manual tetap boleh
   dengan konfirmasi eksplisit.
 - Update otomatis hanya boleh bila store dan publisher sama, izin
-  tidak bertambah, channel sama, ekstensi tidak terpin, dan checksum
-  serta tanda tangan lulus. Di luar syarat itu update wajib manual
-  dengan selisih izin ditampilkan; izin yang berubah wajib
-  persetujuan ulang sebelum aktif (§5, §15.1).
+  **dan kapabilitas** tidak bertambah, channel sama, ekstensi tidak
+  terpin, dan checksum serta tanda tangan lulus. Di luar syarat itu
+  update wajib manual dengan selisih kapabilitas + izin ditampilkan;
+  kapabilitas/izin yang berubah wajib persetujuan ulang sebelum
+  aktif (§5, §15.1).
 - Versi sebelumnya wajib disimpan sampai versi baru terbukti jalan.
   User wajib bisa rollback ke versi sebelumnya dari halaman detail
   tanpa jaringan; sesudah rollback ekstensi terpin ke versi hasil
@@ -701,8 +789,10 @@ katalog live berada di repo `nyawit-extensions` (`apps/nyawit-api/index.json`).
   sudah ter-cache atau file manual; kegagalan cek update wajib
   ditampilkan sebagai status, dilarang menghalangi pemakaian.
 - **Mode aman**: aplikasi wajib menyediakan satu perintah
-  menonaktifkan semua ekstensi pihak ketiga dan dari store kustom
-  sekaligus, termasuk pilihan saat aplikasi dibuka untuk pemulihan
-  crash; ekstensi bawaan tetap jalan, banner mode aman selalu
-  terlihat selama aktif, dan keluar mode aman wajib mengembalikan
-  keadaan aktif/nonaktif sebelumnya persis (§20).
+  menonaktifkan semua ekstensi sekaligus — pihak ketiga, store
+  kustom, dan bawaan/default — termasuk pilihan saat aplikasi dibuka
+  untuk pemulihan crash. Selama mode aman tidak ada ekstensi yang
+  enabled dan tidak ada unduhan/registrasi ekstensi default aktif;
+  banner mode aman selalu terlihat selama aktif, dan keluar mode
+  aman wajib mengembalikan keadaan aktif/nonaktif sebelumnya persis
+  (§20).

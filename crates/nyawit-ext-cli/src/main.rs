@@ -217,7 +217,16 @@ fn scaffold_extension(
         .map_err(|e| format!("write extension.toml: {e}"))?;
     std::fs::write(
         dir.join("README.md"),
-        format!("# {name}\n\n{name} extension (`{id}`) for Nyawit API.\n"),
+        format!(
+            "# {name}\n\n{name} extension (`{id}`) for Nyawit API.\n\n\
+             There is no Nyawit SDK: the contract is the open WIT in\n\
+             `crates/nyawit-extensions/wit/` of the nyawit-api-rust repo\n\
+             (see `docs/EXTENSION-STANDARD.md`). Generate bindings with\n\
+             your language's own WIT tooling (for Rust: `wit-bindgen`),\n\
+             build a WASM component for the `api-version` in\n\
+             `extension.toml`, then run `nyawit-ext-cli validate .` and\n\
+             `nyawit-ext-cli package .`.\n"
+        ),
     )
     .map_err(|e| format!("write README.md: {e}"))?;
     std::fs::write(dir.join("LICENSE"), format!("License: {license}\n"))
@@ -250,7 +259,7 @@ fn scaffold_extension(
             std::fs::write(
                 src.join("lib.rs"),
                 format!(
-                    "//! Starter source for `{id}` ({kind}). Build for wasm32-wasip2 against nyawit-extension-api.\n"
+                    "//! Starter source for `{id}` ({kind}).\n//!\n//! No Nyawit SDK: implement the open WIT contract for this kind\n//! (crates/nyawit-extensions/wit/ in nyawit-api-rust) with your\n//! language's own WIT bindings generator, and build a WASM\n//! component. See docs/EXTENSION-STANDARD.md.\n"
                 ),
             )
             .map_err(|e| format!("write src/lib.rs: {e}"))?;

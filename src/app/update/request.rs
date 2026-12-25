@@ -80,16 +80,9 @@ fn generate_code(
             .ok_or_else(|| format!("Codegen extension {ext_id} is not active or healthy."))?;
         let ext = nyawit_extensions::load_codegen_from_dir(&dir, ext_id, granted)
             .map_err(|e| format!("Failed to load codegen extension {ext_id}: {e}"))?;
-        let mut secret_values: Vec<String> = Vec::new();
-        if let Some(env) = &env {
-            for (name, value) in &env.variables {
-                if !value.is_empty()
-                    && (env.var_secret(name) || nyawit_core::secrets::is_credential_name(name))
-                {
-                    secret_values.push(value.clone());
-                }
-            }
-        }
+        let (mut secret_values, credential_names) =
+            crate::app::request_ops::auth_secret_values(&resolved.auth);
+        secret_values.extend(crate::app::request_ops::env_secret_values(env.as_ref()));
         let secret_refs: Vec<&str> = secret_values.iter().map(String::as_str).collect();
         let req = nyawit_extensions::CodegenRequest {
             method: resolved.method.as_str().to_owned(),
@@ -106,6 +99,7 @@ fn generate_code(
                 }
                 _ => None,
             },
+            credential_names,
         };
         return ext
             .generate_code(&req, &secret_refs)

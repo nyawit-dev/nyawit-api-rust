@@ -340,11 +340,17 @@ pub(super) fn auto_update_catalog_ready(
             }
             nyawit_extensions::AutoUpdateSkip::NeedsApproval {
                 added_permissions,
+                added_capabilities,
             } => format!(
-                "it needs your approval for new permissions ({}) before it can update",
+                "it needs your approval for new permissions ({}) and capabilities ({}) before it can update",
                 added_permissions
                     .iter()
                     .map(|permission| permission.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                added_capabilities
+                    .iter()
+                    .map(|cap| cap.as_str())
                     .collect::<Vec<_>>()
                     .join(", ")
             ),

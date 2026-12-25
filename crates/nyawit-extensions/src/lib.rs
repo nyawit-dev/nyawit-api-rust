@@ -64,8 +64,8 @@ pub use http_allowlist::HttpAllowlist;
 pub use health::{ExtensionHealth, check_installed_payload};
 pub use host::{
     AuthExtension, DEFAULT_FUEL, MAX_MODULE_BYTES, MAX_RESPONSE_HEADERS, REDACTED, SignRequest,
-    SignResponse, Variables, load_auth_extension_from_dir, redact_sign_request, scrub_secret,
-    validate_sign_response,
+    SignResponse, Variables, load_auth_extension_from_dir, redact_body, redact_sign_request,
+    scrub_secret, validate_sign_response,
 };
 pub use installed::{
     AUTO_UPDATE_INTERVAL_SECS, ApprovedInstall, ApprovedLocalInstall, AutoUpdateSkip,

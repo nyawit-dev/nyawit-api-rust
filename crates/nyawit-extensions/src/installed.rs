@@ -32,7 +32,7 @@
 //! ([`InstalledRegistry::auto_update_plan`]); the user may still
 //! install another version by hand, which moves the pin with it.
 //! Built-ins can be disabled but never uninstalled. Safe mode
-//! disables every third-party extension at once without touching
+//! disables every extension at once without touching
 //! their stored enabled flags, so leaving safe mode restores exactly
 //! the previous state.
 
@@ -129,13 +129,20 @@ pub struct InstalledExtension {
     /// Where it came from.
     pub source: InstallSource,
     /// The user's on/off choice. Safe mode overrides this for
-    /// third-party extensions without rewriting it; see
+    /// every extension without rewriting it; see
     /// [`InstalledRegistry::effective_enabled`].
     pub enabled: bool,
     /// Permissions the user has granted. Always a superset of what
     /// the installed version declares (enforced at install time).
     #[serde(default)]
     pub granted_permissions: Vec<Permission>,
+    /// Capabilities the user has granted: the primary `kind` plus
+    /// every additional capability approved at install time. A
+    /// manifest on disk declaring a capability outside this set
+    /// never activates. Empty in records written before this
+    /// field existed, which reads as the primary kind only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted_capabilities: Vec<ExtensionKind>,
     /// When set, the user pinned the extension to this version:
     /// no automatic updates until the pin is released.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -166,6 +173,7 @@ impl InstalledExtension {
             source: InstallSource::Builtin,
             enabled: true,
             granted_permissions: manifest.permissions.clone(),
+            granted_capabilities: manifest.all_capabilities(),
             pinned_version: None,
             previous_version: None,
             checksum_sha256: None,
@@ -181,6 +189,44 @@ impl InstalledExtension {
     /// Whether the user pinned this extension to a version.
     pub fn is_pinned(&self) -> bool {
         self.pinned_version.is_some()
+    }
+
+    /// The granted capability set: `granted_capabilities`, or the
+    /// primary kind alone for records written before the field
+    /// existed. The primary kind is always part of the set.
+    pub fn granted_capability_set(&self) -> Vec<ExtensionKind> {
+        let mut caps = vec![self.kind];
+        for cap in &self.granted_capabilities {
+            if !caps.contains(cap) {
+                caps.push(*cap);
+            }
+        }
+        caps
+    }
+
+    /// Whether `manifest` (as read from disk) stays inside what
+    /// the user approved for this record: same primary kind,
+    /// every declared capability granted, and the permission set
+    /// exactly the granted one. Anything wider — a capability or
+    /// permission added after approval, by a tampered folder or
+    /// an understated catalog — must not activate.
+    pub fn manifest_within_grant(&self, manifest: &Manifest) -> bool {
+        if manifest.id != self.id || manifest.kind != self.kind {
+            return false;
+        }
+        let granted = self.granted_capability_set();
+        if !manifest
+            .all_capabilities()
+            .iter()
+            .all(|cap| granted.contains(cap))
+        {
+            return false;
+        }
+        let mut declared = manifest.permissions.clone();
+        let mut approved = self.granted_permissions.clone();
+        declared.sort();
+        approved.sort();
+        declared == approved
     }
 
     fn validate(&self) -> Result<()> {
@@ -266,6 +312,14 @@ pub struct InstallPlan {
     /// already granted — exactly what the consent dialog must get
     /// approved. Empty for a permission-neutral update.
     pub added_permissions: Vec<Permission>,
+    /// Every capability the new version declares: the primary
+    /// `kind` plus the catalog release's `capabilities`. The
+    /// package manifest must declare exactly this set.
+    pub capabilities: Vec<ExtensionKind>,
+    /// Capabilities the new version declares that the user has
+    /// not already granted — shown in the consent dialog beside
+    /// `added_permissions`. Empty for a capability-neutral update.
+    pub added_capabilities: Vec<ExtensionKind>,
 }
 
 impl InstallPlan {
@@ -277,6 +331,7 @@ impl InstallPlan {
     pub fn auto_update_allowed(&self) -> bool {
         self.action == InstallAction::Update
             && self.added_permissions.is_empty()
+            && self.added_capabilities.is_empty()
             && self.signature.is_some()
     }
 
@@ -362,6 +417,8 @@ pub enum AutoUpdateSkip {
     NeedsApproval {
         /// The added permissions awaiting approval.
         added_permissions: Vec<Permission>,
+        /// The added capabilities awaiting approval.
+        added_capabilities: Vec<ExtensionKind>,
     },
     /// The release is unsigned, so it never installs unattended.
     Unsigned,
@@ -429,6 +486,9 @@ pub struct LocalInstallPlan {
     /// Declared permissions not already granted — exactly what
     /// the consent dialog must get approved.
     pub added_permissions: Vec<Permission>,
+    /// Capabilities the local manifest declares that the user
+    /// has not already granted — shown in the consent dialog.
+    pub added_capabilities: Vec<ExtensionKind>,
 }
 
 impl LocalInstallPlan {
@@ -555,11 +615,15 @@ impl InstalledRegistry {
     }
 
     /// Whether an extension actually runs right now: its stored
-    /// choice, overridden off for third-party extensions in safe
-    /// mode (built-ins keep running).
+    /// choice, overridden off for every extension in safe mode,
+    /// built-ins included — safe mode is the escape hatch when
+    /// an extension is the thing breaking the application, so
+    /// nothing extension-shaped may keep running through it.
     pub fn effective_enabled(&self, id: &str) -> bool {
-        self.get(id)
-            .is_some_and(|record| record.enabled && (record.is_builtin() || !self.safe_mode))
+        !self.safe_mode
+            && self
+                .get(id)
+                .is_some_and(|record| record.enabled)
     }
 
     /// Whether safe mode is on.
@@ -567,8 +631,8 @@ impl InstalledRegistry {
         self.safe_mode
     }
 
-    /// Enter safe mode: every third-party extension stops running,
-    /// built-ins keep running, stored choices are untouched.
+    /// Enter safe mode: every extension stops running, built-ins
+    /// included; stored choices are untouched.
     pub fn enter_safe_mode(&mut self) {
         self.safe_mode = true;
     }
@@ -794,10 +858,17 @@ impl InstalledRegistry {
                 .copied()
                 .filter(|permission| !record.granted_permissions.contains(permission))
                 .collect();
-            if !added_permissions.is_empty() {
-                sweep
-                    .skipped
-                    .push(skipped(AutoUpdateSkip::NeedsApproval { added_permissions }));
+            let granted_capabilities = record.granted_capability_set();
+            let added_capabilities: Vec<ExtensionKind> = latest
+                .all_capabilities(record.kind)
+                .into_iter()
+                .filter(|cap| !granted_capabilities.contains(cap))
+                .collect();
+            if !added_permissions.is_empty() || !added_capabilities.is_empty() {
+                sweep.skipped.push(skipped(AutoUpdateSkip::NeedsApproval {
+                    added_permissions,
+                    added_capabilities,
+                }));
                 continue;
             }
             if latest.signature.is_none() {
@@ -922,6 +993,15 @@ impl InstalledRegistry {
             .copied()
             .filter(|permission| !already_granted.contains(permission))
             .collect();
+        let capabilities = release.all_capabilities(extension.kind);
+        let granted_capabilities = current
+            .map(|record| record.granted_capability_set())
+            .unwrap_or_default();
+        let added_capabilities: Vec<ExtensionKind> = capabilities
+            .iter()
+            .copied()
+            .filter(|cap| !granted_capabilities.contains(cap))
+            .collect();
         Ok(InstallPlan {
             id: extension.id.clone(),
             name: extension.name.clone(),
@@ -945,6 +1025,8 @@ impl InstalledRegistry {
             size_bytes: release.size_bytes,
             permissions: release.permissions.clone(),
             added_permissions,
+            capabilities,
+            added_capabilities,
         })
     }
 
@@ -981,6 +1063,7 @@ impl InstalledRegistry {
                 record.kind = plan.kind;
                 record.source = plan.source;
                 record.granted_permissions = approved.granted_permissions;
+                record.granted_capabilities = plan.capabilities.clone();
                 record.checksum_sha256 = Some(plan.checksum_sha256);
                 record.installed_at_unix = installed_at_unix;
                 if record.pinned_version.is_some() {
@@ -997,6 +1080,7 @@ impl InstalledRegistry {
                     source: plan.source,
                     enabled: true,
                     granted_permissions: approved.granted_permissions,
+                    granted_capabilities: plan.capabilities.clone(),
                     pinned_version: None,
                     previous_version: None,
                     checksum_sha256: Some(plan.checksum_sha256),
@@ -1074,6 +1158,9 @@ impl InstalledRegistry {
         };
         let already_granted: &[Permission] =
             current.map_or_default(|record| record.granted_permissions.as_slice());
+        let granted_capabilities = current
+            .map(|record| record.granted_capability_set())
+            .unwrap_or_default();
         Ok(LocalInstallPlan {
             manifest: manifest.clone(),
             action,
@@ -1085,6 +1172,11 @@ impl InstalledRegistry {
                 .iter()
                 .copied()
                 .filter(|permission| !already_granted.contains(permission))
+                .collect(),
+            added_capabilities: manifest
+                .all_capabilities()
+                .into_iter()
+                .filter(|cap| !granted_capabilities.contains(cap))
                 .collect(),
         })
     }
@@ -1124,6 +1216,7 @@ impl InstalledRegistry {
                 record.kind = plan.manifest.kind;
                 record.source = InstallSource::Local;
                 record.granted_permissions = approved.granted_permissions;
+                record.granted_capabilities = plan.manifest.all_capabilities();
                 record.checksum_sha256 = None;
                 record.installed_at_unix = installed_at_unix;
                 if record.pinned_version.is_some() {
@@ -1140,6 +1233,7 @@ impl InstalledRegistry {
                     source: InstallSource::Local,
                     enabled: true,
                     granted_permissions: approved.granted_permissions,
+                    granted_capabilities: plan.manifest.all_capabilities(),
                     pinned_version: None,
                     previous_version: None,
                     checksum_sha256: None,
@@ -1523,7 +1617,7 @@ mod tests {
     }
 
     #[test]
-    fn safe_mode_disables_third_party_and_restores() {
+    fn safe_mode_disables_every_extension_and_restores() {
         let catalog = official_catalog();
         let mut registry = InstalledRegistry::new();
         install_latest(&mut registry, &catalog);
@@ -1539,8 +1633,8 @@ mod tests {
             "third-party off in safe mode"
         );
         assert!(
-            registry.effective_enabled(crate::EXAMPLE_AUTH_ID),
-            "built-in keeps running in safe mode"
+            !registry.effective_enabled(crate::EXAMPLE_AUTH_ID),
+            "built-in is off in safe mode too"
         );
         // Stored choice is untouched, so exiting restores it exactly.
         assert!(registry.get(ID).expect("record").enabled);
@@ -1653,6 +1747,7 @@ mod tests {
                 source,
                 enabled: true,
                 granted_permissions: Vec::new(),
+                granted_capabilities: Vec::new(),
                 pinned_version: None,
                 previous_version: None,
                 checksum_sha256: None,
@@ -1853,6 +1948,71 @@ mod tests {
         let sweep = registry.auto_update_sweep(&unsigned, StoreKind::Official);
         assert!(sweep.plans.is_empty());
         assert_eq!(sweep.skipped[0].reason, AutoUpdateSkip::Unsigned);
+    }
+
+    #[test]
+    fn added_capability_needs_approval_and_grant_bounds_the_manifest() {
+        // v1: plain auth. v2.1.0 (latest): same permissions, but
+        // the catalog now declares an extra transform capability.
+        let mut catalog = official_catalog();
+        for release in &mut catalog.extensions[0].versions {
+            if release.version == Version::new(2, 1, 0) {
+                release.capabilities = vec![ExtensionKind::Transform];
+            }
+        }
+        catalog
+            .validate(&Store::official())
+            .expect("declared capability catalog validates");
+        let mut registry = InstalledRegistry::new();
+        let plan = registry
+            .prepare_install(
+                &catalog,
+                StoreKind::Official,
+                ID,
+                Some(Version::new(1, 0, 0)),
+            )
+            .expect("prepare v1");
+        assert_eq!(plan.capabilities, [ExtensionKind::Auth]);
+        let approved = plan
+            .approve(&[Permission::AuthSign, Permission::VariablesRead])
+            .expect("approve v1");
+        registry.apply_install(approved, None).expect("apply v1");
+
+        // The capability-widening update is not automatic, even
+        // though no permission was added and it is signed.
+        let sweep = registry.auto_update_sweep(&catalog, StoreKind::Official);
+        assert!(sweep.plans.is_empty(), "capability widening is never automatic");
+        assert!(matches!(
+            &sweep.skipped[0].reason,
+            AutoUpdateSkip::NeedsApproval {
+                added_capabilities,
+                ..
+            } if added_capabilities == &[ExtensionKind::Transform]
+        ));
+        let plan = registry
+            .prepare_install(&catalog, StoreKind::Official, ID, None)
+            .expect("prepare update");
+        assert_eq!(plan.added_capabilities, [ExtensionKind::Transform]);
+        assert!(!plan.auto_update_allowed());
+        let approved = plan.approve(&[]).expect("user confirms the shown capability");
+        let record = registry.apply_install(approved, None).expect("apply update");
+        assert_eq!(
+            record.granted_capability_set(),
+            [ExtensionKind::Auth, ExtensionKind::Transform]
+        );
+
+        // A manifest on disk declaring a further capability the
+        // user never approved is outside the grant.
+        let manifest = Manifest::from_toml(
+            "id = \"dev.contoh.auth\"\nname = \"Auth\"\nversion = \"2.1.0\"\napi-version = \"0.2.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\", \"variables.read\"]\ncapabilities = [\"transform\", \"dynamic-variable\"]\nentry = \"auth.wasm\"\n",
+        )
+        .expect("manifest parses");
+        assert!(!record.manifest_within_grant(&manifest));
+        let manifest = Manifest::from_toml(
+            "id = \"dev.contoh.auth\"\nname = \"Auth\"\nversion = \"2.1.0\"\napi-version = \"0.2.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\", \"variables.read\"]\ncapabilities = [\"transform\"]\nentry = \"auth.wasm\"\n",
+        )
+        .expect("manifest parses");
+        assert!(record.manifest_within_grant(&manifest));
     }
 
     #[test]

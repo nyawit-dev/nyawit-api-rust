@@ -191,6 +191,20 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             // `validate` hooks before recording history or rendering tests.
             let mut ext_test_results: Vec<TestResult> = Vec::new();
             let active_transforms = state.active_transform_extensions();
+            if response.error.is_none()
+                && let Some((id, reason)) = state
+                    .broken_capability_extensions(nyawit_extensions::ExtensionKind::Transform)
+                    .into_iter()
+                    .next()
+            {
+                ext_test_results.push(TestResult {
+                    name: "[ext] transform/validate".to_owned(),
+                    passed: false,
+                    error: Some(format!(
+                        "Transform extension {id} is enabled but cannot run ({reason})"
+                    )),
+                });
+            }
             if response.error.is_none() && !active_transforms.is_empty() {
                 let ext_dir = state.data_dir.join("extensions");
                 let scoped_env = state

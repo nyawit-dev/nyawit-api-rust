@@ -2215,6 +2215,7 @@ fn extension_manage_screenshots() {
                 },
                 enabled,
                 granted_permissions: ext.versions[0].permissions.clone(),
+                granted_capabilities: ext.versions[0].all_capabilities(ext.kind),
                 pinned_version: None,
                 previous_version: None,
                 checksum_sha256: None,

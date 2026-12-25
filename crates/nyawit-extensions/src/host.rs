@@ -649,6 +649,185 @@ pub fn redact_sign_request(request: &SignRequest, secret_values: &[&str]) -> Sig
     }
 }
 
+/// The request/response body as a guest is allowed to see it:
+/// every occurrence of a known secret value (any encoding, via
+/// [`scrub_secret`]), credential-named fields in JSON-ish
+/// (`"password": "..."`, `'api_key': '...'`), form pairs
+/// (`password=...&...`), credential `key: value` lines, and
+/// inline `Bearer`/`Basic` tokens are replaced by [`REDACTED`].
+/// A literal secret typed into the body — never in the
+/// environment, so no caller can name its value — is therefore
+/// still masked by its field name before a `transform`,
+/// `codegen` or `protocol` guest sees it. Over-redaction of a
+/// field merely *named* like a credential is acceptable;
+/// under-redaction is the failure this avoids.
+pub fn redact_body(text: &str, secret_values: &[&str]) -> String {
+    let mut out = text.to_owned();
+    for secret in secret_values {
+        out = scrub_secret(&out, secret);
+    }
+    out = redact_quoted_credential_fields(&out);
+    out = redact_form_credential_fields(&out);
+    out = redact_credential_lines(&out);
+    redact_inline_auth_tokens(&out)
+}
+
+/// `"password": "value"` / `'api-key': 'value'` / `"token": value`
+/// with the value replaced. The key string itself survives.
+fn redact_quoted_credential_fields(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'"' && bytes[i] != b'\'' {
+            i += 1;
+            continue;
+        }
+        let quote = bytes[i];
+        let Some(key_end) = scan_quoted(bytes, i) else {
+            break;
+        };
+        let key = &text[i + 1..key_end - 1];
+        let mut j = key_end;
+        while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+            j += 1;
+        }
+        if j >= bytes.len() || bytes[j] != b':' || !is_credential_name(key) {
+            i = key_end;
+            continue;
+        }
+        j += 1;
+        while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+            j += 1;
+        }
+        if j >= bytes.len() {
+            break;
+        }
+        let (value_start, value_end, resume) = if bytes[j] == b'"' || bytes[j] == b'\'' {
+            match scan_quoted(bytes, j) {
+                Some(end) => (j + 1, end - 1, end),
+                None => break,
+            }
+        } else {
+            let mut end = j;
+            while end < bytes.len() && !matches!(bytes[end], b',' | b'}' | b']' | b'\n') {
+                end += 1;
+            }
+            let trimmed = text[j..end].trim_end().len();
+            (j, j + trimmed, end)
+        };
+        if value_start >= value_end {
+            i = resume;
+            continue;
+        }
+        out.push_str(&text[copied..value_start]);
+        out.push_str(REDACTED);
+        copied = value_end;
+        i = resume;
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+/// Index just past the closing quote of the quoted string
+/// starting at `start`, honouring backslash escapes.
+fn scan_quoted(bytes: &[u8], start: usize) -> Option<usize> {
+    let quote = bytes[start];
+    let mut i = start + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            byte if byte == quote => return Some(i + 1),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// `a=1&password=hunter2&b=2` (also `;`/newline separated) with
+/// credential values replaced.
+fn redact_form_credential_fields(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let (pair, separator, tail) = match rest.find(['&', ';', '\n']) {
+            Some(at) => (&rest[..at], &rest[at..at + 1], &rest[at + 1..]),
+            None => (rest, "", ""),
+        };
+        match pair.split_once('=') {
+            Some((name, value))
+                if !value.is_empty()
+                    && is_credential_name(name.trim().trim_matches(['"', '\''])) =>
+            {
+                out.push_str(name);
+                out.push('=');
+                out.push_str(REDACTED);
+            }
+            _ => out.push_str(pair),
+        }
+        out.push_str(separator);
+        if separator.is_empty() {
+            break;
+        }
+        rest = tail;
+    }
+    out
+}
+
+/// Lines of the form `password: value` / `X-Api-Key: value`
+/// (YAML-ish bodies, header blocks pasted into a body) with the
+/// value replaced. Only a single-token credential key at line
+/// start (after indentation) counts.
+fn redact_credential_lines(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        match trimmed.split_once(':') {
+            Some((name, value))
+                if !value.trim().is_empty()
+                    && !name.contains(char::is_whitespace)
+                    && is_credential_name(name.trim_matches(['"', '\''])) =>
+            {
+                out.push_str(&line[..indent]);
+                out.push_str(name);
+                out.push_str(": ");
+                out.push_str(REDACTED);
+            }
+            _ => out.push_str(line),
+        }
+    }
+    out
+}
+
+/// `Bearer <token>` / `Basic <token>` anywhere in the text.
+fn redact_inline_auth_tokens(text: &str) -> String {
+    let mut out = text.to_owned();
+    for scheme in ["Bearer ", "bearer ", "Basic ", "basic "] {
+        let mut search_from = 0;
+        while let Some(rel) = out[search_from..].find(scheme) {
+            let start = search_from + rel + scheme.len();
+            let token_len = out[start..]
+                .bytes()
+                .take_while(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+' | b'/' | b'=')
+                })
+                .count();
+            if token_len >= 8 {
+                out.replace_range(start..start + token_len, REDACTED);
+                search_from = start + REDACTED.len();
+            } else {
+                search_from = start;
+            }
+        }
+    }
+    out
+}
+
 /// Redact the userinfo and token-like query/fragment values of
 /// `url`. Everything else — scheme, host, path, other parameters —
 /// is preserved byte for byte.
@@ -1036,6 +1215,42 @@ pub fn load_auth_extension_from_dir(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     cache.insert(id.to_owned(), (key, std::sync::Arc::clone(&extension)));
     Ok(extension)
+}
+
+#[cfg(test)]
+mod redact_body_tests {
+    use super::*;
+
+    #[test]
+    fn literal_secrets_in_body_fields_are_masked_without_known_values() {
+        // No secret_values at all: the literal was typed into the
+        // body, never in the environment. Field names mask it.
+        let body = r#"{"user":"ringga","password":"hunter2-literal","nested":{"api_key":"sk-literal-123"},"note":"keep me"}"#;
+        let out = redact_body(body, &[]);
+        assert!(!out.contains("hunter2-literal"), "{out}");
+        assert!(!out.contains("sk-literal-123"), "{out}");
+        assert!(out.contains("ringga") && out.contains("keep me"), "{out}");
+        assert!(out.contains(REDACTED), "{out}");
+
+        let form = "grant_type=password&password=hunter2-literal&client_id=abc";
+        let out = redact_body(form, &[]);
+        assert!(!out.contains("hunter2-literal"), "{out}");
+        assert!(out.contains("client_id=abc"), "{out}");
+
+        let lines = "X-Api-Key: sk-literal-123\nAccept: application/json";
+        let out = redact_body(lines, &[]);
+        assert!(!out.contains("sk-literal-123"), "{out}");
+        assert!(out.contains("application/json"), "{out}");
+
+        let inline = "Authorization: Bearer abcdefghijklmnopqrstuvwxyz";
+        let out = redact_body(inline, &[]);
+        assert!(!out.contains("abcdefghijklmnopqrstuvwxyz"), "{out}");
+
+        // Known secret values are scrubbed wherever they occur,
+        // even under an innocent field name.
+        let out = redact_body(r#"{"note":"the value is s3cr3t-value ok"}"#, &["s3cr3t-value"]);
+        assert!(!out.contains("s3cr3t-value"), "{out}");
+    }
 }
 
 #[cfg(test)]

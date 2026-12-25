@@ -615,6 +615,15 @@ pub struct CatalogVersion {
     /// needs fresh approval.
     #[serde(default)]
     pub permissions: Vec<Permission>,
+    /// Additional capabilities beyond the catalog entry's primary
+    /// `kind` this release's package declares (the manifest
+    /// `capabilities` list). Shown to and approved by the user
+    /// before install, exactly like `permissions`: a package whose
+    /// manifest declares a capability the catalog did not list is
+    /// refused at install time, never silently widened. Absent
+    /// means the primary kind only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<ExtensionKind>,
     /// Release date as declared by the store (`YYYY-MM-DD`), display
     /// only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -627,6 +636,18 @@ pub struct CatalogVersion {
 }
 
 impl CatalogVersion {
+    /// Primary `kind` plus declared `capabilities`, deduplicated:
+    /// the full capability set the user is asked to approve.
+    pub fn all_capabilities(&self, kind: ExtensionKind) -> Vec<ExtensionKind> {
+        let mut caps = vec![kind];
+        for cap in &self.capabilities {
+            if !caps.contains(cap) {
+                caps.push(*cap);
+            }
+        }
+        caps
+    }
+
     /// Whether this release can run on this host (its `api-version`
     /// is compatible; see [`api_version_compatible`]).
     pub fn api_compatible(&self) -> bool {
@@ -690,6 +711,16 @@ impl CatalogVersion {
                 )));
             }
             seen.push(*permission);
+        }
+        let mut seen_caps: Vec<ExtensionKind> = Vec::new();
+        for capability in &self.capabilities {
+            if seen_caps.contains(capability) {
+                return Err(invalid(format!(
+                    "extension {extension_id:?} version {} declares capability {capability} twice",
+                    self.version
+                )));
+            }
+            seen_caps.push(*capability);
         }
         Ok(())
     }
@@ -812,23 +843,32 @@ impl CatalogExtension {
                     self.id, release.version
                 )));
             }
-            // A permission outside the kind's row of the matrix can
-            // never be granted; refuse the catalog entry up front
-            // instead of at install time.
+            // A permission outside every declared capability's row
+            // of the matrix can never be granted; refuse the
+            // catalog entry up front instead of at install time.
+            // Capabilities the catalog does not declare cannot
+            // widen the row: they are refused at install time when
+            // the package manifest is matched against this entry.
+            let capabilities = release.all_capabilities(self.kind);
             for permission in &release.permissions {
-                if !self.kind.allowed_permissions().contains(permission) {
+                if !capabilities
+                    .iter()
+                    .any(|cap| cap.allowed_permissions().contains(permission))
+                {
                     return Err(ExtensionError::PermissionNotAllowed {
                         kind: self.kind,
                         permission: *permission,
                     });
                 }
             }
-            for required in self.kind.required_permissions() {
-                if !release.permissions.contains(required) {
-                    return Err(ExtensionError::MissingPermission {
-                        id: self.id.clone(),
-                        permission: *required,
-                    });
+            for capability in &capabilities {
+                for required in capability.required_permissions() {
+                    if !release.permissions.contains(required) {
+                        return Err(ExtensionError::MissingPermission {
+                            id: self.id.clone(),
+                            permission: *required,
+                        });
+                    }
                 }
             }
             release.validate(&self.id, signature_required || self.verified)?;
@@ -1032,6 +1072,7 @@ pub(crate) mod tests {
             }),
             size_bytes: Some(1024),
             permissions: vec![Permission::AuthSign, Permission::VariablesRead],
+            capabilities: Vec::new(),
             released_at: Some("2026-12-23".to_owned()),
             yanked: false,
         }

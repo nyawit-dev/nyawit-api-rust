@@ -339,6 +339,13 @@ entry = "dynvar.wasm"
         "ok:user_id"
     );
 
+    // A guest echoing a {{variable}} placeholder back would have
+    // the host substitute a value it may not read: refused.
+    assert!(
+        ext.resolve_variable("{{secret}}", &[], &vars).is_err(),
+        "placeholder output must fail closed"
+    );
+
     // Secret variable under `prefix` falls back to default prefix.
     let mut secret_vars = Variables::new();
     secret_vars.mark_secret("prefix");
@@ -424,6 +431,7 @@ entry = "codegen.wasm"
         url: "https://api.example.com/items?api_key=real-secret".to_owned(),
         headers: BTreeMap::from([("Authorization".to_owned(), "Bearer top-secret".to_owned())]),
         body: Some("{\"secret\":\"real-secret\"}".to_owned()),
+        credential_names: Vec::new(),
     };
     let code = ext
         .generate_code(&req, &["real-secret", "top-secret"])
@@ -555,6 +563,7 @@ entry = "transform.wasm"
         url: "https://api.example.com/v1?token=secret-1".to_owned(),
         headers: BTreeMap::from([("Authorization".to_owned(), "Bearer top-secret".to_owned())]),
         body: Some("{\"k\":\"secret-1\"}".to_owned()),
+        credential_names: Vec::new(),
     };
     let transformed = ext
         .transform_request(&req, &Variables::new(), &["secret-1", "top-secret"])
@@ -569,13 +578,13 @@ entry = "transform.wasm"
         body: "{\"ok\":true}".to_owned(),
     };
     let out_res = ext
-        .transform_response(&res, &Variables::new())
+        .transform_response(&res, &Variables::new(), &[])
         .expect("transform_response succeeds");
     assert_eq!(out_res.status, 200);
     assert_eq!(out_res.body, "{\"ok\":true}");
 
     let assertions = ext
-        .validate(&res, &Variables::new())
+        .validate(&res, &Variables::new(), &[])
         .expect("validate succeeds");
     assert_eq!(assertions.len(), 1);
     assert_eq!(assertions[0].name, "status_200");
@@ -586,7 +595,7 @@ entry = "transform.wasm"
         ..res
     };
     let bad_assertions = ext
-        .validate(&bad, &Variables::new())
+        .validate(&bad, &Variables::new(), &[])
         .expect("validate 500 succeeds");
     assert!(!bad_assertions[0].passed);
 }
@@ -1073,6 +1082,7 @@ entry = "proto.wasm"
                 url: "custom://host/item?token=secret-x".to_owned(),
                 headers: BTreeMap::new(),
                 body: None,
+                credential_names: Vec::new(),
             },
             &Variables::new(),
             &["secret-x"],

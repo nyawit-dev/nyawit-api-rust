@@ -353,6 +353,22 @@ fn run(state: &mut AppState) -> Task<Message> {
             return Task::none();
         }
     };
+    if let Some((id, reason)) = state
+        .broken_capability_extensions(nyawit_extensions::ExtensionKind::Auth)
+        .into_iter()
+        .next()
+    {
+        if let Some(dialog) = &mut state.runner_dialog {
+            dialog.finish_run(
+                generation,
+                Vec::new(),
+                Some(format!(
+                    "Auth extension {id} is enabled but cannot run ({reason}); the run was not started unsigned. Repair or disable it in Extensions."
+                )),
+            );
+        }
+        return Task::none();
+    }
     let active_auth = state.active_auth_extensions();
     let auth_extensions = (!active_auth.is_empty()).then(|| runner::AuthExtensions {
         extensions_dir: state.data_dir.join("extensions"),

@@ -1601,6 +1601,7 @@ impl LegacyInstalled {
                 .iter()
                 .filter_map(|spelling| spelling.parse::<Permission>().ok())
                 .collect(),
+            granted_capabilities: Vec::new(),
             pinned_version: self.pinned.then_some(version),
             previous_version: self
                 .previous_version
@@ -1647,6 +1648,7 @@ pub(crate) fn fixture_catalog() -> Catalog {
             }),
             size_bytes: None,
             permissions: permissions.to_vec(),
+            capabilities: Vec::new(),
             released_at: Some(released_at.to_owned()),
             yanked: false,
         }

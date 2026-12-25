@@ -273,6 +273,7 @@ fn installed_records_survive_catalog_changes_and_sanitizing() {
         },
         enabled: false,
         granted_permissions: vec![Permission::UiComponent],
+        granted_capabilities: Vec::new(),
         pinned_version: Some(Version::new(9, 9, 9)),
         previous_version: None,
         checksum_sha256: None,
@@ -698,6 +699,7 @@ fn an_install_from_another_store_never_updates_or_rolls_back_here() {
         },
         enabled: true,
         granted_permissions: vec![Permission::CollectionsWrite],
+        granted_capabilities: Vec::new(),
         pinned_version: None,
         previous_version: Some(Version::new(1, 4, 0)),
         checksum_sha256: None,
@@ -1025,6 +1027,7 @@ fn default_record(id: &str, kind: ExtensionKind, enabled: bool) -> InstalledExte
         } else {
             Vec::new()
         },
+        granted_capabilities: Vec::new(),
         pinned_version: None,
         previous_version: None,
         checksum_sha256: None,

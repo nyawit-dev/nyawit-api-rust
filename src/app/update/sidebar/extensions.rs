@@ -284,6 +284,12 @@ fn store_catalogs_ready(
 /// the records from disk instead — defaults start enabled, with
 /// no re-download.
 pub(crate) fn defaults_task(state: &AppState) -> iced::Task<Message> {
+    // Safe mode is the escape hatch: no default download and no
+    // default registration while it is on. The next normal launch
+    // runs this pass again.
+    if state.extension_ui.installed.safe_mode() {
+        return iced::Task::none();
+    }
     let dir = state.data_dir.join("extensions");
     // A default the user uninstalled leaves a `false` override
     // behind (see the uninstall confirm): never resurrect it,
@@ -412,6 +418,20 @@ fn defaults_ready(
     match result {
         Ok(boxed) => {
             let (catalog, manifests) = *boxed;
+            if state.extension_ui.installed.safe_mode() {
+                // Safe mode began while defaults were downloading:
+                // register nothing enabled under it. The payloads
+                // on disk are picked up by the next normal launch.
+                if let Some(catalog) = catalog {
+                    let _ = catalog_ready(state, Ok(Box::new(catalog)));
+                }
+                notify_outside(
+                    state,
+                    "Safe mode is on: default extensions were not registered or enabled."
+                        .to_owned(),
+                );
+                return;
+            }
             let mut registered = 0;
             for manifest in &manifests {
                 if state.extension_ui.installed(&manifest.id).is_none()
@@ -435,6 +455,14 @@ fn defaults_ready(
                         },
                         enabled: true,
                         granted_permissions: manifest.permissions.clone(),
+                        // Defaults are auto-downloaded, not
+                        // consented capability by capability: only
+                        // the primary kind is granted here. A
+                        // default package declaring extra
+                        // capabilities stays inactive (health
+                        // reports them ungranted) until the user
+                        // installs it through the consent dialog.
+                        granted_capabilities: vec![manifest.kind],
                         pinned_version: None,
                         previous_version: None,
                         checksum_sha256,
@@ -1560,6 +1588,12 @@ fn try_run_v03_command(
     }
     let ext_dir = state.data_dir.join("extensions").join(extension_id);
     let manifest = nyawit_extensions::Manifest::from_path(&ext_dir.join("extension.toml")).ok()?;
+    if !record.manifest_within_grant(&manifest)
+        || !nyawit_extensions::check_installed_payload(&state.data_dir.join("extensions"), record)
+            .is_healthy()
+    {
+        return None;
+    }
     if !manifest.api_version.starts_with("0.3.") {
         return None;
     }

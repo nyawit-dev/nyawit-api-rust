@@ -25,7 +25,7 @@ use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 use crate::error::{ExtensionError, Result};
 use crate::host::{
     AuthExtension, DEFAULT_FUEL, MAX_MODULE_BYTES, REDACTED, SignRequest, SignResponse, Variables,
-    redact_sign_request, validate_sign_response,
+    redact_body, redact_sign_request, validate_sign_response,
 };
 use crate::manifest::{ApiContract, ExtensionKind, HOST_API_VERSION, Manifest};
 use crate::permission::Permission;
@@ -305,6 +305,11 @@ pub struct CodegenRequest {
     pub url: String,
     pub headers: BTreeMap<String, String>,
     pub body: Option<String>,
+    /// Header/query parameter names the caller knows carry a
+    /// credential under a custom name (the configured API-key
+    /// header above all); redacted whatever they are called.
+    /// Host-only: never handed to the guest.
+    pub credential_names: Vec<String>,
 }
 
 /// A compiled WebAssembly Component Model `dynamic-variable` extension (`0.2.x`).
@@ -370,6 +375,15 @@ impl ComponentDynamicVarExtension {
                 value.len()
             )));
         }
+        // A guest returning a `{{variable}}` placeholder would
+        // have the host substitute a value it was never allowed
+        // to read (a secret above all) into the request wherever
+        // the token sat. Fail closed instead.
+        if value.contains("{{") {
+            return Err(ExtensionError::Guest(
+                "dynamic variable output contains a {{variable}} placeholder".to_owned(),
+            ));
+        }
         Ok(value)
     }
 }
@@ -408,17 +422,14 @@ impl ComponentCodegenExtension {
                 method: request.method.clone(),
                 url: request.url.clone(),
                 headers: request.headers.clone(),
-                credential_names: Vec::new(),
+                credential_names: request.credential_names.clone(),
             },
             secret_values,
         );
-        let body = request.body.as_deref().map(|text| {
-            let mut out = text.to_owned();
-            for secret in secret_values {
-                out = crate::host::scrub_secret(&out, secret);
-            }
-            out
-        });
+        let body = request
+            .body
+            .as_deref()
+            .map(|text| redact_body(text, secret_values));
         let state = new_host_state(&self.manifest, Variables::new(), false);
         let mut store = Store::new(&self.engine, state);
         store.limiter(|state| &mut state.limits);
@@ -445,6 +456,10 @@ impl ComponentCodegenExtension {
             .call_generate_code(&mut store, &wit_req)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?
             .map_err(ExtensionError::Guest)?;
+        let mut code = code;
+        for secret in secret_values {
+            code = crate::host::scrub_secret(&code, secret);
+        }
         if code.len() > MAX_CODEGEN_BYTES {
             return Err(ExtensionError::Guest(format!(
                 "codegen output is {} bytes, over the {MAX_CODEGEN_BYTES} byte limit",
@@ -844,6 +859,26 @@ pub struct AssertionResult {
     pub message: Option<String>,
 }
 
+/// A response as a guest may see it: credential headers
+/// (`Set-Cookie` above all) and credential body fields or known
+/// secret values redacted, exactly like a request.
+fn redact_response(response: &HttpResponse, secret_values: &[&str]) -> HttpResponse {
+    let redacted = redact_sign_request(
+        &SignRequest {
+            method: String::new(),
+            url: String::new(),
+            headers: response.headers.clone(),
+            credential_names: Vec::new(),
+        },
+        secret_values,
+    );
+    HttpResponse {
+        status: response.status,
+        headers: redacted.headers,
+        body: redact_body(&response.body, secret_values),
+    }
+}
+
 /// A compiled WebAssembly Component Model `transform` extension (`0.2.x`).
 pub struct ComponentTransformExtension {
     engine: Engine,
@@ -912,17 +947,14 @@ impl ComponentTransformExtension {
                 method: request.method.clone(),
                 url: request.url.clone(),
                 headers: request.headers.clone(),
-                credential_names: Vec::new(),
+                credential_names: request.credential_names.clone(),
             },
             secret_values,
         );
-        let body = request.body.as_deref().map(|text| {
-            let mut out = text.to_owned();
-            for secret in secret_values {
-                out = crate::host::scrub_secret(&out, secret);
-            }
-            out
-        });
+        let body = request
+            .body
+            .as_deref()
+            .map(|text| redact_body(text, secret_values));
         let (mut store, instance) = self.instantiate(variables)?;
         let wit_req = transform_bindings::nyawit::extensions::host::CodegenRequest {
             method: redacted.method,
@@ -955,6 +987,7 @@ impl ComponentTransformExtension {
             url: out.url,
             headers,
             body: out.body,
+            credential_names: Vec::new(),
         })
     }
 
@@ -962,11 +995,13 @@ impl ComponentTransformExtension {
         &self,
         response: &HttpResponse,
         variables: &Variables,
+        secret_values: &[&str],
     ) -> Result<HttpResponse> {
+        let redacted = redact_response(response, secret_values);
         let (mut store, instance) = self.instantiate(variables)?;
         let wit_res = transform_bindings::nyawit::extensions::host::HttpResponse {
-            status: response.status,
-            headers: response
+            status: redacted.status,
+            headers: redacted
                 .headers
                 .iter()
                 .map(|(name, value)| transform_bindings::nyawit::extensions::host::Header {
@@ -974,7 +1009,7 @@ impl ComponentTransformExtension {
                     value: value.clone(),
                 })
                 .collect(),
-            body: response.body.clone(),
+            body: redacted.body.clone(),
         };
         let out = instance
             .call_transform_response(&mut store, &wit_res)
@@ -995,11 +1030,13 @@ impl ComponentTransformExtension {
         &self,
         response: &HttpResponse,
         variables: &Variables,
+        secret_values: &[&str],
     ) -> Result<Vec<AssertionResult>> {
+        let redacted = redact_response(response, secret_values);
         let (mut store, instance) = self.instantiate(variables)?;
         let wit_res = transform_bindings::nyawit::extensions::host::HttpResponse {
-            status: response.status,
-            headers: response
+            status: redacted.status,
+            headers: redacted
                 .headers
                 .iter()
                 .map(|(name, value)| transform_bindings::nyawit::extensions::host::Header {
@@ -1007,7 +1044,7 @@ impl ComponentTransformExtension {
                     value: value.clone(),
                 })
                 .collect(),
-            body: response.body.clone(),
+            body: redacted.body.clone(),
         };
         let out = instance
             .call_validate(&mut store, &wit_res)
@@ -1448,6 +1485,9 @@ pub struct ProtocolRequest {
     pub url: String,
     pub headers: BTreeMap<String, String>,
     pub body: Option<String>,
+    /// Custom credential header/query names to redact, as on
+    /// [`CodegenRequest::credential_names`]. Host-only.
+    pub credential_names: Vec<String>,
 }
 
 /// A compiled WebAssembly Component Model `protocol` extension (`0.2.x`).
@@ -1489,17 +1529,14 @@ impl ComponentProtocolExtension {
                 method: request.scheme.clone(),
                 url: request.url.clone(),
                 headers: request.headers.clone(),
-                credential_names: Vec::new(),
+                credential_names: request.credential_names.clone(),
             },
             secret_values,
         );
-        let body = request.body.as_deref().map(|text| {
-            let mut out = text.to_owned();
-            for secret in secret_values {
-                out = crate::host::scrub_secret(&out, secret);
-            }
-            out
-        });
+        let body = request
+            .body
+            .as_deref()
+            .map(|text| redact_body(text, secret_values));
         let state = new_host_state(
             &self.manifest,
             variables.clone(),

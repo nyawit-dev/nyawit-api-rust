@@ -622,6 +622,29 @@ pub(super) fn confirm_panel<'a>(
                         .color(t.text)
                         .into(),
                 ));
+                fact_rows.push((
+                    "Capabilities",
+                    text(
+                        plan.capabilities
+                            .iter()
+                            .map(|cap| {
+                                if plan.added_capabilities.contains(cap) {
+                                    format!("{} (new)", cap.as_str())
+                                } else {
+                                    cap.as_str().to_owned()
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    )
+                    .size(TEXT_SM)
+                    .color(if plan.added_capabilities.is_empty() {
+                        t.text
+                    } else {
+                        t.status.warning
+                    })
+                    .into(),
+                ));
                 if let Some(size) = plan.size_bytes {
                     fact_rows.push((
                         "Size",
@@ -742,6 +765,30 @@ pub(super) fn confirm_panel<'a>(
                         .size(TEXT_SM)
                         .color(t.text_muted)
                         .into(),
+                ));
+                fact_rows.push((
+                    "Capabilities",
+                    text(
+                        manifest
+                            .all_capabilities()
+                            .iter()
+                            .map(|cap| {
+                                if plan.added_capabilities.contains(cap) {
+                                    format!("{} (new)", cap.as_str())
+                                } else {
+                                    cap.as_str().to_owned()
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    )
+                    .size(TEXT_SM)
+                    .color(if plan.added_capabilities.is_empty() {
+                        t.text
+                    } else {
+                        t.status.warning
+                    })
+                    .into(),
                 ));
                 (
                     "LOCAL EXTENSION",

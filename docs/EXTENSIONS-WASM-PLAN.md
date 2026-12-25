@@ -1,5 +1,11 @@
 # Perencanaan Sistem Ekstensi WASM Nyawit API
 
+> **Catatan keputusan (2026-12-25): SDK ekstensi dibatalkan.** Pemilik
+> proyek memutuskan tanpa SDK sama sekali: stub `crates/nyawit-extension-api`
+> dan contoh yang bergantung padanya sudah dihapus. Kontraknya WIT terbuka
+> + CLI packaging/validator; lihat `EXTENSION-STANDARD.md` §6 dan §13.
+> Sebutan SDK di dokumen historis ini bukan rencana aktif.
+
 Status: perencanaan, branch `feature-experimental`. Belum ada kode ekstensi
 yang diterbitkan. Dokumen ini adalah peta pengembangan dari yang paling
 ringan sampai paling berat, meniru model ekstensi Zed yang terbukti:
