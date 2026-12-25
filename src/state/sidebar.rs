@@ -23,6 +23,24 @@ pub fn folder_name_input_id() -> iced::widget::Id {
     iced::widget::Id::new("folder-dialog-name")
 }
 
+/// Widget id of the Create/Clone Collection dialog's name field,
+/// focused on open so typing lands in it at once.
+pub fn create_collection_name_input_id() -> iced::widget::Id {
+    iced::widget::Id::new("create-collection-name")
+}
+
+/// Widget id of the Create Collection dialog's folder-name field,
+/// focused when its edit pencil opens it.
+pub fn create_collection_folder_input_id() -> iced::widget::Id {
+    iced::widget::Id::new("create-collection-folder")
+}
+
+/// Widget id of the inline "New collection" name field in the Save
+/// request / New folder location picker, focused when it opens.
+pub fn new_collection_name_input_id() -> iced::widget::Id {
+    iced::widget::Id::new("new-collection-name")
+}
+
 /// The tree row a rename applies to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RenameTarget {
@@ -239,7 +257,11 @@ impl CreateCollectionDialog {
             .trim_matches(['.', ' '])
             .to_owned();
         // Avoid Windows reserved device names so collection creation never fails on disk.
-        let stem = cleaned.split('.').next().unwrap_or(&cleaned).to_ascii_uppercase();
+        let stem = cleaned
+            .split('.')
+            .next()
+            .unwrap_or(&cleaned)
+            .to_ascii_uppercase();
         if matches!(
             stem.as_str(),
             "CON"

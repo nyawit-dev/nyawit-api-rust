@@ -5,7 +5,7 @@ use iced::widget::operation::{self, AbsoluteOffset};
 
 use crate::app::AppState;
 use crate::domain::group::Group;
-use crate::message::{Message, PaletteMsg, RequestMsg, SidebarMsg};
+use crate::message::{Message, PaletteMsg, RequestMsg, SidebarMsg, WorkspaceMsg};
 use crate::ui::command_palette::search::{self, OwnedCorpus, OwnedRequest, OwnedTab, Target};
 use crate::ui::command_palette::{LIST_ID, SEARCH_ID, commands::COMMANDS, list_viewport, row_span};
 
@@ -266,12 +266,24 @@ fn corpus(state: &AppState) -> OwnedCorpus {
         .filter_map(|tab| tab.saved_as.as_ref().map(|(_, id)| id.clone()))
         .collect();
     let ext_commands = ext_commands(state);
+    let active_id = state.workspaces.active_id();
+    let workspaces = state
+        .workspaces
+        .recent()
+        .into_iter()
+        .map(|w| search::OwnedWorkspace {
+            active: w.id == active_id,
+            id: w.id.clone(),
+            name: w.name.clone(),
+        })
+        .collect();
     OwnedCorpus {
         tabs,
         open,
         requests,
         history: state.history.clone(),
         ext_commands,
+        workspaces,
     }
 }
 
@@ -325,6 +337,7 @@ fn message_for(state: &AppState, target: Target) -> Option<Message> {
         Target::Request(id) => Message::Sidebar(SidebarMsg::RequestOpened(id)),
         Target::History(id) => Message::Sidebar(SidebarMsg::HistoryEntryOpened(id)),
         Target::Command(index) => (COMMANDS[index].action)(),
+        Target::Workspace(id) => Message::Workspace(WorkspaceMsg::Switch(id)),
         Target::ExtensionCommand {
             extension_id,
             command_id,

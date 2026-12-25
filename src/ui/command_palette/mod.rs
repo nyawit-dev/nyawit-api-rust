@@ -292,10 +292,12 @@ fn hit_row<'a>(
             .size(ICON_MD)
             .color(r.text_muted)
             .into(),
-        (None, search::Target::ExtensionCommand { .. }) => icons::braces()
-            .size(ICON_MD)
-            .color(r.text_muted)
-            .into(),
+        (None, search::Target::Workspace(_)) => {
+            icons::folder().size(ICON_MD).color(r.text_muted).into()
+        }
+        (None, search::Target::ExtensionCommand { .. }) => {
+            icons::braces().size(ICON_MD).color(r.text_muted).into()
+        }
         (None, _) => Space::new().into(),
     };
     let mut content = row![container(lead).width(LEAD)].align_y(Alignment::Center);

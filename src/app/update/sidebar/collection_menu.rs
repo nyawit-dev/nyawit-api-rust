@@ -14,7 +14,8 @@ use crate::message::{AppMsg, Message, SidebarMsg};
 use crate::state::sidebar::{
     CollectionFile, CollectionSettings, CreateCollectionDialog, FileEditor, InfoDialog,
     MoveWorkspace, NewFileDialog, NewFileKind, OpenApiDialog, RemoveCollection, SettingsRowKind,
-    SettingsTab, ShareDialog, ShareFormat, ShareTab,
+    SettingsTab, ShareDialog, ShareFormat, ShareTab, create_collection_folder_input_id,
+    create_collection_name_input_id,
 };
 
 pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
@@ -60,10 +61,17 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
             Task::none()
         }
         SidebarMsg::CreateCollectionFolderEditToggled => {
-            if let Some(dialog) = &mut state.sidebar.create_collection {
+            let editing = if let Some(dialog) = &mut state.sidebar.create_collection {
                 dialog.folder_editing = !dialog.folder_editing;
+                dialog.folder_editing
+            } else {
+                false
+            };
+            if editing {
+                iced::widget::operation::focus(create_collection_folder_input_id())
+            } else {
+                Task::none()
             }
-            Task::none()
         }
         SidebarMsg::CreateCollectionFolderReset => {
             if let Some(dialog) = &mut state.sidebar.create_collection {
@@ -384,7 +392,9 @@ fn open_create(state: &mut AppState, clone_of: Option<String>) -> Task<Message> 
         name_error: false,
         error: None,
     });
-    Task::none()
+    // Typing must land in Name at once, as in the workspace dialogs;
+    // without this the first keystrokes went nowhere.
+    iced::widget::operation::focus(create_collection_name_input_id())
 }
 
 /// Bruno's collision rule: a taken folder name gains ` 1`, ` 2`, …
@@ -1216,10 +1226,7 @@ fn reveal_item(state: &mut AppState, id: &str) -> Task<Message> {
     // Opening is external and can fail silently where no file manager
     // answers; the status line is the visible receipt (OpenFailed
     // replaces it when the opener reports an error).
-    state.status_message = Some(format!(
-        "Opening {} in the file manager…",
-        target.display()
-    ));
+    state.status_message = Some(format!("Opening {} in the file manager…", target.display()));
     Task::done(Message::App(AppMsg::OpenUrl(target.display().to_string())))
 }
 
@@ -1338,7 +1345,11 @@ fn ignore_folder(state: &mut AppState, id: &str) -> Task<Message> {
 }
 
 mod settings;
-use settings::{info_opened, settings_field_changed, settings_opened, settings_row_added, settings_row_changed, settings_row_removed, settings_row_toggled, settings_saved, share_embed_copy, share_git_init, share_proceed};
+use settings::{
+    info_opened, settings_field_changed, settings_opened, settings_row_added, settings_row_changed,
+    settings_row_removed, settings_row_toggled, settings_saved, share_embed_copy, share_git_init,
+    share_proceed,
+};
 fn remove_asked(state: &mut AppState, id: &str) -> Task<Message> {
     state.sidebar.context_menu = None;
     let Some(collection) = state.collections.iter().find(|c| c.id == id) else {

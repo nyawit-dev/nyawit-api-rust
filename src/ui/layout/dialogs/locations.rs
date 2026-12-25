@@ -10,7 +10,7 @@ use crate::i18n::t;
 use crate::app::AppState;
 use crate::domain::group::Group;
 use crate::message::{FolderDialogMsg, Message, SaveDialogMsg, SidebarMsg};
-use crate::state::sidebar::folder_name_input_id;
+use crate::state::sidebar::{folder_name_input_id, new_collection_name_input_id};
 use crate::ui::components::Surface;
 use crate::ui::components::{field, scroll};
 use crate::ui::icons;
@@ -251,6 +251,7 @@ fn locations<'a>(state: &'a AppState, t: &'a Tokens, picker: Picker<'a>) -> Elem
     }
     let new: Element<'a, Message> = if let Some(typed) = picker.new_collection {
         let input = text_input(t!("dialog.collection_name_placeholder").as_ref(), typed)
+            .id(new_collection_name_input_id())
             .on_input(picker.name_new)
             .on_submit(picker.submit)
             .size(TEXT_MD)

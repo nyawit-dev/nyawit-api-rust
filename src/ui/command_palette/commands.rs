@@ -10,6 +10,10 @@ use crate::ui::icons;
 /// One action the palette can run.
 pub struct Command {
     pub label: &'static str,
+    /// Extra search words: the menu/dialog wording for the same
+    /// action, so either name finds it ("Create Collection" in the
+    /// menu, "New Collection" here, and the reverse).
+    pub keywords: &'static str,
     /// Rebindable shortcut action id, shown with its chord in force.
     pub key: Option<&'static str>,
     pub icon: fn() -> Text<'static>,
@@ -37,10 +41,18 @@ const fn command(
 ) -> Command {
     Command {
         label,
+        keywords: "",
         key,
         icon,
         action,
         suggested: false,
+    }
+}
+
+const fn keywords(command: Command, keywords: &'static str) -> Command {
+    Command {
+        keywords,
+        ..command
     }
 }
 
@@ -103,9 +115,12 @@ pub static COMMANDS: [Command; 44] = [
     command("Export All Collections", None, icons::export, || {
         Message::Import(ImportMsg::ExportAllCollections)
     }),
-    command("New Collection", None, icons::folder_plus, || {
-        Message::Sidebar(SidebarMsg::CreateCollectionOpened)
-    }),
+    keywords(
+        command("Create Collection", None, icons::folder_plus, || {
+            Message::Sidebar(SidebarMsg::CreateCollectionOpened)
+        }),
+        "new collection",
+    ),
     command("New Environment", None, icons::environments, || {
         Message::Sidebar(SidebarMsg::EnvironmentCreated)
     }),

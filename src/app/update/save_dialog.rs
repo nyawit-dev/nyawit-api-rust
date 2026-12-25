@@ -7,7 +7,7 @@ use iced::Task;
 use crate::app::AppState;
 use crate::app::request_ops::{Placement, current_placement, save_request};
 use crate::message::{Message, SaveDialogMsg};
-use crate::state::sidebar::SaveDialog;
+use crate::state::sidebar::{SaveDialog, new_collection_name_input_id};
 
 use super::sidebar::{NEW_COLLECTION, new_collection};
 
@@ -74,14 +74,21 @@ fn save_tab(state: &mut AppState, tab_id: &str, close_after_save: bool) -> Task<
         Some(tab) => tab.title.clone(),
         None => return Task::none(),
     };
+    let new_collection = state.collections.is_empty().then(String::new);
     state.save_dialog = Some(SaveDialog {
         tab_id: tab_id.to_owned(),
         name,
         parent: None,
-        new_collection: state.collections.is_empty().then(String::new),
+        new_collection: new_collection.clone(),
         close_after_save,
     });
-    Task::none()
+    // With no collections the inline new-collection field is the
+    // point of the dialog; otherwise the request name is.
+    if new_collection.is_some() {
+        iced::widget::operation::focus(new_collection_name_input_id())
+    } else {
+        iced::widget::operation::focus(iced::widget::Id::new("save-dialog-name"))
+    }
 }
 
 pub(super) fn handle(state: &mut AppState, msg: SaveDialogMsg) -> Task<Message> {
@@ -110,6 +117,7 @@ pub(super) fn handle(state: &mut AppState, msg: SaveDialogMsg) -> Task<Message> 
             dialog.new_collection = dialog.new_collection.is_none().then(String::new);
             if dialog.new_collection.is_some() {
                 dialog.parent = None;
+                return iced::widget::operation::focus(new_collection_name_input_id());
             }
         }
         SaveDialogMsg::NewCollectionNameChanged(name) => {

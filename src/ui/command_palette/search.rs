@@ -51,6 +51,7 @@ pub enum Target {
     Request(String),
     History(String),
     Command(usize),
+    Workspace(String),
     ExtensionCommand {
         extension_id: String,
         command_id: String,
@@ -111,6 +112,15 @@ pub struct OwnedCorpus {
     pub requests: Vec<OwnedRequest>,
     pub history: Vec<HistorySummary>,
     pub ext_commands: Vec<OwnedExtCommand>,
+    pub workspaces: Vec<OwnedWorkspace>,
+}
+
+/// One workspace the palette can switch to.
+#[derive(Debug, Clone)]
+pub struct OwnedWorkspace {
+    pub id: String,
+    pub name: String,
+    pub active: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -172,6 +182,7 @@ impl OwnedCorpus {
                 .collect(),
             history: &self.history,
             ext_commands: &self.ext_commands,
+            workspaces: &self.workspaces,
             now_ms,
         }
     }
@@ -186,6 +197,7 @@ pub struct Corpus<'a> {
     pub requests: Vec<RequestItem<'a>>,
     pub history: &'a [HistorySummary],
     pub ext_commands: &'a [OwnedExtCommand],
+    pub workspaces: &'a [OwnedWorkspace],
     pub now_ms: i64,
 }
 
@@ -341,14 +353,14 @@ fn commands(corpus: &Corpus<'_>, query: &str, browsing: bool) -> Vec<Hit> {
     let ranked = COMMANDS
         .iter()
         .enumerate()
-        .filter_map(|(i, c)| Some((rank(c.label_text(), &[], query)?, i)))
+        .filter_map(|(i, c)| Some((rank(c.label_text(), &[c.keywords], query)?, i)))
         .collect();
     let mut out: Vec<Hit> = best(ranked, Group::Commands.cap(false)).map(hit).collect();
     for cmd in corpus.ext_commands {
-        let label = cmd.category.as_deref().map_or_else(
-            || cmd.title.clone(),
-            |cat| format!("{cat}: {}", cmd.title),
-        );
+        let label = cmd
+            .category
+            .as_deref()
+            .map_or_else(|| cmd.title.clone(), |cat| format!("{cat}: {}", cmd.title));
         if rank(&label, &[&cmd.extension_name, &cmd.command_id], query).is_some() {
             out.push(Hit {
                 group: Group::Commands,
@@ -360,6 +372,32 @@ fn commands(corpus: &Corpus<'_>, query: &str, browsing: bool) -> Vec<Hit> {
                 method: None,
                 label,
                 sub: format!("{} (ext)", cmd.extension_name),
+                host: None,
+                end: End::None,
+            });
+        }
+    }
+    // Switching workspace was only reachable from the switcher menu;
+    // the palette is where VS Code users look for it. The active
+    // workspace is not listed: switching to it does nothing.
+    for workspace in corpus.workspaces.iter().filter(|w| !w.active) {
+        let label = crate::i18n::tr_format(
+            "Switch to workspace '{name}'",
+            &[("name", workspace.name.clone())],
+        );
+        if rank(
+            &label,
+            &[&workspace.name, "switch workspace", "pindah workspace"],
+            query,
+        )
+        .is_some()
+        {
+            out.push(Hit {
+                group: Group::Commands,
+                target: Target::Workspace(workspace.id.clone()),
+                method: None,
+                label,
+                sub: String::new(),
                 host: None,
                 end: End::None,
             });
@@ -434,6 +472,7 @@ mod tests {
             ],
             history: &history,
             ext_commands: &[],
+            workspaces: &[],
             now_ms: 0,
         };
         let hits = search(&corpus, "user");
@@ -468,6 +507,7 @@ mod tests {
             ],
             history: &history,
             ext_commands: &[],
+            workspaces: &[],
             now_ms: 0,
         };
         let hits = search(&corpus, "auth");
@@ -498,6 +538,7 @@ mod tests {
             requests: Vec::new(),
             history: &history,
             ext_commands: &[],
+            workspaces: &[],
             now_ms: 0,
         };
         let hit = search(&corpus, "auth")
@@ -523,6 +564,7 @@ mod tests {
             requests: vec![request("1", "New thing", "/new")],
             history: &[],
             ext_commands: &[],
+            workspaces: &[],
             now_ms: 0,
         };
         let hits = search(&corpus, "> new");
@@ -546,6 +588,7 @@ mod tests {
             requests: Vec::new(),
             history: &[],
             ext_commands: &ext_commands,
+            workspaces: &[],
             now_ms: 0,
         };
         let hits = search(&corpus, "> sync schemas");
@@ -558,7 +601,13 @@ mod tests {
     fn browsing_with_an_empty_query_keeps_order_and_caps() {
         // The just-opened palette: no ranking work, the first
         // requests in corpus order up to the browsing cap.
-        let names = ["Request 0", "Request 1", "Request 2", "Request 3", "Request 4"];
+        let names = [
+            "Request 0",
+            "Request 1",
+            "Request 2",
+            "Request 3",
+            "Request 4",
+        ];
         let ids = ["r0", "r1", "r2", "r3", "r4"];
         let requests: Vec<RequestItem<'_>> = names
             .iter()
@@ -577,6 +626,7 @@ mod tests {
             requests,
             history: &[],
             ext_commands: &[],
+            workspaces: &[],
             now_ms: 0,
         };
         let hits = search(&corpus, "");
@@ -586,6 +636,67 @@ mod tests {
             "browsing cap, original order"
         );
         assert_eq!(rank("Anything", &["/url"], ""), Some(3));
+    }
+
+    #[test]
+    fn create_collection_is_found_by_either_name() {
+        let corpus = Corpus {
+            tabs: Vec::new(),
+            open: HashSet::new(),
+            requests: Vec::new(),
+            history: &[],
+            ext_commands: &[],
+            workspaces: &[],
+            now_ms: 0,
+        };
+        for query in ["create collection", "new collection"] {
+            let hits = search(&corpus, query);
+            assert!(
+                hits.iter().any(|h| h.label == "Create Collection"),
+                "{query}: {:?}",
+                labels(&hits, Group::Commands)
+            );
+        }
+    }
+
+    #[test]
+    fn other_workspaces_are_switchable_from_the_palette() {
+        let workspaces = [
+            OwnedWorkspace {
+                id: "default".into(),
+                name: "Default".into(),
+                active: true,
+            },
+            OwnedWorkspace {
+                id: "ws-work".into(),
+                name: "Work".into(),
+                active: false,
+            },
+        ];
+        let corpus = Corpus {
+            tabs: Vec::new(),
+            open: HashSet::new(),
+            requests: Vec::new(),
+            history: &[],
+            ext_commands: &[],
+            workspaces: &workspaces,
+            now_ms: 0,
+        };
+        for query in ["switch workspace", "work"] {
+            let hits = search(&corpus, query);
+            assert!(
+                hits.iter()
+                    .any(|h| h.target == Target::Workspace("ws-work".into())),
+                "{query}: {:?}",
+                labels(&hits, Group::Commands)
+            );
+            assert!(
+                !hits
+                    .iter()
+                    .any(|h| h.target == Target::Workspace("default".into())),
+                "the active workspace is not a switch target"
+            );
+        }
     }
 
     #[test]
