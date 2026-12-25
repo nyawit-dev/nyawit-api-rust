@@ -288,15 +288,19 @@ fn hit_row<'a>(
             .font(MONO)
             .color(r.methods.for_method(method))
             .into(),
-        (None, search::Target::Command(i)) => (commands::COMMANDS[*i].icon)()
-            .size(ICON_MD)
-            .color(r.text_muted)
-            .into(),
-        (None, search::Target::Workspace(_)) => {
-            icons::folder().size(ICON_MD).color(r.text_muted).into()
-        }
+        (None, search::Target::Command(i)) => crate::ui::components::animated_icon_row(
+            (commands::COMMANDS[*i].icon)().size(ICON_MD).color(r.text_muted),
+            300.0,
+        ),
+        (None, search::Target::Workspace(_)) => crate::ui::components::animated_icon_row(
+            icons::folder().size(ICON_MD).color(r.text_muted),
+            300.0,
+        ),
         (None, search::Target::ExtensionCommand { .. }) => {
-            icons::braces().size(ICON_MD).color(r.text_muted).into()
+            crate::ui::components::animated_icon_row(
+                icons::braces().size(ICON_MD).color(r.text_muted),
+                300.0,
+            )
         }
         (None, _) => Space::new().into(),
     };

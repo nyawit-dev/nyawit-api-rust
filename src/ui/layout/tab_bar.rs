@@ -513,7 +513,9 @@ fn tab_hover_text(tab: &RequestTabState) -> String {
 }
 
 fn close_button<'a>(id: &str, t: &'a Tokens) -> Element<'a, Message> {
-    let x = button(container(icons::close().size(TEXT_SM)).center(Length::Fill))
+    let x = button(crate::ui::components::animated_icon(
+        container(icons::close().size(TEXT_SM)).center(Length::Fill),
+    ))
         .on_press(Message::Request(RequestMsg::CloseTab(id.to_owned())))
         .width(END_SLOT)
         .height(END_SLOT)
@@ -636,7 +638,10 @@ fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
     }
     let field = button(
         row![
-            container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
+            crate::ui::components::animated_icon_row(
+                container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
+                160.0,
+            ),
             text(t!("layout.search_command").to_string()).size(TEXT_SM),
             Space::new().width(Length::Fill),
             kbd(

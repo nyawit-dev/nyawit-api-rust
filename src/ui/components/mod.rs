@@ -1,6 +1,7 @@
 //! Token-driven building blocks shared by every view. Views compose these
 //! instead of defining their own styles, so a theme is one `Tokens` value passed by reference.
 
+pub mod animated_icon;
 pub mod button;
 pub mod card;
 pub mod field;
@@ -16,6 +17,7 @@ pub mod style_override;
 pub mod tab_bar;
 pub mod tooltip;
 
+pub use animated_icon::{animated_icon, animated_icon_row, animated_icon_row_end};
 pub use icon_button::icon_button;
 pub use tooltip::tooltip;
 

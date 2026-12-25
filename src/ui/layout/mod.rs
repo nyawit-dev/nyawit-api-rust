@@ -393,11 +393,11 @@ fn collapse_toggle_btn(collapsed: bool) -> Element<'static, Message> {
         icons::arrow_left()
     };
 
-    let btn = button(
+    let btn = button(crate::ui::components::animated_icon(
         container(icon.size(13).color(Palette::text_subtle()))
             .center_x(Length::Fill)
             .center_y(Length::Fill),
-    )
+    ))
     .on_press(Message::Sidebar(SidebarMsg::ToggleCollapsed))
     .style(|_t, s| iced::widget::button::Style {
         background: if matches!(s, iced::widget::button::Status::Hovered) {
@@ -439,7 +439,7 @@ fn icon_btn(
     active: bool,
     label: String,
 ) -> Element<'static, Message> {
-    let btn = button(
+    let btn = button(crate::ui::components::animated_icon(
         container(icon.size(ICON_LG).color(if active {
             Palette::accent()
         } else {
@@ -447,7 +447,7 @@ fn icon_btn(
         }))
         .center_x(Length::Fill)
         .center_y(Length::Fill),
-    )
+    ))
     .on_press(on_press)
     .style(move |t, s| icon_btn_style(t, s, active))
     .width(34)

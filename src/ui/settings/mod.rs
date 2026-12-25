@@ -141,12 +141,15 @@ fn nav<'a>(t: &'static Tokens, current: Page) -> Element<'a, Message> {
 fn nav_item<'a>(t: &'static Tokens, page: Page, on: bool) -> Element<'a, Message> {
     let r = &t.on_raised;
     let content = row![
-        container(
-            page.icon()
-                .size(ICON_MD)
-                .color(if on { t.accent_text } else { r.text_muted })
-        )
-        .center_x(ICON_LG),
+        crate::ui::components::animated_icon_row(
+            container(
+                page.icon()
+                    .size(ICON_MD)
+                    .color(if on { t.accent_text } else { r.text_muted })
+            )
+            .center_x(ICON_LG),
+            160.0,
+        ),
         text(page.title())
             .size(TEXT_MD)
             .line_height(line(LINE_MD))

@@ -96,19 +96,20 @@ pub fn extension_icon<'a, M: 'a>(name: &str, size: f32, color: Color) -> Option<
             })
             .clone()
     };
-    Some(
+    Some(crate::ui::components::animated_icon(
         iced::widget::svg(handle)
             .width(size)
             .height(size)
-            .style(move |_, _| iced::widget::svg::Style { color: Some(color) })
-            .into(),
-    )
+            .style(move |_, _| iced::widget::svg::Style { color: Some(color) }),
+    ))
 }
 
 /// The folder icon as an element: the active pack's `folder`
 /// when a pack is on, the lucide glyph otherwise.
 pub fn folder_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
-    extension_icon("folder", size, color).unwrap_or_else(|| folder().size(size).color(color).into())
+    extension_icon("folder", size, color).unwrap_or_else(|| {
+        crate::ui::components::animated_icon(folder().size(size).color(color))
+    })
 }
 
 /// Render a crisp inline SVG icon (Lucide 24×24 stroke style), cached by key.
@@ -134,11 +135,12 @@ pub fn svg_icon<'a, M: 'a>(key: &'static str, body: &'static str, size: f32, col
             })
             .clone()
     };
-    iced::widget::svg(handle)
-        .width(size)
-        .height(size)
-        .style(move |_, _| iced::widget::svg::Style { color: Some(color) })
-        .into()
+    crate::ui::components::animated_icon(
+        iced::widget::svg(handle)
+            .width(size)
+            .height(size)
+            .style(move |_, _| iced::widget::svg::Style { color: Some(color) }),
+    )
 }
 
 /// Crisp vector pin icon (replaces the missing `U+E259` glyph in `lucide.ttf`).

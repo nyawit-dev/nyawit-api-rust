@@ -79,7 +79,10 @@ fn brand<'a>(state: &'a AppState, _t: &'a Tokens) -> Element<'a, Message> {
 fn search(t: &Tokens) -> Element<'_, Message> {
     let field = button(
         row![
-            container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
+            crate::ui::components::animated_icon_row(
+                container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
+                160.0,
+            ),
             text(t!("layout.search_command").to_string()).size(TEXT_SM),
             Space::new().width(Length::Fill),
             kbd(
@@ -181,7 +184,9 @@ const MAC_RED: iced::Color = iced::Color::from_rgb8(0xFF, 0x5F, 0x57);
 #[cfg(not(target_os = "macos"))]
 fn window_controls<'a>(state: &'a AppState, _t: &'a Tokens) -> Element<'a, Message> {
     let control = |glyph: iced::widget::Text<'a>, msg: WindowMsg, color: iced::Color| {
-        button(container(glyph.size(ICON_LG)).center(Length::Fill))
+        button(crate::ui::components::animated_icon(
+            container(glyph.size(ICON_LG)).center(Length::Fill),
+        ))
             .on_press(Message::Window(msg))
             .width(TAB_STRIP_HEIGHT)
             .height(HEIGHT)

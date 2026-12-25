@@ -142,7 +142,10 @@ fn build<'a, M: 'a>(
     let padding_x = size.padding_x() * overrides.padding_scale.unwrap_or(1.0);
     let mut content = row![].spacing(SPACE_MD - 2.0).align_y(Alignment::Center);
     if let Some(icon) = leading {
-        content = content.push(icon.size(TEXT_SM));
+        content = content.push(crate::ui::components::animated_icon_row(
+            icon.size(TEXT_SM),
+            64.0,
+        ));
     }
     // One line, never wrapped: the button height is fixed, so a
     // label squeezed by a narrow row ("Install from folder" next
@@ -156,7 +159,10 @@ fn build<'a, M: 'a>(
             .wrapping(iced_core::text::Wrapping::None),
     );
     if let Some(icon) = trailing {
-        content = content.push(icon.size(TEXT_SM));
+        content = content.push(crate::ui::components::animated_icon_row_end(
+            icon.size(TEXT_SM),
+            64.0,
+        ));
     }
     let label: Element<'a, M> = container(content).center_y(Length::Fill).clip(true).into();
     iced::widget::button(label)
