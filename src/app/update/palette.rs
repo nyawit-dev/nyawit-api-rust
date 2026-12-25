@@ -441,18 +441,12 @@ mod tests {
     fn a_second_confirm_in_the_same_frame_does_nothing() {
         let (mut state, _dir) = state_with_requests(0);
         send(&mut state, PaletteMsg::Open);
-        send(
-            &mut state,
-            PaletteMsg::QueryChanged("New Collection".into()),
-        );
-        let index = state
-            .palette_results
-            .hits
-            .iter()
-            .position(|hit| hit.label.contains("New Collection"))
-            .expect("the command is listed");
-        let first = confirm(&mut state, index);
-        let second = confirm(&mut state, index);
+        // Confirm the first suggested hit directly: searching by a
+        // command's label races the global UI language other tests
+        // flip in parallel, which renames every command.
+        assert!(!state.palette_results.hits.is_empty());
+        let first = confirm(&mut state, 0);
+        let second = confirm(&mut state, 0);
         assert_eq!(first.units(), 1, "first Enter runs the command");
         assert_eq!(
             second.units(),
