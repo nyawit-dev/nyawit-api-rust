@@ -97,28 +97,29 @@ type ExtCommandKey = Vec<(String, String, (u64, u64, u64), bool, Option<(u64, u1
 struct ExtCommandCache {
     key: Option<ExtCommandKey>,
     commands: Vec<search::OwnedExtCommand>,
+    views: Vec<search::OwnedExtView>,
 }
 
 impl ExtCommandCache {
     fn get_or_build(
         &mut self,
         key: ExtCommandKey,
-        build: impl FnOnce() -> Vec<search::OwnedExtCommand>,
-    ) -> Vec<search::OwnedExtCommand> {
+        build: impl FnOnce() -> (Vec<search::OwnedExtCommand>, Vec<search::OwnedExtView>),
+    ) -> (Vec<search::OwnedExtCommand>, Vec<search::OwnedExtView>) {
         if self.key.as_ref() != Some(&key) {
-            self.commands = build();
+            (self.commands, self.views) = build();
             self.key = Some(key);
         }
-        self.commands.clone()
+        (self.commands.clone(), self.views.clone())
     }
 }
 
 thread_local! {
     static EXT_COMMANDS: std::cell::RefCell<ExtCommandCache> =
-        const { std::cell::RefCell::new(ExtCommandCache { key: None, commands: Vec::new() }) };
+        const { std::cell::RefCell::new(ExtCommandCache { key: None, commands: Vec::new(), views: Vec::new() }) };
 }
 
-fn ext_commands(state: &AppState) -> Vec<search::OwnedExtCommand> {
+fn ext_commands(state: &AppState) -> (Vec<search::OwnedExtCommand>, Vec<search::OwnedExtView>) {
     let ext_dir = state.data_dir.join("extensions");
     let mut key: ExtCommandKey = vec![(
         ext_dir.to_string_lossy().into_owned(),
@@ -160,10 +161,20 @@ fn ext_commands(state: &AppState) -> Vec<search::OwnedExtCommand> {
     EXT_COMMANDS.with(|cache| {
         cache.borrow_mut().get_or_build(key, || {
             let mut commands = Vec::new();
+            let mut views = Vec::new();
             for (id, name) in &enabled {
                 if let Ok(manifest) =
                     nyawit_extensions::Manifest::from_path(&ext_dir.join(id).join("extension.toml"))
                 {
+                    for view in manifest.views {
+                        views.push(search::OwnedExtView {
+                            extension_id: id.clone(),
+                            extension_name: name.clone(),
+                            view_id: view.id,
+                            title: view.title,
+                            location: view.location,
+                        });
+                    }
                     for cmd in manifest.commands {
                         commands.push(search::OwnedExtCommand {
                             extension_id: id.clone(),
@@ -175,7 +186,7 @@ fn ext_commands(state: &AppState) -> Vec<search::OwnedExtCommand> {
                     }
                 }
             }
-            commands
+            (commands, views)
         })
     })
 }
@@ -265,7 +276,7 @@ fn corpus(state: &AppState) -> OwnedCorpus {
         .iter()
         .filter_map(|tab| tab.saved_as.as_ref().map(|(_, id)| id.clone()))
         .collect();
-    let ext_commands = ext_commands(state);
+    let (ext_commands, ext_views) = ext_commands(state);
     let active_id = state.workspaces.active_id();
     let workspaces = state
         .workspaces
@@ -283,6 +294,7 @@ fn corpus(state: &AppState) -> OwnedCorpus {
         requests,
         history: state.history.clone(),
         ext_commands,
+        ext_views,
         workspaces,
     }
 }
@@ -345,6 +357,15 @@ fn message_for(state: &AppState, target: Target) -> Option<Message> {
         } => Message::Sidebar(SidebarMsg::ExtensionCommandTriggered {
             extension_id,
             command_id,
+            title,
+        }),
+        Target::ExtensionView {
+            extension_id,
+            view_id,
+            title,
+        } => Message::Sidebar(SidebarMsg::ExtensionWorkspaceViewOpen {
+            extension_id,
+            view_id,
             title,
         }),
     })
@@ -483,18 +504,21 @@ mod tests {
         };
         let build = |builds: &std::cell::Cell<i32>| {
             builds.set(builds.get() + 1);
-            vec![search::OwnedExtCommand {
-                extension_id: "dev.demo.ext".into(),
-                extension_name: "Demo".into(),
-                command_id: "demo.sync".into(),
-                title: "Sync".into(),
-                category: None,
-            }]
+            (
+                vec![search::OwnedExtCommand {
+                    extension_id: "dev.demo.ext".into(),
+                    extension_name: "Demo".into(),
+                    command_id: "demo.sync".into(),
+                    title: "Sync".into(),
+                    category: None,
+                }],
+                Vec::new(),
+            )
         };
         let first = cache.get_or_build(key(true), || build(&builds));
         let second = cache.get_or_build(key(true), || build(&builds));
         assert_eq!(builds.get(), 1, "same key: no disk re-read");
-        assert_eq!(first.len(), second.len());
+        assert_eq!(first.0.len(), second.0.len());
         let _ = cache.get_or_build(key(false), || build(&builds));
         assert_eq!(builds.get(), 2, "toggling the extension rebuilds");
     }

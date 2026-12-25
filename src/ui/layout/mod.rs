@@ -44,12 +44,32 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     // dismisses on an outside press, and a root mouse_area also fired
     // on presses *inside* the menu, closing it before the item button
     // saw the release — every context-menu item was dead.
-    let body: Element<Message> = row![
+    // Contributed `panel` views dock along the bottom of the
+    // editor area only, like VS Code's panel; the left sidebar
+    // and the right dock keep their full height.
+    let mut center = column![main_area(state, t)].height(Length::Fill);
+    if let Some(dock) =
+        sidebar::extensions::docked_panels(state, t, nyawit_extensions::ViewPlacement::Panel)
+    {
+        center = center
+            .push(hairline(t))
+            .push(container(dock).height(240.0).width(Length::Fill));
+    }
+    let mut body_row = row![
         crate::ui::widgets::typing_scope::typing_scope(left_panel(state)),
-        main_area(state, t)
+        center
     ]
-    .height(Length::Fill)
-    .into();
+    .height(Length::Fill);
+    // Contributed `sidebar` views dock on the right, beside the
+    // request area, like VS Code's secondary side bar.
+    if let Some(dock) =
+        sidebar::extensions::docked_panels(state, t, nyawit_extensions::ViewPlacement::Sidebar)
+    {
+        body_row = body_row
+            .push(vhairline(t))
+            .push(container(dock).width(320.0).height(Length::Fill));
+    }
+    let body: Element<Message> = body_row.into();
     let mut frame = column![];
     if custom_frame {
         frame = frame.push(title_bar::view(state, t));
@@ -236,6 +256,34 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialogs::import_dialog(state)
     } else if state.settings_page.is_some() {
         crate::ui::settings::view(state)
+    } else if let Some(dialog) =
+        sidebar::extensions::docked_panels(state, t, nyawit_extensions::ViewPlacement::Dialog)
+    {
+        // Contributed `dialog` views: a centred card over a scrim.
+        // The host chrome inside carries Refresh/Close per panel.
+        container(
+            container(iced::widget::opaque(dialog))
+                .width(560.0)
+                .max_height(640.0)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(t.surface)),
+                    border: Border {
+                        color: t.border,
+                        width: HAIRLINE,
+                        radius: crate::ui::theme::RADIUS_LG.into(),
+                    },
+                    ..Default::default()
+                }),
+        )
+        .center(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(Background::Color(iced::Color {
+                a: 0.45,
+                ..iced::Color::BLACK
+            })),
+            ..Default::default()
+        })
+        .into()
     } else if let Some(dialog) = sidebar::extensions::dialog(state, t) {
         dialog
     } else {
@@ -271,7 +319,11 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
         panel = panel.push(banner);
     }
     panel = panel.push(panel_content);
-    if let Some((ext_id, tree)) = state.sidebar.extension_component_slots.get("sidebar.footer") {
+    if let Some((ext_id, tree)) = state
+        .sidebar
+        .extension_component_slots
+        .get("sidebar.footer")
+    {
         let on_action = |action_id: String| {
             Message::Sidebar(crate::message::SidebarMsg::ExtensionUiEvent {
                 extension_id: ext_id.clone(),
@@ -775,32 +827,33 @@ fn panes<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
         let request = container(request_pane(state, t))
             .style(canvas_style)
             .clip(true);
-        let response_inner: Element<Message> =
-            if let Some((ext_id, tree)) =
-                state.sidebar.extension_component_slots.get("response.header")
-            {
-                let on_action = |action_id: String| {
-                    Message::Sidebar(crate::message::SidebarMsg::ExtensionUiEvent {
-                        extension_id: ext_id.clone(),
-                        view_id: "response.header".to_owned(),
-                        action_id,
-                    })
-                };
-                column![
-                    container(sidebar::ext_ui_renderer::render_component_slot(
-                        t,
-                        "response.header",
-                        tree,
-                        &on_action,
-                    ))
-                    .padding([crate::ui::theme::SPACE_XS, crate::ui::theme::SPACE_MD]),
-                    response::pane(tab, &state.history, state.chrome.open_menu.clone(), t),
-                ]
-                .height(Length::Fill)
-                .into()
-            } else {
-                response::pane(tab, &state.history, state.chrome.open_menu.clone(), t)
+        let response_inner: Element<Message> = if let Some((ext_id, tree)) = state
+            .sidebar
+            .extension_component_slots
+            .get("response.header")
+        {
+            let on_action = |action_id: String| {
+                Message::Sidebar(crate::message::SidebarMsg::ExtensionUiEvent {
+                    extension_id: ext_id.clone(),
+                    view_id: "response.header".to_owned(),
+                    action_id,
+                })
             };
+            column![
+                container(sidebar::ext_ui_renderer::render_component_slot(
+                    t,
+                    "response.header",
+                    tree,
+                    &on_action,
+                ))
+                .padding([crate::ui::theme::SPACE_XS, crate::ui::theme::SPACE_MD]),
+                response::pane(tab, &state.history, state.chrome.open_menu.clone(), t),
+            ]
+            .height(Length::Fill)
+            .into()
+        } else {
+            response::pane(tab, &state.history, state.chrome.open_menu.clone(), t)
+        };
         let response = container(response_inner)
             .style(canvas_style)
             .clip(true)
@@ -892,7 +945,11 @@ fn request_pane<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         RequestTab::WebSocket => request::websocket::view(state, tab, t),
     };
     let mut pane = column![];
-    if let Some((ext_id, tree)) = state.sidebar.extension_component_slots.get("request.banner") {
+    if let Some((ext_id, tree)) = state
+        .sidebar
+        .extension_component_slots
+        .get("request.banner")
+    {
         let on_action = |action_id: String| {
             Message::Sidebar(crate::message::SidebarMsg::ExtensionUiEvent {
                 extension_id: ext_id.clone(),
@@ -1503,18 +1560,20 @@ mod popup_dismiss_tests {
     fn chrome_clicks_publish_with_many_collections_and_environments() {
         let (_dir, mut state) = app("chrome-clicks-many");
         for c in 0..40 {
-            state.collections.push(crate::domain::collection::Collection {
-                id: format!("c{c}"),
-                name: format!("Collection {c} API"),
-                created_at: 0,
-                source: None,
-                variables: Default::default(),
-                variable_descriptions: Default::default(),
-                docs: String::new(),
-                description: String::new(),
-                tags: Vec::new(),
-                defaults: Default::default(),
-            });
+            state
+                .collections
+                .push(crate::domain::collection::Collection {
+                    id: format!("c{c}"),
+                    name: format!("Collection {c} API"),
+                    created_at: 0,
+                    source: None,
+                    variables: Default::default(),
+                    variable_descriptions: Default::default(),
+                    docs: String::new(),
+                    description: String::new(),
+                    tags: Vec::new(),
+                    defaults: Default::default(),
+                });
         }
         for e in 0..145 {
             state

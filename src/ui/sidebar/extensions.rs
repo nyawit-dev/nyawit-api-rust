@@ -3060,8 +3060,8 @@ fn list_row<'a>(
 
 mod detail;
 pub use detail::detail_view;
-pub(crate) use detail::workspace_ui_view;
 use detail::{chip, hint};
+pub(crate) use detail::{docked_panels, workspace_ui_view};
 #[cfg(test)]
 #[path = "extensions_tests.rs"]
 mod tests;

@@ -8,8 +8,7 @@ use nyawit_extensions::{
     AuthExtension, EXAMPLE_AUTH_ID, ExtensionError, ExtensionKind, MAX_MODULE_BYTES,
     MAX_RESPONSE_HEADERS, Manifest, Permission, REDACTED, SignRequest, SignResponse, Variables,
     example_auth_extension, example_auth_manifest, redact_body, redact_collection_json,
-    redact_sign_request, scan_extensions, scrub_secret, valid_extension_id,
-    validate_sign_response,
+    redact_sign_request, scan_extensions, scrub_secret, valid_extension_id, validate_sign_response,
 };
 
 const EXAMPLE_WASM: &[u8] = include_bytes!("../examples/extensions/example-auth/example_auth.wasm");
@@ -48,6 +47,35 @@ fn load_guest(wasm: &[u8]) -> Result<AuthExtension, ExtensionError> {
     let manifest = example_auth_manifest();
     let granted = manifest.permissions.clone();
     AuthExtension::from_manifest_and_wasm(manifest, wasm, &granted)
+}
+
+#[test]
+fn view_locations_parse_aliases_and_reject_unknown_docks() {
+    let text = manifest_toml(
+        "permissions = [\"ui.panel\"]\nentry = \"panel.wasm\"\n\
+         [[views]]\nid = \"a\"\ntitle = \"A\"\nlocation = \"sidebar\"\n\
+         [[views]]\nid = \"b\"\ntitle = \"B\"\nlocation = \"bottom\"\n\
+         [[views]]\nid = \"c\"\ntitle = \"C\"\nlocation = \"workspace\"\n\
+         [[views]]\nid = \"d\"\ntitle = \"D\"\nlocation = \"dialog\"\n",
+    )
+    .replace("\"snippets\"", "\"ui\"");
+    let manifest = Manifest::from_toml(&text).expect("valid ui manifest");
+    let placements: Vec<_> = manifest
+        .views
+        .iter()
+        .map(|view| view.placement().expect("known dock"))
+        .collect();
+    assert_eq!(
+        placements,
+        vec![
+            nyawit_extensions::ViewPlacement::Sidebar,
+            nyawit_extensions::ViewPlacement::Panel,
+            nyawit_extensions::ViewPlacement::Tab,
+            nyawit_extensions::ViewPlacement::Dialog,
+        ]
+    );
+    let bad = text.replace("location = \"dialog\"", "location = \"floating\"");
+    assert!(Manifest::from_toml(&bad).is_err());
 }
 
 #[test]

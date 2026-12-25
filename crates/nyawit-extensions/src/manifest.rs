@@ -261,13 +261,63 @@ fn default_setting_type() -> String {
     "string".to_owned()
 }
 
-/// One static view contributed by an extension (`sidebar`, `request-tab`, `response-tab`).
+/// Where a contributed view docks when the user opens it. The
+/// manifest spells it as `location` in `[[views]]`; the host owns
+/// the chrome (header, close, refresh) and the guest only supplies
+/// the declarative `UiTree` body, so a panel can never paint over
+/// the rest of the window or keep itself open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ViewPlacement {
+    /// Right-hand dock beside the main area.
+    Sidebar,
+    /// Bottom dock above the status bar.
+    Panel,
+    /// The main area, like an editor tab.
+    Tab,
+    /// A modal dialog card.
+    Dialog,
+}
+
+impl ViewPlacement {
+    /// Parse a manifest `location`, accepting the historical
+    /// spellings (`workspace`, `bottom`, `right`) as aliases.
+    pub fn parse(location: &str) -> Option<Self> {
+        match location.trim().to_ascii_lowercase().as_str() {
+            "sidebar" | "right" => Some(Self::Sidebar),
+            "panel" | "bottom" => Some(Self::Panel),
+            "tab" | "workspace" | "request-tab" | "response-tab" => Some(Self::Tab),
+            "dialog" | "modal" => Some(Self::Dialog),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sidebar => "sidebar",
+            Self::Panel => "panel",
+            Self::Tab => "tab",
+            Self::Dialog => "dialog",
+        }
+    }
+}
+
+/// One static view contributed by an extension. `location` picks
+/// the dock: `sidebar` (default), `panel`, `tab`, or `dialog`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContributedView {
     pub id: String,
     pub title: String,
     #[serde(default = "default_view_location")]
     pub location: String,
+}
+
+impl ContributedView {
+    /// The dock this view opens in; `None` for a location the
+    /// manifest validator would have rejected.
+    pub fn placement(&self) -> Option<ViewPlacement> {
+        ViewPlacement::parse(&self.location)
+    }
 }
 
 fn default_view_location() -> String {
@@ -319,7 +369,12 @@ pub struct Manifest {
     pub themes: Vec<String>,
     /// Optional relative paths to icon pack JSON files (defaults to
     /// `["icons.json"]` when empty and the manifest has the `icons` capability).
-    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "icon-themes", alias = "icon_themes")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        rename = "icon-themes",
+        alias = "icon_themes"
+    )]
     pub icon_themes: Vec<String>,
     /// Optional relative path to a snippets JSON file (defaults to
     /// `"snippets.json"` when omitted and the manifest has the `snippets`
@@ -503,6 +558,12 @@ impl Manifest {
                 return Err(ExtensionError::ManifestParse(format!(
                     "duplicate contributed view id {:?}",
                     view.id
+                )));
+            }
+            if view.placement().is_none() {
+                return Err(ExtensionError::ManifestParse(format!(
+                    "invalid view location {:?} for {:?} (use sidebar, panel, tab, or dialog)",
+                    view.location, view.id
                 )));
             }
             view_ids.push(&view.id);

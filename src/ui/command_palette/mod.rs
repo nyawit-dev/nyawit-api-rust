@@ -296,7 +296,7 @@ fn hit_row<'a>(
             icons::folder().size(ICON_MD).color(r.text_muted),
             300.0,
         ),
-        (None, search::Target::ExtensionCommand { .. }) => {
+        (None, search::Target::ExtensionCommand { .. } | search::Target::ExtensionView { .. }) => {
             crate::ui::components::animated_icon_row(
                 icons::braces().size(ICON_MD).color(r.text_muted),
                 300.0,

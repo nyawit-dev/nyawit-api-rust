@@ -933,6 +933,9 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                 );
             } else {
                 state.extension_ui.installed.enter_safe_mode();
+                state.sidebar.extension_panels.clear();
+                state.sidebar.extension_workspace_view = None;
+                state.sidebar.extension_ui_panel = None;
                 toast(
                     state,
                     "Safe mode on; third-party extensions are off. Your switches are kept."
@@ -993,9 +996,41 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
             view_id,
             title,
         } => {
-            state.sidebar.extension_selected = None;
-            state.sidebar.extension_workspace_view =
-                Some((extension_id.clone(), view_id.clone(), title));
+            // The manifest decides the dock. `tab` keeps the main
+            // area; `sidebar`/`panel`/`dialog` open a docked panel
+            // beside the request view, several at once.
+            cache_extension_metadata(state, &extension_id);
+            let placement = state
+                .sidebar
+                .extension_views_schema
+                .get(&extension_id)
+                .and_then(|views| views.iter().find(|v| v.id == view_id))
+                .and_then(|view| view.placement())
+                .unwrap_or(nyawit_extensions::ViewPlacement::Tab);
+            if placement == nyawit_extensions::ViewPlacement::Tab {
+                state.sidebar.extension_selected = None;
+                state.sidebar.extension_workspace_view =
+                    Some((extension_id.clone(), view_id.clone(), title));
+            } else if let Some(open) = state
+                .sidebar
+                .extension_panels
+                .iter_mut()
+                .find(|panel| panel.extension_id == extension_id && panel.view_id == view_id)
+            {
+                open.title = title;
+                open.placement = placement;
+            } else {
+                state
+                    .sidebar
+                    .extension_panels
+                    .push(crate::state::sidebar::OpenExtensionPanel {
+                        extension_id: extension_id.clone(),
+                        view_id: view_id.clone(),
+                        title,
+                        placement,
+                        tree: None,
+                    });
+            }
             return handle(
                 state,
                 SidebarMsg::ExtensionUiOpen {
@@ -1003,6 +1038,15 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                     view_id,
                 },
             );
+        }
+        SidebarMsg::ExtensionPanelClosed {
+            extension_id,
+            view_id,
+        } => {
+            state
+                .sidebar
+                .extension_panels
+                .retain(|panel| !(panel.extension_id == extension_id && panel.view_id == view_id));
         }
         SidebarMsg::ExtensionWorkspaceViewClosed => {
             if let Some((ext_id, view_id, _)) = state.sidebar.extension_workspace_view.take()
@@ -1103,6 +1147,11 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
         }
         SidebarMsg::ExtensionUiLoaded(result) => match result {
             Ok((ext_id, view_id, tree)) => {
+                for panel in &mut state.sidebar.extension_panels {
+                    if panel.extension_id == ext_id && panel.view_id == view_id {
+                        panel.tree = Some(tree.clone());
+                    }
+                }
                 state.sidebar.extension_ui_panel = Some((ext_id, view_id, tree));
             }
             Err(err) => {
@@ -1791,6 +1840,10 @@ fn toggle_extension(state: &mut AppState, id: &str) {
                     {
                         state.sidebar.extension_ui_panel = None;
                     }
+                    state
+                        .sidebar
+                        .extension_panels
+                        .retain(|panel| panel.extension_id != *id);
                 }
                 match problem {
                     Some(problem) => {

@@ -44,9 +44,24 @@ pub mod trust;
 pub mod v03_host;
 pub mod version;
 
-pub use audit::{AuditEntry, MAX_AUDIT_ENTRIES, clear_audit_entries, recent_audit_entries, record_audit};
+pub use audit::{
+    AuditEntry, MAX_AUDIT_ENTRIES, clear_audit_entries, recent_audit_entries, record_audit,
+};
 pub use builtin::{
     EXAMPLE_AUTH_ID, example_auth_extension, example_auth_manifest, example_auth_wasm,
+};
+pub use component_host::{
+    AssertionResult, CodegenRequest, ComponentAuthExtension, ComponentCodegenExtension,
+    ComponentCustomExtension, ComponentDynamicVarExtension, ComponentExporterExtension,
+    ComponentImporterExtension, ComponentIntegrationExtension, ComponentProtocolExtension,
+    ComponentTransformExtension, ComponentUiExtension, HttpResponse, MAX_ASSERTIONS,
+    MAX_CODEGEN_BYTES, MAX_DYNAMIC_VAR_BYTES, MAX_IMPORT_EXPORT_BYTES, MAX_UI_DEPTH, MAX_UI_NODES,
+    ProtocolRequest, RunSummary, UiDirection, UiEvent, UiNode, UiTree, VersionedAuthExtension,
+    clear_extension_logs, is_core_wasm_module, is_wasm_component, load_codegen_from_dir,
+    load_component_from_dir, load_dynamic_var_from_dir, load_exporter_from_dir,
+    load_importer_from_dir, load_integration_from_dir, load_protocol_from_dir,
+    load_transform_from_dir, load_ui_from_dir, load_versioned_auth_from_dir, recent_extension_logs,
+    validate_ui_tree,
 };
 pub use data::{
     ComponentStylePayload, ICONS_DASAR_ID, IconPack, PackIcon, THEME_HUTAN_ID, THEME_SIANG_ID,
@@ -60,13 +75,13 @@ pub use dx::{
     save_rollback_archive,
 };
 pub use error::{ExtensionError, Result};
-pub use http_allowlist::HttpAllowlist;
 pub use health::{ExtensionHealth, check_installed_payload};
 pub use host::{
     AuthExtension, DEFAULT_FUEL, MAX_MODULE_BYTES, MAX_RESPONSE_HEADERS, REDACTED, SignRequest,
     SignResponse, Variables, load_auth_extension_from_dir, redact_body, redact_collection_json,
     redact_sign_request, redact_token_patterns, scrub_secret, validate_sign_response,
 };
+pub use http_allowlist::HttpAllowlist;
 pub use installed::{
     AUTO_UPDATE_INTERVAL_SECS, ApprovedInstall, ApprovedLocalInstall, AutoUpdateSkip,
     AutoUpdateSweep, InstallAction, InstallPlan, InstallSource, InstalledExtension,
@@ -75,32 +90,19 @@ pub use installed::{
 pub use local::{
     inspect_local_extension, install_local_extension, install_local_extension_checked,
 };
-pub use component_host::{
-    AssertionResult, CodegenRequest, ComponentAuthExtension, ComponentCodegenExtension,
-    ComponentCustomExtension, ComponentDynamicVarExtension, ComponentExporterExtension,
-    ComponentImporterExtension, ComponentIntegrationExtension, ComponentProtocolExtension,
-    ComponentTransformExtension, ComponentUiExtension, HttpResponse, MAX_ASSERTIONS,
-    MAX_CODEGEN_BYTES, MAX_DYNAMIC_VAR_BYTES, MAX_IMPORT_EXPORT_BYTES, MAX_UI_DEPTH, MAX_UI_NODES,
-    ProtocolRequest, RunSummary, UiDirection, UiEvent, UiNode, UiTree, VersionedAuthExtension,
-    clear_extension_logs, is_core_wasm_module, is_wasm_component, load_codegen_from_dir,
-    load_component_from_dir, load_dynamic_var_from_dir, load_exporter_from_dir,
-    load_importer_from_dir, load_integration_from_dir, load_protocol_from_dir,
-    load_transform_from_dir, load_ui_from_dir, load_versioned_auth_from_dir,
-    recent_extension_logs, validate_ui_tree,
-};
 pub use manifest::{
     ApiContract, ContributedCommand, ContributedSetting, ContributedView, ExtensionKind,
-    HOST_API_VERSION, HOST_API_VERSION_V0_1, HOST_API_VERSION_V0_2, HOST_API_VERSION_V0_3, Manifest,
-    SUPPORTED_API_VERSIONS, SUPPORTED_API_VERSIONS_LABEL, api_version_compatible, parse_version, valid_extension_id,
-    valid_license,
+    HOST_API_VERSION, HOST_API_VERSION_V0_1, HOST_API_VERSION_V0_2, HOST_API_VERSION_V0_3,
+    Manifest, SUPPORTED_API_VERSIONS, SUPPORTED_API_VERSIONS_LABEL, ViewPlacement,
+    api_version_compatible, parse_version, valid_extension_id, valid_license,
 };
 pub use permission::{Permission, UnknownPermission};
 pub use registry::{
     DEFAULT_EXTENSION_IDS, OFFICIAL_CATALOG_URL, catalog_url_for_store, cleanup_orphaned_staging,
-    defaults_missing, download_and_install, download_and_install_with_trust, fetch_official_catalog,
-    fetch_store_catalog, install_catalog_release, install_default_extensions,
-    install_missing_default_extensions, install_package_bytes, installed_default_manifests,
-    parse_registry_catalog, parse_store_catalog,
+    defaults_missing, download_and_install, download_and_install_with_trust,
+    fetch_official_catalog, fetch_store_catalog, install_catalog_release,
+    install_default_extensions, install_missing_default_extensions, install_package_bytes,
+    installed_default_manifests, parse_registry_catalog, parse_store_catalog,
 };
 pub use scan::{DiscoveredExtension, MANIFEST_FILE_NAME, ScanError, ScanReport, scan_extensions};
 pub use snippets::{SNIPPETS_DASAR_ID, Snippet, load_snippets, parse_snippets};

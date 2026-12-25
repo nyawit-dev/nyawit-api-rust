@@ -180,8 +180,8 @@ pub(super) fn confirm(state: &mut AppState) -> iced::Task<Message> {
                                         &revoked_keys,
                                         prefer_offline,
                                     )
-                                        .map(|_manifest| (plan.id.clone(), name.clone()))
-                                        .map_err(|error| error.to_string())
+                                    .map(|_manifest| (plan.id.clone(), name.clone()))
+                                    .map_err(|error| error.to_string())
                                 })
                                 .await
                                 .unwrap_or_else(|error| {
@@ -328,6 +328,10 @@ pub(super) fn confirm(state: &mut AppState) -> iced::Task<Message> {
                         {
                             state.sidebar.extension_ui_panel = None;
                         }
+                        state
+                            .sidebar
+                            .extension_panels
+                            .retain(|panel| panel.extension_id != record.id);
                         // Remove the payload and isolated KV storage on uninstall.
                         let _ = nyawit_extensions::ExtensionStorage::wipe_extension(
                             &state.data_dir.join("extension-storage"),
@@ -592,4 +596,3 @@ pub(super) fn confirm(state: &mut AppState) -> iced::Task<Message> {
     }
     iced::Task::none()
 }
-

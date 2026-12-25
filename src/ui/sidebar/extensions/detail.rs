@@ -205,6 +205,102 @@ pub(crate) fn workspace_ui_view<'a>(
     .into()
 }
 
+/// One docked extension panel with host chrome: title, the owning
+/// extension, Refresh, and Close. The guest supplies only the
+/// declarative body below the hairline.
+fn docked_panel<'a>(
+    state: &'a AppState,
+    t: &'static Tokens,
+    panel: &'a crate::state::sidebar::OpenExtensionPanel,
+) -> Element<'a, Message> {
+    let ext_label = state
+        .extension_ui
+        .installed(&panel.extension_id)
+        .map_or_else(|| panel.extension_id.as_str(), |r| r.name.as_str());
+    let header = row![
+        column![
+            text(panel.title.clone())
+                .size(TEXT_MD)
+                .font(UI_FONT_MEDIUM)
+                .color(t.text),
+            text(format!("{ext_label} · {}", panel.placement.as_str()))
+                .size(TEXT_SM)
+                .color(t.text_muted),
+        ]
+        .spacing(2.0),
+        Space::new().width(Length::Fill),
+        btn::button(t, "Refresh", btn::Variant::Secondary, btn::Size::Compact).on_press(
+            Message::Sidebar(SidebarMsg::ExtensionUiOpen {
+                extension_id: panel.extension_id.clone(),
+                view_id: panel.view_id.clone(),
+            }),
+        ),
+        btn::button(t, "Close", btn::Variant::Ghost, btn::Size::Compact).on_press(
+            Message::Sidebar(SidebarMsg::ExtensionPanelClosed {
+                extension_id: panel.extension_id.clone(),
+                view_id: panel.view_id.clone(),
+            }),
+        ),
+    ]
+    .spacing(SPACE_MD)
+    .align_y(Alignment::Center);
+    let content: Element<'a, Message> = match &panel.tree {
+        Some(tree) => {
+            let ext_id = panel.extension_id.clone();
+            let view_id = panel.view_id.clone();
+            let on_action = move |action_id: String| {
+                Message::Sidebar(SidebarMsg::ExtensionUiEvent {
+                    extension_id: ext_id.clone(),
+                    view_id: view_id.clone(),
+                    action_id,
+                })
+            };
+            crate::ui::sidebar::ext_ui_renderer::render_ui_tree(t, tree, &on_action)
+        }
+        None => body_text(t, "Loading extension view…".to_owned()).into(),
+    };
+    column![header, hairline(t), content]
+        .spacing(SPACE_MD)
+        .padding(SPACE_LG)
+        .width(Length::Fill)
+        .into()
+}
+
+/// All open panels of one dock placement, stacked in open order.
+/// `None` when that dock is empty, so the layout collapses it.
+pub(crate) fn docked_panels<'a>(
+    state: &'a AppState,
+    t: &'static Tokens,
+    placement: nyawit_extensions::ViewPlacement,
+) -> Option<Element<'a, Message>> {
+    let mut stack = column![].spacing(0.0).width(Length::Fill);
+    let mut any = false;
+    for panel in state
+        .sidebar
+        .extension_panels
+        .iter()
+        .filter(|panel| panel.placement == placement)
+    {
+        if any {
+            stack = stack.push(hairline(t));
+        }
+        stack = stack.push(docked_panel(state, t, panel));
+        any = true;
+    }
+    any.then(|| {
+        // A dialog card hugs its content; the docks fill theirs.
+        let height = if placement == nyawit_extensions::ViewPlacement::Dialog {
+            Length::Shrink
+        } else {
+            Length::Fill
+        };
+        scroll::visible(t, stack)
+            .height(height)
+            .width(Length::Fill)
+            .into()
+    })
+}
+
 fn detail_shell<'a>(
     t: &'static Tokens,
     body: iced::widget::Column<'a, Message>,
@@ -267,10 +363,16 @@ fn push_ui_panel_and_logs<'a>(
             && !views.is_empty()
         {
             for view in views {
+                let dock = match view.placement() {
+                    Some(nyawit_extensions::ViewPlacement::Sidebar) => "sidebar dock",
+                    Some(nyawit_extensions::ViewPlacement::Panel) => "bottom panel",
+                    Some(nyawit_extensions::ViewPlacement::Dialog) => "dialog",
+                    _ => "workspace",
+                };
                 actions = actions.push(
                     btn::button(
                         t,
-                        format!("Open '{}' in workspace", view.title),
+                        format!("Open '{}' in {dock}", view.title),
                         btn::Variant::Ghost,
                         btn::Size::Compact,
                     )

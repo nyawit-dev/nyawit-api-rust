@@ -482,6 +482,12 @@ pub enum SidebarMsg {
     },
     /// Close the standalone workspace UI extension panel.
     ExtensionWorkspaceViewClosed,
+    /// Close one docked extension panel (`sidebar`/`panel`/`dialog`
+    /// placement) by its extension and view id.
+    ExtensionPanelClosed {
+        extension_id: String,
+        view_id: String,
+    },
     /// Button action emitted by a rendered declarative `UiTree` (`on-ui-event`).
     ExtensionUiEvent {
         extension_id: String,
