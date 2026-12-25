@@ -139,9 +139,12 @@ pub static COMMANDS: [Command; 44] = [
     command("Git Push Collection", None, icons::git_branch, || {
         Message::Workspace(WorkspaceMsg::GitPush)
     }),
-    command("Git Resolve Merge Conflicts", None, icons::git_branch, || {
-        Message::Workspace(WorkspaceMsg::ConflictsOpened)
-    }),
+    command(
+        "Git Resolve Merge Conflicts",
+        None,
+        icons::git_branch,
+        || Message::Workspace(WorkspaceMsg::ConflictsOpened),
+    ),
     command(
         "Search And Replace In Collections",
         None,

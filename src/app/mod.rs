@@ -671,8 +671,7 @@ impl AppState {
                     &dir.join(&record.id).join("extension.toml"),
                 )
                 .ok()?;
-                if !manifest.has_capability(capability)
-                    || !record.manifest_within_grant(&manifest)
+                if !manifest.has_capability(capability) || !record.manifest_within_grant(&manifest)
                 {
                     return None;
                 }

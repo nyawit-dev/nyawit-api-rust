@@ -8,8 +8,7 @@ use nyawit_extensions::{
     AuthExtension, EXAMPLE_AUTH_ID, ExtensionError, ExtensionKind, MAX_MODULE_BYTES,
     MAX_RESPONSE_HEADERS, Manifest, Permission, REDACTED, SignRequest, SignResponse, Variables,
     example_auth_extension, example_auth_manifest, redact_body, redact_collection_json,
-    redact_sign_request, scan_extensions, scrub_secret, valid_extension_id,
-    validate_sign_response,
+    redact_sign_request, scan_extensions, scrub_secret, valid_extension_id, validate_sign_response,
 };
 
 const EXAMPLE_WASM: &[u8] = include_bytes!("../examples/extensions/example-auth/example_auth.wasm");

@@ -1,6 +1,5 @@
 use super::*;
 /// Run the pending confirmation. This is the only path that
-
 /// installs, updates, rolls back, uninstalls, removes a store or
 /// grants a built-in's permissions, and it runs only after the
 /// detail showed the exact version and permissions being
@@ -157,8 +156,7 @@ pub(super) fn confirm(state: &mut AppState) -> iced::Task<Message> {
                             .source
                             .store_id()
                             .and_then(|sid| state.extension_ui.catalogs.get(sid))
-                            .map(|c| c.revoked_keys().to_vec())
-                            .unwrap_or_default();
+                            .map_or_default(|c| c.revoked_keys().to_vec());
                         let prefer_offline = rollback;
                         let name = name.clone();
                         let failure = ExtensionDownloadFailure {
@@ -180,8 +178,8 @@ pub(super) fn confirm(state: &mut AppState) -> iced::Task<Message> {
                                         &revoked_keys,
                                         prefer_offline,
                                     )
-                                        .map(|_manifest| (plan.id.clone(), name.clone()))
-                                        .map_err(|error| error.to_string())
+                                    .map(|_manifest| (plan.id.clone(), name.clone()))
+                                    .map_err(|error| error.to_string())
                                 })
                                 .await
                                 .unwrap_or_else(|error| {
@@ -592,4 +590,3 @@ pub(super) fn confirm(state: &mut AppState) -> iced::Task<Message> {
     }
     iced::Task::none()
 }
-

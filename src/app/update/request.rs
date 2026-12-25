@@ -2626,8 +2626,8 @@ fn line_escape(s: &str) -> Option<char> {
 
 /// Resolve a WebSocket or SSE tab's handshake URL and headers against `env`,
 /// including enabled header rows and every auth scheme supported by
-/// `nyawit_http::auth::handshake_auth_headers` (Bearer, Basic, ApiKey, Cookie,
-/// JWT, OAuth2, AWS SigV4, OAuth1, NTLM Type 1) plus API Key in query params.
+/// `nyawit_http::auth::handshake_auth_headers` (Bearer, Basic, `ApiKey`, Cookie,
+/// JWT, `OAuth2`, AWS `SigV4`, `OAuth1`, NTLM Type 1) plus API Key in query params.
 pub(super) fn resolve_stream_url_and_headers(
     tab: &RequestTabState,
     env: Option<&nyawit_core::domain::environment::AppEnvironment>,
@@ -2661,9 +2661,8 @@ pub(super) fn resolve_stream_url_and_headers(
         url.push('=');
         url.push_str(&nyawit_core::url::percent_encode(value));
     }
-    let headers =
-        nyawit_http::auth::handshake_auth_headers("GET", &url, &user_headers, &auth)
-            .map_err(|e| e.to_string())?;
+    let headers = nyawit_http::auth::handshake_auth_headers("GET", &url, &user_headers, &auth)
+        .map_err(|e| e.clone())?;
     Ok((url, headers))
 }
 

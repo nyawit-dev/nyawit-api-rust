@@ -1216,10 +1216,7 @@ fn reveal_item(state: &mut AppState, id: &str) -> Task<Message> {
     // Opening is external and can fail silently where no file manager
     // answers; the status line is the visible receipt (OpenFailed
     // replaces it when the opener reports an error).
-    state.status_message = Some(format!(
-        "Opening {} in the file manager…",
-        target.display()
-    ));
+    state.status_message = Some(format!("Opening {} in the file manager…", target.display()));
     Task::done(Message::App(AppMsg::OpenUrl(target.display().to_string())))
 }
 
@@ -1338,7 +1335,11 @@ fn ignore_folder(state: &mut AppState, id: &str) -> Task<Message> {
 }
 
 mod settings;
-use settings::{info_opened, settings_field_changed, settings_opened, settings_row_added, settings_row_changed, settings_row_removed, settings_row_toggled, settings_saved, share_embed_copy, share_git_init, share_proceed};
+use settings::{
+    info_opened, settings_field_changed, settings_opened, settings_row_added, settings_row_changed,
+    settings_row_removed, settings_row_toggled, settings_saved, share_embed_copy, share_git_init,
+    share_proceed,
+};
 fn remove_asked(state: &mut AppState, id: &str) -> Task<Message> {
     state.sidebar.context_menu = None;
     let Some(collection) = state.collections.iter().find(|c| c.id == id) else {

@@ -3,7 +3,9 @@
 //! Actions queue as git jobs (see `ManageAction`); the lists refresh
 //! with the panel.
 
-use iced::widget::{Space, button as iced_button, checkbox, column, container, row, text, text_input};
+use iced::widget::{
+    Space, button as iced_button, checkbox, column, container, row, text, text_input,
+};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::AppState;

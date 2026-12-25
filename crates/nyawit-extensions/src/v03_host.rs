@@ -30,8 +30,8 @@ use crate::audit::record_audit;
 use crate::component_host::{is_wasm_component, read_extension_wasm};
 use crate::error::{ExtensionError, Result};
 use crate::host::{DEFAULT_FUEL, MAX_MODULE_BYTES, Variables, redact_collection_json};
-use crate::manifest::{ApiContract, Manifest, SUPPORTED_API_VERSIONS_LABEL};
 use crate::http_allowlist::HttpAllowlist;
+use crate::manifest::{ApiContract, Manifest, SUPPORTED_API_VERSIONS_LABEL};
 use crate::permission::Permission;
 use crate::storage::ExtensionStorage;
 
@@ -52,7 +52,12 @@ mod v03_bindings {
 /// Optional callback invoked after [`HttpAllowlist::validate_url`] approves an
 /// outbound HTTPS request from a v0.3 guest.
 pub type OutboundHttpHandler = Arc<
-    dyn Fn(&str, &str, &[(String, String)], Option<&str>) -> std::result::Result<(u16, Vec<(String, String)>, String), String>
+    dyn Fn(
+            &str,
+            &str,
+            &[(String, String)],
+            Option<&str>,
+        ) -> std::result::Result<(u16, Vec<(String, String)>, String), String>
         + Send
         + Sync,
 >;
@@ -171,7 +176,10 @@ impl v03_bindings::nyawit::extensions::host::Host for V03State {
         })
     }
 
-    fn collection_get_json(&mut self, collection_id: String) -> std::result::Result<String, String> {
+    fn collection_get_json(
+        &mut self,
+        collection_id: String,
+    ) -> std::result::Result<String, String> {
         if !self.ctx.has(Permission::CollectionsRead) {
             return Err("collections.read permission is not granted".to_owned());
         }
@@ -374,8 +382,9 @@ impl V03Extension {
         let mut linker = Linker::new(&self.engine);
         v03_bindings::V03Extension::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        let instance = v03_bindings::V03Extension::instantiate(&mut store, &self.component, &linker)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let instance =
+            v03_bindings::V03Extension::instantiate(&mut store, &self.component, &linker)
+                .map_err(|e| ExtensionError::Guest(e.to_string()))?;
         let output = instance
             .call_run_action(&mut store, action, payload)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?

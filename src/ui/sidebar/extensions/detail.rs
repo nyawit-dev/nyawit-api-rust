@@ -432,8 +432,7 @@ fn push_ui_panel_and_logs<'a>(
                     .extension_ui
                     .http_allowlist
                     .get(ext_id)
-                    .map(|v| v.join(", "))
-                    .unwrap_or_default();
+                    .map_or_default(|v| v.join(", "));
                 let id_owned = ext_id.to_owned();
                 policies = policies.push(
                     column![
@@ -460,8 +459,7 @@ fn push_ui_panel_and_logs<'a>(
                     .extension_ui
                     .allowed_collections
                     .get(ext_id)
-                    .map(|v| v.join(", "))
-                    .unwrap_or_default();
+                    .map_or_default(|v| v.join(", "));
                 let id_owned = ext_id.to_owned();
                 policies = policies.push(
                     column![
@@ -1318,7 +1316,7 @@ fn market_detail<'a>(
                 |release| release.all_capabilities(entry.kind),
             )
         },
-        |record| record.granted_capability_set(),
+        nyawit_extensions::InstalledExtension::granted_capability_set,
     );
     body = body.push(capabilities_row(t, &shown_capabilities));
     body = body.push(permissions_row(t, &shown_permissions));

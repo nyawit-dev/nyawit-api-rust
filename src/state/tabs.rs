@@ -3247,10 +3247,12 @@ pub struct TabSnapshot {
     pub grpc_selected_method: Option<String>,
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip_serializing_if passes a reference
 fn ws_tab_is_default(tab: &WsConfigTab) -> bool {
     *tab == WsConfigTab::default()
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip_serializing_if passes a reference
 fn sse_tab_is_default(tab: &SseConfigTab) -> bool {
     *tab == SseConfigTab::default()
 }

@@ -342,7 +342,7 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
                 *stage = progress.stage;
                 *done = progress.done;
                 *total = progress.total;
-                *current = progress.current.clone();
+                current.clone_from(&progress.current);
                 if let Some(folder) = folders.get(folder_index) {
                     state.bru_migration_states.insert(
                         folder.path.clone(),

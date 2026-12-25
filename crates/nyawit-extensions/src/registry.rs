@@ -1789,8 +1789,8 @@ mod tests {
             [ExtensionKind::Theme]
         );
         // Explicitly empty is a stated single-kind set.
-        let catalog =
-            parse_store_catalog(&custom, entry(r#""capabilities":[],"#).as_bytes()).expect("explicit");
+        let catalog = parse_store_catalog(&custom, entry(r#""capabilities":[],"#).as_bytes())
+            .expect("explicit");
         let release = &catalog.extensions[0].versions[0];
         assert!(release.capabilities_declared);
         assert!(release.capabilities_stated());

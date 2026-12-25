@@ -206,8 +206,9 @@ fn v03_manifest_loader_and_scoped_collection_redaction() {
         Permission::CollectionsRead,
         Permission::CollectionsWrite,
     ];
-    let ext = nyawit_extensions::load_v03_from_dir(&root.join("extensions"), "dev.v03.scoped", &granted)
-        .expect("loads v0.3 extension from disk");
+    let ext =
+        nyawit_extensions::load_v03_from_dir(&root.join("extensions"), "dev.v03.scoped", &granted)
+            .expect("loads v0.3 extension from disk");
     assert_eq!(
         ext.manifest().map(|m| m.api_version.as_str()),
         Some("0.3.0")
@@ -231,7 +232,10 @@ fn v03_manifest_loader_and_scoped_collection_redaction() {
             .to_owned(),
     );
     let out = ext.run_action("read", "", ctx).expect("run-action ok");
-    assert!(!out.contains("supersecret"), "secret leaked to guest: {out}");
+    assert!(
+        !out.contains("supersecret"),
+        "secret leaked to guest: {out}"
+    );
     assert!(out.contains("{{redacted}}"), "{out}");
     assert!(out.contains("Demo"), "{out}");
 

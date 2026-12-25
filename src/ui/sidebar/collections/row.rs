@@ -649,13 +649,11 @@ mod tests {
             menu: None,
             drag: None,
         };
-        let mut renderer = iced::futures::executor::block_on(
-            <iced::Renderer as Headless>::new(
-                crate::ui::theme::UI_FONT,
-                Pixels(16.0),
-                Some("tiny-skia"),
-            ),
-        )
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
         .expect("software renderer");
         let theme = crate::ui::theme::Palette::iced_theme_for(0);
         let style = Style { text_color: t.text };
@@ -667,8 +665,12 @@ mod tests {
             let cursor = mouse::Cursor::Available(Point::new(x as f32, ROW_HEIGHT / 2.0));
             let mut messages: Vec<Message> = Vec::new();
             {
-                let mut ui =
-                    UserInterface::build(view(&cx, 0, &line), size, Cache::default(), &mut renderer);
+                let mut ui = UserInterface::build(
+                    view(&cx, 0, &line),
+                    size,
+                    Cache::default(),
+                    &mut renderer,
+                );
                 let events = [
                     iced::Event::Mouse(mouse::Event::CursorMoved {
                         position: Point::new(x as f32, ROW_HEIGHT / 2.0),

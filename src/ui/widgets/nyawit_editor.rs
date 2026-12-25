@@ -1424,13 +1424,11 @@ mod tests {
         use iced_runtime::user_interface::{Cache, UserInterface};
 
         let mut editor = NyawitEditor::new("{}", "json", false);
-        let mut renderer = iced::futures::executor::block_on(
-            <iced::Renderer as Headless>::new(
-                crate::ui::theme::UI_FONT,
-                Pixels(16.0),
-                Some("tiny-skia"),
-            ),
-        )
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
         .expect("software renderer");
         let theme = crate::ui::theme::Palette::iced_theme_for(0);
         let style = Style {

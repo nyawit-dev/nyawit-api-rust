@@ -274,7 +274,9 @@ fn compare_table<'a>(
                     ..Default::default()
                 }
             })
-            .on_press(Message::Sidebar(SidebarMsg::EnvironmentCompareFilterChanged(target)))
+            .on_press(Message::Sidebar(
+                SidebarMsg::EnvironmentCompareFilterChanged(target),
+            ))
             .into()
         };
         row![
@@ -350,7 +352,12 @@ fn compare_table<'a>(
                 .padding([SPACE_MD, SPACE_MD]),
         );
     }
-    let copy_btn = move |arrow: &'static str, from_id: String, to_id: String, key: String, tip: String| -> Element<'a, Message> {
+    let copy_btn = move |arrow: &'static str,
+                         from_id: String,
+                         to_id: String,
+                         key: String,
+                         tip: String|
+          -> Element<'a, Message> {
         tooltip(
             t,
             iced::widget::button(
@@ -520,7 +527,8 @@ fn compare_table<'a>(
         let content_h = total as f32 * TABLE_ROW_STRIDE;
         let top = scroll_y.min((content_h - viewport).max(0.0)).max(0.0);
         let first_idx = (top / TABLE_ROW_STRIDE - TABLE_OVERSCAN).max(0.0) as usize;
-        let last_idx = (((top + viewport) / TABLE_ROW_STRIDE).ceil() + TABLE_OVERSCAN).max(0.0) as usize;
+        let last_idx =
+            (((top + viewport) / TABLE_ROW_STRIDE).ceil() + TABLE_OVERSCAN).max(0.0) as usize;
         let near = first_idx / TABLE_BLOCK..last_idx.min(total).div_ceil(TABLE_BLOCK);
         let mut vlist = column![make_header()];
         let _ = (&first_id, &first_name, &second_id, &second_name);
@@ -877,7 +885,8 @@ fn table<'a>(
         let content_h = total as f32 * TABLE_ROW_STRIDE;
         let top = scroll_y.min((content_h - viewport).max(0.0)).max(0.0);
         let first_idx = (top / TABLE_ROW_STRIDE - TABLE_OVERSCAN).max(0.0) as usize;
-        let last_idx = (((top + viewport) / TABLE_ROW_STRIDE).ceil() + TABLE_OVERSCAN).max(0.0) as usize;
+        let last_idx =
+            (((top + viewport) / TABLE_ROW_STRIDE).ceil() + TABLE_OVERSCAN).max(0.0) as usize;
         let near = first_idx / TABLE_BLOCK..last_idx.min(total).div_ceil(TABLE_BLOCK);
         let header_row = container(
             row![

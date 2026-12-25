@@ -391,7 +391,8 @@ fn tab_view<'a>(
     // Bruno/Postman tab context menu on right-click; the popover
     // wrapper is always in the tree so opening it never changes the
     // tab's widget shape.
-    let panel = menu_open.then(|| menu::scrollable_panel(t, tab_actions(t, tab, has_closed), 260.0));
+    let panel =
+        menu_open.then(|| menu::scrollable_panel(t, tab_actions(t, tab, has_closed), 260.0));
     menu::popover(
         mouse_area(card)
             .on_press(Message::Request(RequestMsg::SwitchTab(index)))

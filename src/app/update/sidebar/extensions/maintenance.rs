@@ -115,8 +115,7 @@ pub(super) fn start_maintenance(
         .source
         .store_id()
         .and_then(|sid| state.extension_ui.catalogs.get(sid))
-        .map(|c| c.revoked_keys().to_vec())
-        .unwrap_or_default();
+        .map_or_default(|c| c.revoked_keys().to_vec());
     iced::Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
@@ -382,4 +381,3 @@ pub(super) fn auto_update_catalog_ready(
     }
     iced::Task::batch(tasks)
 }
-

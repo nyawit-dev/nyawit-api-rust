@@ -1206,7 +1206,10 @@ entry = "auth.wasm"
         resp.headers.get("X-Comp-Key").map(String::as_str),
         Some("pub-key-42")
     );
-    assert!(!resp.headers.contains_key("X-Comp-Url"), "redacted URL echo dropped");
+    assert!(
+        !resp.headers.contains_key("X-Comp-Url"),
+        "redacted URL echo dropped"
+    );
 
     // Exporter on both contracts: the guest echoes its input, so
     // the output proves exactly what crossed to the guest.
@@ -1252,7 +1255,9 @@ entry = "exporter.wasm"
         assert!(out.contains("application/json"), "api {api}: {out}");
         // Not collection JSON at all: refused, never handed raw.
         assert!(
-            exporter.export_collection("not json supersecret", &["supersecret"]).is_err(),
+            exporter
+                .export_collection("not json supersecret", &["supersecret"])
+                .is_err(),
             "api {api}: invalid JSON must fail closed"
         );
     }

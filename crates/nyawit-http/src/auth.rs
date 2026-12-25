@@ -18,7 +18,7 @@ pub(crate) fn auth_header(
     }
 }
 
-/// Resolve auth headers (including pre-request signing schemes like AWS SigV4,
+/// Resolve auth headers (including pre-request signing schemes like AWS `SigV4`,
 /// OAuth 1.0 header placement, and NTLM Type 1, plus Bearer/Basic/ApiKey/Cookie/
 /// JWT/OAuth2) for a WebSocket or SSE handshake URL. Non-HTTP schemes (`ws://`,
 /// `wss://`, `sse://`, `sses://`) are mapped to `http://`/`https://` while
@@ -52,11 +52,11 @@ pub fn handshake_auth_headers(
     } else {
         raw_url.to_owned()
     };
-    let parsed = match reqwest::Url::parse(&http_url) {
-        Ok(url) => url,
-        Err(_) => return Ok(out),
+    let Ok(parsed) = reqwest::Url::parse(&http_url) else {
+        return Ok(out);
     };
-    let http_method = reqwest::Method::from_bytes(method.as_bytes()).unwrap_or(reqwest::Method::GET);
+    let http_method =
+        reqwest::Method::from_bytes(method.as_bytes()).unwrap_or(reqwest::Method::GET);
     let mut req = reqwest::Request::new(http_method, parsed);
     for (k, v) in user_headers {
         if let (Ok(name), Ok(val)) = (
@@ -579,14 +579,32 @@ mod tests {
         let mut bearer_req = SavedRequest::new_in("c".to_owned(), "r".to_owned());
         bearer_req.auth_type = AuthType::Bearer;
         bearer_req.bearer_token = "tok".to_owned();
-        let out = handshake_auth_headers("GET", "wss://example.com/ws", &[], &bearer_req.resolve(None).auth).unwrap();
-        assert!(out.iter().any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v == "Bearer tok"));
+        let out = handshake_auth_headers(
+            "GET",
+            "wss://example.com/ws",
+            &[],
+            &bearer_req.resolve(None).auth,
+        )
+        .unwrap();
+        assert!(
+            out.iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v == "Bearer tok")
+        );
 
         let mut oauth_req = SavedRequest::new_in("c".to_owned(), "r".to_owned());
         oauth_req.auth_type = AuthType::OAuth2;
         oauth_req.oauth_access_token = "oatok".to_owned();
-        let out = handshake_auth_headers("GET", "sse://example.com/events", &[], &oauth_req.resolve(None).auth).unwrap();
-        assert!(out.iter().any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v == "Bearer oatok"));
+        let out = handshake_auth_headers(
+            "GET",
+            "sse://example.com/events",
+            &[],
+            &oauth_req.resolve(None).auth,
+        )
+        .unwrap();
+        assert!(
+            out.iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v == "Bearer oatok")
+        );
 
         let mut aws_req = SavedRequest::new_in("c".to_owned(), "r".to_owned());
         aws_req.auth_type = AuthType::AwsV4;
@@ -594,8 +612,21 @@ mod tests {
         aws_req.aws_secret_access_key = "secret".to_owned();
         aws_req.aws_region = "us-east-1".to_owned();
         aws_req.aws_service = "execute-api".to_owned();
-        let out = handshake_auth_headers("GET", "wss://abc.execute-api.us-east-1.amazonaws.com/dev", &[], &aws_req.resolve(None).auth).unwrap();
-        assert!(out.iter().any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v.starts_with("AWS4-HMAC-SHA256")));
-        assert!(out.iter().any(|(k, _)| k.eq_ignore_ascii_case("x-amz-date")));
+        let out = handshake_auth_headers(
+            "GET",
+            "wss://abc.execute-api.us-east-1.amazonaws.com/dev",
+            &[],
+            &aws_req.resolve(None).auth,
+        )
+        .unwrap();
+        assert!(
+            out.iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("authorization")
+                    && v.starts_with("AWS4-HMAC-SHA256"))
+        );
+        assert!(
+            out.iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("x-amz-date"))
+        );
     }
 }

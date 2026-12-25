@@ -883,7 +883,7 @@ fn redact_collection_value(
                         serde_json::Value::String(text)
                             if !text.is_empty() && !is_placeholder_only(text) =>
                         {
-                            *text = REDACTED.to_owned();
+                            REDACTED.clone_into(text);
                             continue;
                         }
                         serde_json::Value::String(_) => continue,
@@ -1058,7 +1058,8 @@ fn redact_inline_auth_tokens(text: &str) -> String {
             let token_len = out[start..]
                 .bytes()
                 .take_while(|b| {
-                    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+' | b'/' | b'=')
+                    b.is_ascii_alphanumeric()
+                        || matches!(b, b'-' | b'_' | b'.' | b'+' | b'/' | b'=')
                 })
                 .count();
             if token_len >= 8 {
@@ -1375,7 +1376,7 @@ fn looks_like_random_secret(token: &str) -> bool {
         .iter()
         .filter(|&&count| count > 0)
         .map(|&count| {
-            let p = count as f64 / len;
+            let p = f64::from(count) / len;
             -p * p.log2()
         })
         .sum();
@@ -1806,7 +1807,10 @@ mod redact_body_tests {
 
         // Known secret values are scrubbed wherever they occur,
         // even under an innocent field name.
-        let out = redact_body(r#"{"note":"the value is s3cr3t-value ok"}"#, &["s3cr3t-value"]);
+        let out = redact_body(
+            r#"{"note":"the value is s3cr3t-value ok"}"#,
+            &["s3cr3t-value"],
+        );
         assert!(!out.contains("s3cr3t-value"), "{out}");
     }
     #[test]
@@ -1864,7 +1868,6 @@ mod redact_body_tests {
         }
     }
 }
-
 
 #[cfg(test)]
 mod disk_loader_tests {

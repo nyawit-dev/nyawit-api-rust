@@ -97,7 +97,10 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
             async {
                 rfd::AsyncFileDialog::new()
                     .set_title("Select Protobuf schema or descriptor set")
-                    .add_filter("Protobuf schema / descriptor", &["proto", "binpb", "desc", "pb"])
+                    .add_filter(
+                        "Protobuf schema / descriptor",
+                        &["proto", "binpb", "desc", "pb"],
+                    )
                     .pick_file()
                     .await
                     .map(|file| file.path().to_string_lossy().into_owned())

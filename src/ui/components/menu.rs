@@ -3,8 +3,8 @@
 //! shortcut). The app owns which menu is open, so a menu is just state
 //! plus two messages: toggle on the trigger, dismiss from the popover.
 
-use iced::advanced::widget::{Operation, Tree};
 use iced::advanced::renderer::Renderer as _;
+use iced::advanced::widget::{Operation, Tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
 use iced::widget::{Space, Text, button, column, container, row, text};
 use iced::{
@@ -227,7 +227,7 @@ thread_local! {
 fn move_highlight(
     current: Option<usize>,
     count: usize,
-    key: &keyboard::key::Named,
+    key: keyboard::key::Named,
 ) -> Option<Option<usize>> {
     use keyboard::key::Named;
     if count == 0 {
@@ -335,7 +335,7 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for KeyboardMenu<'_, M> {
             && !crate::ui::settings::shortcuts::capture_active()
         {
             if let keyboard::Key::Named(named) = key
-                && let Some(next) = move_highlight(state.highlight, self.items.len(), named)
+                && let Some(next) = move_highlight(state.highlight, self.items.len(), *named)
             {
                 state.highlight = next;
                 shell.capture_event();
@@ -1452,13 +1452,13 @@ mod tests {
     #[test]
     fn arrow_keys_move_the_menu_highlight_and_wrap() {
         use keyboard::key::Named;
-        assert_eq!(move_highlight(None, 3, &Named::ArrowDown), Some(Some(0)));
-        assert_eq!(move_highlight(None, 3, &Named::ArrowUp), Some(Some(2)));
-        assert_eq!(move_highlight(Some(2), 3, &Named::ArrowDown), Some(Some(0)));
-        assert_eq!(move_highlight(Some(0), 3, &Named::ArrowUp), Some(Some(2)));
-        assert_eq!(move_highlight(Some(1), 3, &Named::End), Some(Some(2)));
-        assert_eq!(move_highlight(Some(1), 0, &Named::ArrowDown), None);
-        assert_eq!(move_highlight(Some(1), 3, &Named::Enter), None);
+        assert_eq!(move_highlight(None, 3, Named::ArrowDown), Some(Some(0)));
+        assert_eq!(move_highlight(None, 3, Named::ArrowUp), Some(Some(2)));
+        assert_eq!(move_highlight(Some(2), 3, Named::ArrowDown), Some(Some(0)));
+        assert_eq!(move_highlight(Some(0), 3, Named::ArrowUp), Some(Some(2)));
+        assert_eq!(move_highlight(Some(1), 3, Named::End), Some(Some(2)));
+        assert_eq!(move_highlight(Some(1), 0, Named::ArrowDown), None);
+        assert_eq!(move_highlight(Some(1), 3, Named::Enter), None);
     }
 
     #[test]
@@ -1620,7 +1620,7 @@ mod tests {
     /// Enter. The first item must be picked — in the GUI screenshot
     /// the Export row only looked highlighted because it was the
     /// one row repainted bright while the panel shadow darkened
-    /// the rest (see panel_style).
+    /// the rest (see `panel_style`).
     #[test]
     fn first_down_then_enter_picks_the_first_menu_item() {
         use iced::advanced::renderer::{Headless, Style};
@@ -1655,13 +1655,11 @@ mod tests {
             ]
             .into()
         };
-        let mut renderer = iced::futures::executor::block_on(
-            <iced::Renderer as Headless>::new(
-                crate::ui::theme::UI_FONT,
-                Pixels(16.0),
-                Some("tiny-skia"),
-            ),
-        )
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
         .expect("software renderer");
         let theme = crate::ui::theme::Palette::iced_theme_for(0);
         let style = Style { text_color: t.text };

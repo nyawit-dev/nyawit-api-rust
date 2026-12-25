@@ -348,7 +348,9 @@ impl SseFeed {
     ) -> impl Iterator<Item = (u64, &nyawit_http::sse::SseEvent, &str)> {
         let skip = self.events.len().saturating_sub(n);
         let first = self.pushed - self.events.len() as u64 + skip as u64;
-        (first..).zip(self.events.iter().skip(skip)).map(|(seq, (ev, ts))| (seq, ev, ts.as_str()))
+        (first..)
+            .zip(self.events.iter().skip(skip))
+            .map(|(seq, (ev, ts))| (seq, ev, ts.as_str()))
     }
 }
 
@@ -426,61 +428,6 @@ impl GraphQlOverlay {
     /// The active candidate, when the menu holds one.
     pub fn selected_item(&self) -> Option<&str> {
         self.popup.selected_item().map(|item| item.label.as_str())
-    }
-}
-
-#[cfg(test)]
-mod graphql_overlay_tests {
-    use super::*;
-
-    fn overlay() -> GraphQlOverlay {
-        let mut overlay = GraphQlOverlay::default();
-        overlay.set_completions(
-            vec!["id".into(), "name".into(), "email".into()],
-            iced::Point::new(10.0, 20.0),
-        );
-        overlay
-    }
-
-    #[test]
-    fn menu_shows_candidates_with_the_first_active() {
-        let overlay = overlay();
-        assert!(overlay.is_visible());
-        assert_eq!(overlay.items(), ["id", "name", "email"]);
-        assert_eq!(overlay.selected_index(), 0);
-        assert_eq!(overlay.selected_item(), Some("id"));
-        assert_eq!(overlay.position, Some(iced::Point::new(10.0, 20.0)));
-    }
-
-    #[test]
-    fn navigation_wraps_at_both_ends() {
-        let mut overlay = overlay();
-        overlay.navigate(1);
-        assert_eq!(overlay.selected_item(), Some("name"));
-        overlay.navigate(1);
-        overlay.navigate(1);
-        assert_eq!(overlay.selected_item(), Some("id"), "wraps past the end");
-        overlay.navigate(-1);
-        assert_eq!(overlay.selected_item(), Some("email"), "wraps past the top");
-    }
-
-    #[test]
-    fn click_selects_and_clear_hides() {
-        let mut overlay = overlay();
-        overlay.select(2);
-        assert_eq!(overlay.selected_item(), Some("email"));
-        overlay.clear_completions();
-        assert!(!overlay.is_visible());
-        assert!(overlay.items().is_empty());
-        assert_eq!(overlay.selected_item(), None);
-        assert_eq!(overlay.position, None);
-    }
-
-    #[test]
-    fn grpc_request_editor_starts_as_empty_json_object() {
-        let grpc = GrpcState::default();
-        assert_eq!(grpc.request_editor.content(), "{}");
-        assert_eq!(grpc.request_editor.syntax(), "json");
     }
 }
 
@@ -576,3 +523,57 @@ impl GrpcState {
     }
 }
 
+#[cfg(test)]
+mod graphql_overlay_tests {
+    use super::*;
+
+    fn overlay() -> GraphQlOverlay {
+        let mut overlay = GraphQlOverlay::default();
+        overlay.set_completions(
+            vec!["id".into(), "name".into(), "email".into()],
+            iced::Point::new(10.0, 20.0),
+        );
+        overlay
+    }
+
+    #[test]
+    fn menu_shows_candidates_with_the_first_active() {
+        let overlay = overlay();
+        assert!(overlay.is_visible());
+        assert_eq!(overlay.items(), ["id", "name", "email"]);
+        assert_eq!(overlay.selected_index(), 0);
+        assert_eq!(overlay.selected_item(), Some("id"));
+        assert_eq!(overlay.position, Some(iced::Point::new(10.0, 20.0)));
+    }
+
+    #[test]
+    fn navigation_wraps_at_both_ends() {
+        let mut overlay = overlay();
+        overlay.navigate(1);
+        assert_eq!(overlay.selected_item(), Some("name"));
+        overlay.navigate(1);
+        overlay.navigate(1);
+        assert_eq!(overlay.selected_item(), Some("id"), "wraps past the end");
+        overlay.navigate(-1);
+        assert_eq!(overlay.selected_item(), Some("email"), "wraps past the top");
+    }
+
+    #[test]
+    fn click_selects_and_clear_hides() {
+        let mut overlay = overlay();
+        overlay.select(2);
+        assert_eq!(overlay.selected_item(), Some("email"));
+        overlay.clear_completions();
+        assert!(!overlay.is_visible());
+        assert!(overlay.items().is_empty());
+        assert_eq!(overlay.selected_item(), None);
+        assert_eq!(overlay.position, None);
+    }
+
+    #[test]
+    fn grpc_request_editor_starts_as_empty_json_object() {
+        let grpc = GrpcState::default();
+        assert_eq!(grpc.request_editor.content(), "{}");
+        assert_eq!(grpc.request_editor.syntax(), "json");
+    }
+}

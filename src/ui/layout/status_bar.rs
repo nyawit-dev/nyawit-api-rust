@@ -227,16 +227,16 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
         let frac = (*done).min((*total).max(1)) as f32 / denom;
         let bar_w = 64.0;
         let fill_w = (bar_w * frac).max(if *done > 0 { 2.0 } else { 0.0 });
-        let mini_bar = container(
-            container(Space::new().width(fill_w).height(4.0)).style(move |_| container::Style {
+        let mini_bar = container(container(Space::new().width(fill_w).height(4.0)).style(
+            move |_| container::Style {
                 background: Some(Background::Color(t.accent_fill)),
                 border: iced::Border {
                     radius: 2.0.into(),
                     ..Default::default()
                 },
                 ..Default::default()
-            }),
-        )
+            },
+        ))
         .width(bar_w)
         .height(4.0)
         .style(move |_| container::Style {
@@ -247,35 +247,38 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
             },
             ..Default::default()
         });
-        let cancel_btn = iced::widget::button(
-            text("Cancel").size(TEXT_CAPTION).color(t.error_fill),
-        )
-        .padding([1.0, 6.0])
-        .style(move |_, status| {
-            let hovered = matches!(
-                status,
-                iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
-            );
-            iced::widget::button::Style {
-                background: hovered.then_some(Background::Color(t.error_soft)),
-                text_color: t.error_fill,
-                border: iced::Border {
-                    color: iced::Color {
-                        a: 0.4,
-                        ..t.error_fill
-                    },
-                    width: HAIRLINE,
-                    radius: RADIUS_SM.into(),
-                },
-                ..Default::default()
-            }
-        })
-        .on_press(Message::Workspace(
-            crate::message::WorkspaceMsg::BruMigrationCancelled,
-        ));
-        let mut pill = row![mini_bar, text(label).size(TEXT_CAPTION).font(MONO).color(t.text)]
-            .spacing(SPACE_XS + 2.0)
-            .align_y(Alignment::Center);
+        let cancel_btn =
+            iced::widget::button(text("Cancel").size(TEXT_CAPTION).color(t.error_fill))
+                .padding([1.0, 6.0])
+                .style(move |_, status| {
+                    let hovered = matches!(
+                        status,
+                        iced::widget::button::Status::Hovered
+                            | iced::widget::button::Status::Pressed
+                    );
+                    iced::widget::button::Style {
+                        background: hovered.then_some(Background::Color(t.error_soft)),
+                        text_color: t.error_fill,
+                        border: iced::Border {
+                            color: iced::Color {
+                                a: 0.4,
+                                ..t.error_fill
+                            },
+                            width: HAIRLINE,
+                            radius: RADIUS_SM.into(),
+                        },
+                        ..Default::default()
+                    }
+                })
+                .on_press(Message::Workspace(
+                    crate::message::WorkspaceMsg::BruMigrationCancelled,
+                ));
+        let mut pill = row![
+            mini_bar,
+            text(label).size(TEXT_CAPTION).font(MONO).color(t.text)
+        ]
+        .spacing(SPACE_XS + 2.0)
+        .align_y(Alignment::Center);
         if !current.is_empty() {
             pill = pill.push(
                 text(current.clone())
@@ -655,13 +658,14 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
         use crate::app::{InstallStage, UpdateState};
         use crate::ui::components::Surface;
         use crate::ui::components::button::{Size, Variant, button_on};
-        let format_mb = |bytes: u64| format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0));
-        let (line, action, progress, release_url): (
+        type UpdateLine<'a> = (
             String,
-            Option<(&str, UpdateMsg)>,
+            Option<(&'a str, UpdateMsg)>,
             Option<f32>,
             Option<String>,
-        ) = match &state.update {
+        );
+        let format_mb = |bytes: u64| format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0));
+        let (line, action, progress, release_url): UpdateLine<'_> = match &state.update {
             UpdateState::Idle => (
                 match &state.chrome.update_check_error {
                     Some(err) => format!("Update check failed: {err}"),
@@ -678,10 +682,7 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
                 None,
             ),
             UpdateState::Available(info) => {
-                let size_note = info
-                    .size
-                    .map(|b| format!(" ({})", format_mb(b)))
-                    .unwrap_or_default();
+                let size_note = info.size.map_or_default(|b| format!(" ({})", format_mb(b)));
                 (
                     format!("Nyawit API {} is available{size_note}.", info.version),
                     Some(("Download & install", UpdateMsg::Install)),
@@ -718,12 +719,7 @@ pub(super) fn version_panel<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'
                     Some(1.0),
                     None,
                 ),
-                InstallStage::Replacing => (
-                    "Installing update…".to_owned(),
-                    None,
-                    Some(1.0),
-                    None,
-                ),
+                InstallStage::Replacing => ("Installing update…".to_owned(), None, Some(1.0), None),
             },
             UpdateState::Ready(version) => (
                 crate::i18n::tr_format(
@@ -910,8 +906,14 @@ pub(super) fn notifications_panel<'a>(
                     .size(TEXT_SM)
                     .color(t.status.error)
                     .wrapping(iced_core::text::Wrapping::WordOrGlyph),
-                button_on(t, Surface::Raised, "Retry", Variant::Secondary, Size::Compact)
-                    .on_press(Message::App(AppMsg::RefreshNotifications)),
+                button_on(
+                    t,
+                    Surface::Raised,
+                    "Retry",
+                    Variant::Secondary,
+                    Size::Compact
+                )
+                .on_press(Message::App(AppMsg::RefreshNotifications)),
             ]
             .spacing(SPACE_XS),
         );

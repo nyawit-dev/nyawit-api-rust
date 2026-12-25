@@ -154,11 +154,10 @@ fn workspace_row(
     .spacing(1.0)
     .width(Length::Fill);
     if workspace.dir.is_absolute() {
-        let folder = workspace
-            .dir
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| workspace.dir.display().to_string());
+        let folder = workspace.dir.file_name().map_or_else(
+            || workspace.dir.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
         name_col = name_col.push(
             text(folder)
                 .size(TEXT_CAPTION)

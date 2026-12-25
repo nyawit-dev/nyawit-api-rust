@@ -918,10 +918,9 @@ fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Op
         Some(Message::Layout(crate::message::LayoutMsg::ZoomOut))
     } else if bound("zoom_reset") {
         Some(Message::Layout(crate::message::LayoutMsg::ZoomReset))
-    } else if let Some(index) = shortcuts::switch_tab_index(&key, modifiers) {
-        Some(Message::Request(RequestMsg::SwitchTab(index)))
     } else {
-        None
+        shortcuts::switch_tab_index(&key, modifiers)
+            .map(|index| Message::Request(RequestMsg::SwitchTab(index)))
     }
 }
 

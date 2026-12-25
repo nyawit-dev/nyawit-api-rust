@@ -1150,6 +1150,7 @@ pub fn migrate_legacy_bru(
 /// Same as [`migrate_legacy_bru`], but honours `cancel` before reading and
 /// before writing any files to disk so cancelling never leaves a folder
 /// half-migrated.
+#[allow(clippy::too_many_lines)] // one cancellable migration pass, read then write
 pub fn migrate_legacy_bru_cancellable(
     root: &Path,
     cancel: &std::sync::atomic::AtomicBool,

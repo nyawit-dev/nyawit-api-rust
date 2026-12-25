@@ -542,12 +542,14 @@ mod dirty_tests {
                 "panel switch must not rebuild tree rows"
             );
         }
-        assert!(!affects_tree(&Message::Settings(SettingsMsg::PageSelected(
-            crate::ui::settings::Page::General
-        ))));
+        assert!(!affects_tree(&Message::Settings(
+            SettingsMsg::PageSelected(crate::ui::settings::Page::General)
+        )));
         assert!(!affects_tree(&Message::Settings(SettingsMsg::Closed)));
         // Theme/icon changes can change row icons: still rebuild.
-        assert!(affects_tree(&Message::Settings(SettingsMsg::ThemeChanged(1))));
+        assert!(affects_tree(&Message::Settings(SettingsMsg::ThemeChanged(
+            1
+        ))));
         assert!(affects_tree(&Message::Settings(
             SettingsMsg::ExtensionIconsSelected(None)
         )));
@@ -737,9 +739,9 @@ mod dirty_tests {
         assert!(marks_session_dirty(&Message::Grpc(
             GrpcMsg::ServiceSelected("greet.v1.Greeter".into())
         )));
-        assert!(marks_session_dirty(&Message::Grpc(GrpcMsg::MethodSelected(
-            "SayHello".into()
-        ))));
+        assert!(marks_session_dirty(&Message::Grpc(
+            GrpcMsg::MethodSelected("SayHello".into())
+        )));
         assert!(marks_session_dirty(&Message::Grpc(
             GrpcMsg::SchemaPathChanged("greet.proto".into())
         )));
@@ -755,9 +757,9 @@ mod dirty_tests {
         // Feed traffic and connection state still never dirty.
         assert!(!marks_session_dirty(&Message::Sse(SseMsg::Connect)));
         assert!(!marks_session_dirty(&Message::Grpc(GrpcMsg::Call)));
-        assert!(!marks_session_dirty(&Message::Grpc(GrpcMsg::RequestEdited(
-            EditorMessage::Release,
-        ))));
+        assert!(!marks_session_dirty(&Message::Grpc(
+            GrpcMsg::RequestEdited(EditorMessage::Release,)
+        )));
     }
 
     #[test]
@@ -1302,14 +1304,8 @@ mod notification_tests {
         assert!(state.sidebar.create_collection.is_none());
 
         // Environment Compare picker opens and closes.
-        let _ = update(
-            &mut state,
-            Message::Sidebar(SidebarMsg::EnvironmentCreated),
-        );
-        let _ = update(
-            &mut state,
-            Message::Sidebar(SidebarMsg::EnvironmentCreated),
-        );
+        let _ = update(&mut state, Message::Sidebar(SidebarMsg::EnvironmentCreated));
+        let _ = update(&mut state, Message::Sidebar(SidebarMsg::EnvironmentCreated));
         assert!(state.environments.len() >= 2);
         let first_id = state.environments[0].id.clone();
         let _ = update(

@@ -71,7 +71,9 @@ pub fn save_cache(data_dir: &Path, items: &[Notification]) {
 /// Fetch announcements from the static `notifications.json` feed on GitHub
 /// (`master` branch, no API rate limit). Falls back to recent non-draft
 /// GitHub Releases if the feed file is unavailable or returns no entries.
-pub async fn fetch_github_notifications(current: &'static str) -> Result<Vec<Notification>, String> {
+pub async fn fetch_github_notifications(
+    current: &'static str,
+) -> Result<Vec<Notification>, String> {
     let raw_client = reqwest::Client::builder()
         .user_agent(format!("nyawit/{current}"))
         .timeout(std::time::Duration::from_secs(12))
@@ -125,8 +127,7 @@ pub fn parse_notifications_feed(json: &str) -> Result<Vec<Notification>, String>
             kind: e
                 .kind
                 .as_deref()
-                .map(NotificationKind::parse_loose)
-                .unwrap_or(NotificationKind::Info),
+                .map_or(NotificationKind::Info, NotificationKind::parse_loose),
             title: e.title.trim().to_owned(),
             body: e.body.trim().to_owned(),
             published_at: e

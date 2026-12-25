@@ -239,7 +239,11 @@ impl CreateCollectionDialog {
             .trim_matches(['.', ' '])
             .to_owned();
         // Avoid Windows reserved device names so collection creation never fails on disk.
-        let stem = cleaned.split('.').next().unwrap_or(&cleaned).to_ascii_uppercase();
+        let stem = cleaned
+            .split('.')
+            .next()
+            .unwrap_or(&cleaned)
+            .to_ascii_uppercase();
         if matches!(
             stem.as_str(),
             "CON"

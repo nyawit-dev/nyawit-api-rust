@@ -4,8 +4,8 @@ use iced::Task;
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::model::{Auth, Request};
 use nyawit_core::run::{Runner, SendOptions};
-pub(crate) use nyawit_core::secrets::auth_secret_values;
 use nyawit_core::script::prepare_scoped;
+pub(crate) use nyawit_core::secrets::auth_secret_values;
 use nyawit_core::store::{Change, WorkspaceStore};
 use nyawit_core::template::unresolved_tokens;
 
@@ -424,7 +424,9 @@ pub(crate) fn resolve_dynamic_var_extensions(
     active: &[(String, Vec<nyawit_extensions::Permission>)],
     model: &mut Request,
     scoped_env: Option<&AppEnvironment>,
-    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
+    ext_settings: Option<
+        &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    >,
 ) -> Result<(), String> {
     if !model_has_dynamic_token(model) {
         return Ok(());
@@ -522,17 +524,20 @@ pub(crate) fn apply_transform_request_extensions(
     active: &[(String, Vec<nyawit_extensions::Permission>)],
     model: &mut Request,
     scoped_env: Option<&AppEnvironment>,
-    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
+    ext_settings: Option<
+        &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    >,
 ) -> Result<(), String> {
     if active.is_empty() {
         return Ok(());
     }
     for (id, granted) in active {
-        let ext = nyawit_extensions::load_transform_from_dir(extensions_dir, id, granted)
-            .map_err(|e| {
+        let ext = nyawit_extensions::load_transform_from_dir(extensions_dir, id, granted).map_err(
+            |e| {
                 nyawit_extensions::record_extension_failure(id, &e.to_string());
                 format!("Transform extension {id} failed to load ({e}); nothing was sent")
-            })?;
+            },
+        )?;
         let resolved = model.resolve(scoped_env);
         let (mut secret_values, credential_names) = auth_secret_values(&resolved.auth);
         secret_values.extend(env_secret_values(scoped_env));
@@ -557,10 +562,12 @@ pub(crate) fn apply_transform_request_extensions(
         };
         let mut vars = guest_variables(scoped_env);
         inject_extension_settings(&mut vars, ext_settings.and_then(|m| m.get(id)));
-        let out = ext.transform_request(&req, &vars, &secret_refs).map_err(|e| {
-            nyawit_extensions::record_extension_failure(id, &e.to_string());
-            format!("Transform extension {id} failed ({e}); nothing was sent")
-        })?;
+        let out = ext
+            .transform_request(&req, &vars, &secret_refs)
+            .map_err(|e| {
+                nyawit_extensions::record_extension_failure(id, &e.to_string());
+                format!("Transform extension {id} failed ({e}); nothing was sent")
+            })?;
         nyawit_extensions::record_extension_success(id);
         merge_guest_headers(model, &headers, out.headers)?;
     }
@@ -593,8 +600,16 @@ pub(crate) fn apply_transform_and_validate_response_with_settings(
     mut response: nyawit_extensions::HttpResponse,
     scoped_env: Option<&AppEnvironment>,
     auth_secrets: &[String],
-    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
-) -> Result<(nyawit_extensions::HttpResponse, Vec<nyawit_extensions::AssertionResult>), String> {
+    ext_settings: Option<
+        &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    >,
+) -> Result<
+    (
+        nyawit_extensions::HttpResponse,
+        Vec<nyawit_extensions::AssertionResult>,
+    ),
+    String,
+> {
     if active.is_empty() {
         return Ok((response, Vec::new()));
     }
@@ -643,7 +658,9 @@ pub(crate) fn try_send_custom_protocol(
     active: &[(String, Vec<nyawit_extensions::Permission>)],
     request: &nyawit_extensions::ProtocolRequest,
     secret_values: &[&str],
-    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
+    ext_settings: Option<
+        &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    >,
 ) -> Option<Result<nyawit_extensions::HttpResponse, String>> {
     if matches!(
         request.scheme.to_ascii_lowercase().as_str(),
@@ -679,7 +696,9 @@ pub(crate) fn apply_auth_extensions_with_settings(
     active: &[(String, Vec<nyawit_extensions::Permission>)],
     model: &mut Request,
     scoped_env: Option<&AppEnvironment>,
-    ext_settings: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
+    ext_settings: Option<
+        &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    >,
 ) -> Result<(), String> {
     for (id, granted) in active {
         let extension =
@@ -703,7 +722,9 @@ pub(crate) fn apply_auth_extensions_with_settings(
         if let Some(settings) = ext_settings.and_then(|m| m.get(id)) {
             for (k, v) in settings {
                 if !nyawit_core::secrets::is_credential_name(k) {
-                    merged_env.variables.insert(format!("setting.{k}"), v.clone());
+                    merged_env
+                        .variables
+                        .insert(format!("setting.{k}"), v.clone());
                 }
             }
         }
@@ -712,12 +733,9 @@ pub(crate) fn apply_auth_extensions_with_settings(
         } else {
             None
         };
-        if let Err(err) = sign_model_with_loaded_auth(
-            id,
-            &LoadedAuth::Disk(extension),
-            model,
-            env_ref,
-        ) {
+        if let Err(err) =
+            sign_model_with_loaded_auth(id, &LoadedAuth::Disk(extension), model, env_ref)
+        {
             nyawit_extensions::record_extension_failure(id, &err);
             return Err(err);
         }
@@ -813,7 +831,12 @@ fn apply_example_auth(
     .map_err(|error| {
         format!("Example Auth extension failed to load ({error}); nothing was sent")
     })?;
-    sign_model_with_loaded_auth(nyawit_extensions::EXAMPLE_AUTH_ID, &extension, model, scoped_env)
+    sign_model_with_loaded_auth(
+        nyawit_extensions::EXAMPLE_AUTH_ID,
+        &extension,
+        model,
+        scoped_env,
+    )
 }
 
 /// Merge what the guest set into the model. Echoes of headers that
@@ -1247,13 +1270,10 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
             healthy,
         );
     }
-    let request_key = state
-        .tabs
-        .active_tab()
-        .saved_as
-        .as_ref()
-        .map(|(_, req_id)| req_id.clone())
-        .unwrap_or_else(|| state.tabs.active_tab().id.clone());
+    let request_key = state.tabs.active_tab().saved_as.as_ref().map_or_else(
+        || state.tabs.active_tab().id.clone(),
+        |(_, req_id)| req_id.clone(),
+    );
     let auth_override = state.extension_ui.request_auth_override.get(&request_key);
     let active_auth: Vec<_> = match auth_override.map(String::as_str) {
         Some("none") => Vec::new(),
@@ -1340,8 +1360,9 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
             .broken_capability_extensions(nyawit_extensions::ExtensionKind::Protocol)
             .into_iter()
             .next()
-            .map(|(id, reason)| format!(" Protocol extension {id} is enabled but cannot run ({reason})."))
-            .unwrap_or_default();
+            .map_or_default(|(id, reason)| {
+                format!(" Protocol extension {id} is enabled but cannot run ({reason}).")
+            });
         fail_before_sending(
             state,
             format!(
@@ -1369,9 +1390,7 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
                 .map(|(k, v)| (k.to_owned(), v.to_owned()))
                 .collect(),
             body: match &resolved.body {
-                nyawit_core::domain::resolved::ResolvedBody::Raw { text, .. } => {
-                    Some(text.clone())
-                }
+                nyawit_core::domain::resolved::ResolvedBody::Raw { text, .. } => Some(text.clone()),
                 nyawit_core::domain::resolved::ResolvedBody::GraphQl { query, .. } => {
                     Some(query.clone())
                 }
@@ -2817,8 +2836,7 @@ mod tests {
             .expect("register");
         // No payload folder: enabled but corrupt, so the send
         // path must see it as broken, never silently unsigned.
-        let broken =
-            state.broken_capability_extensions(nyawit_extensions::ExtensionKind::Auth);
+        let broken = state.broken_capability_extensions(nyawit_extensions::ExtensionKind::Auth);
         assert_eq!(broken.len(), 1, "{broken:?}");
         assert_eq!(broken[0].0, "dev.contoh.auth");
         assert!(state.active_auth_extensions().is_empty());

@@ -978,7 +978,11 @@ fn current_name<'a>(state: &'a AppState, target: &RenameTarget) -> Option<&'a st
             .iter()
             .find(|c| &c.id == id)
             .map(|c| c.name.as_str()),
-        RenameTarget::Group { id } => state.groups.iter().find(|g| &g.id == id).map(|g| g.label()),
+        RenameTarget::Group { id } => state
+            .groups
+            .iter()
+            .find(|g| &g.id == id)
+            .map(nyawit_core::domain::group::Group::label),
         RenameTarget::Request { id, .. } => {
             find_request(&state.requests, id).map(|r| r.name.as_str())
         }

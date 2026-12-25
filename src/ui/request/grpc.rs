@@ -197,23 +197,32 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     let mut meta_bar = row![].spacing(10).align_y(Alignment::Center);
     if let Some(status) = &grpc.last_status {
         let ok = status.starts_with('0');
-        let color = if ok { tokens.status.success } else { tokens.error_fill };
+        let color = if ok {
+            tokens.status.success
+        } else {
+            tokens.error_fill
+        };
         meta_bar = meta_bar.push(
-            container(text(status.clone()).size(TEXT_CAPTION).font(MONO).color(color))
-                .padding([2, 8])
-                .style(move |_| container::Style {
-                    background: Some(iced::Background::Color(if ok {
-                        iced::Color { a: 0.14, ..color }
-                    } else {
-                        tokens.error_soft
-                    })),
-                    border: iced::Border {
-                        color: iced::Color { a: 0.4, ..color },
-                        width: 1.0,
-                        radius: 999.0.into(),
-                    },
-                    ..Default::default()
-                }),
+            container(
+                text(status.clone())
+                    .size(TEXT_CAPTION)
+                    .font(MONO)
+                    .color(color),
+            )
+            .padding([2, 8])
+            .style(move |_| container::Style {
+                background: Some(iced::Background::Color(if ok {
+                    iced::Color { a: 0.14, ..color }
+                } else {
+                    tokens.error_soft
+                })),
+                border: iced::Border {
+                    color: iced::Color { a: 0.4, ..color },
+                    width: 1.0,
+                    radius: 999.0.into(),
+                },
+                ..Default::default()
+            }),
         );
     }
     if let Some(ms) = grpc.last_duration_ms {
@@ -243,78 +252,86 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
         || grpc.last_duration_ms.is_some()
         || !grpc.last_metadata.is_empty();
 
-    let response_body: Element<Message> = if grpc.response_json.is_empty() && grpc.last_metadata.is_empty() {
-        container(
-            text("No response yet — Discover, pick a method, then Call.")
-                .size(TEXT_SM)
-                .color(Palette::text_subtle()),
-        )
-        .center_x(Length::Fill)
-        .center_y(Length::Fill)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
-    } else {
-        let mut resp_col = column![].spacing(8);
-        if has_meta {
-            resp_col = resp_col
-                .push(container(meta_bar).padding([6, 12]))
-                .push(hairline(tokens));
-        }
-        if !grpc.response_json.is_empty() {
-            let pretty = pretty_json(&grpc.response_json);
-            let head = nyawit_core::text::head_capped(&pretty, RESPONSE_PREVIEW_BYTES);
-            let shown = if head.len() < pretty.len() {
-                format!(
-                    "{head}\n… ({} total, showing a preview)",
-                    nyawit_core::text::human_size(pretty.len())
-                )
-            } else {
-                head.to_owned()
-            };
-            resp_col = resp_col.push(
-                container(
-                    text(shown)
-                        .size(TEXT_MD)
-                        .font(MONO)
-                        .color(Palette::text())
-                        .width(Length::Fill),
-                )
-                .padding([4, 12]),
-            );
-        }
-        if !grpc.last_metadata.is_empty() {
-            let mut meta_rows = column![
-                text("Response Metadata")
-                    .size(TEXT_CAPTION)
-                    .color(tokens.text_muted),
-            ]
-            .spacing(2);
-            for (k, v) in &grpc.last_metadata {
-                meta_rows = meta_rows.push(
-                    row![
-                        text(k.clone()).size(TEXT_CAPTION).font(MONO).color(tokens.accent_text),
-                        text(": ").size(TEXT_CAPTION).color(tokens.text_subtle),
-                        text(v.clone()).size(TEXT_CAPTION).font(MONO).color(tokens.text),
-                    ]
-                    .spacing(2),
-                );
-            }
-            resp_col = resp_col
-                .push(hairline(tokens))
-                .push(container(meta_rows).padding([6, 12]));
-        }
-        crate::ui::components::scroll::vertical(tokens, resp_col)
+    let response_body: Element<Message> =
+        if grpc.response_json.is_empty() && grpc.last_metadata.is_empty() {
+            container(
+                text("No response yet — Discover, pick a method, then Call.")
+                    .size(TEXT_SM)
+                    .color(Palette::text_subtle()),
+            )
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .width(Length::Fill)
             .height(Length::Fill)
             .into()
-    };
+        } else {
+            let mut resp_col = column![].spacing(8);
+            if has_meta {
+                resp_col = resp_col
+                    .push(container(meta_bar).padding([6, 12]))
+                    .push(hairline(tokens));
+            }
+            if !grpc.response_json.is_empty() {
+                let pretty = pretty_json(&grpc.response_json);
+                let head = nyawit_core::text::head_capped(&pretty, RESPONSE_PREVIEW_BYTES);
+                let shown = if head.len() < pretty.len() {
+                    format!(
+                        "{head}\n… ({} total, showing a preview)",
+                        nyawit_core::text::human_size(pretty.len())
+                    )
+                } else {
+                    head.to_owned()
+                };
+                resp_col = resp_col.push(
+                    container(
+                        text(shown)
+                            .size(TEXT_MD)
+                            .font(MONO)
+                            .color(Palette::text())
+                            .width(Length::Fill),
+                    )
+                    .padding([4, 12]),
+                );
+            }
+            if !grpc.last_metadata.is_empty() {
+                let mut meta_rows = column![
+                    text("Response Metadata")
+                        .size(TEXT_CAPTION)
+                        .color(tokens.text_muted),
+                ]
+                .spacing(2);
+                for (k, v) in &grpc.last_metadata {
+                    meta_rows = meta_rows.push(
+                        row![
+                            text(k.clone())
+                                .size(TEXT_CAPTION)
+                                .font(MONO)
+                                .color(tokens.accent_text),
+                            text(": ").size(TEXT_CAPTION).color(tokens.text_subtle),
+                            text(v.clone())
+                                .size(TEXT_CAPTION)
+                                .font(MONO)
+                                .color(tokens.text),
+                        ]
+                        .spacing(2),
+                    );
+                }
+                resp_col = resp_col
+                    .push(hairline(tokens))
+                    .push(container(meta_rows).padding([6, 12]));
+            }
+            crate::ui::components::scroll::vertical(tokens, resp_col)
+                .height(Length::Fill)
+                .into()
+        };
     let copy_response = (!grpc.response_json.is_empty()).then(|| {
         button(tokens, "Copy", Variant::Secondary, Size::Compact).on_press(Message::Request(
             crate::message::RequestMsg::CopyText(pretty_json(&grpc.response_json)),
         ))
     });
-    let response_panel = panel_with_action("Response", copy_response.map(Into::into), response_body)
-        .height(Length::FillPortion(3));
+    let response_panel =
+        panel_with_action("Response", copy_response.map(Into::into), response_body)
+            .height(Length::FillPortion(3));
 
     let schema_row = row![
         text("Local schema")
@@ -352,7 +369,10 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
 }
 
 /// Prominent error banner for gRPC validation and call failures.
-fn error_banner<'a>(tokens: &'static crate::ui::theme::Tokens, message: &str) -> Element<'a, Message> {
+fn error_banner<'a>(
+    tokens: &'static crate::ui::theme::Tokens,
+    message: &str,
+) -> Element<'a, Message> {
     container(
         row![
             crate::ui::icons::alert_triangle()
@@ -418,9 +438,7 @@ fn panel_with_action<'a>(
     }
     container(
         column![
-            container(header)
-                .padding([6, 12])
-                .width(Length::Fill),
+            container(header).padding([6, 12]).width(Length::Fill),
             hairline(tokens),
             container(body.into())
                 .width(Length::Fill)

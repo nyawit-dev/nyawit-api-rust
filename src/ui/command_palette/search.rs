@@ -558,7 +558,13 @@ mod tests {
     fn browsing_with_an_empty_query_keeps_order_and_caps() {
         // The just-opened palette: no ranking work, the first
         // requests in corpus order up to the browsing cap.
-        let names = ["Request 0", "Request 1", "Request 2", "Request 3", "Request 4"];
+        let names = [
+            "Request 0",
+            "Request 1",
+            "Request 2",
+            "Request 3",
+            "Request 4",
+        ];
         let ids = ["r0", "r1", "r2", "r3", "r4"];
         let requests: Vec<RequestItem<'_>> = names
             .iter()

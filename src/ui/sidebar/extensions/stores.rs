@@ -197,14 +197,12 @@ fn store_row<'a>(
         ));
     }
     if confirming {
-        lines = lines.push(
-            pill_tinted(
-                "Confirming removal…".to_owned(),
-                t.error_soft,
-                t.error_fill,
-                None,
-            ),
-        );
+        lines = lines.push(pill_tinted(
+            "Confirming removal…".to_owned(),
+            t.error_soft,
+            t.error_fill,
+            None,
+        ));
     }
     let mut actions: Vec<Element<'a, Message>> = vec![Space::new().width(Length::Fill).into()];
     actions.push(
@@ -231,7 +229,9 @@ fn store_row<'a>(
     container(
         column![
             lines,
-            row(actions).spacing(SPACE_XS + 2.0).align_y(Alignment::Center),
+            row(actions)
+                .spacing(SPACE_XS + 2.0)
+                .align_y(Alignment::Center),
         ]
         .spacing(SPACE_MD),
     )
@@ -248,4 +248,3 @@ fn store_row<'a>(
     })
     .into()
 }
-

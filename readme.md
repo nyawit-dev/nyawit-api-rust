@@ -16,6 +16,15 @@ Nothing you do in it leaves your machine.
 
 ---
 
+## What's new in 0.11.0
+
+0.11.0 is the hardening release: everything found by testing every UI action end to end is fixed, and the extension platform fails closed.
+
+- **No more silent data loss.** Folders, requests inside folders and clones are written to disk the moment they are created — a folder request can no longer report "Saved!" while writing nothing. Unsaved protocol tabs (WebSocket, SSE, gRPC) and expanded tree state survive a restart, even after a forced kill, through session autosave.
+- **Extensions fail closed.** A package can no longer smuggle capabilities beyond what the catalogue entry declared and you approved; install and update dialogs show capabilities, with new ones marked. Secrets are redacted before anything reaches a transform, codegen, exporter or protocol extension, including literal tokens that do not look like credentials. A broken or quarantined auth/transform extension cancels the send instead of silently sending unsigned, Safe Mode disables everything including built-ins, and the open WIT contract (now with real v0.3 support) is documented in detail with no SDK required.
+- **Protocols polished.** WebSocket gained Params/Headers/Auth tabs, timestamps, copy and clear; SSE shows its reconnect count and summary honestly; gRPC shows status, duration and metadata, validates the request JSON live and clears stale results when it becomes invalid.
+- **Every action answers.** Settings gear, command palette (Ctrl+K), notifications, environment dropdown scrolling, keyboard menu navigation, Escape handling, theme switches (exactly one ON), workspace and folder names from their files, `.bru` projects opening without a blocking dialog, and CLI help for every subcommand all work; panels no longer blacken after opening.
+
 ## What's new in 0.10.0
 
 0.10.0 is the extension release: Nyawit API gains a VS Code-style Extensions panel, a registry-backed Marketplace and custom stores, and sandboxed WASM extensions.

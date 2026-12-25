@@ -435,7 +435,9 @@ mod tests {
         assert!(classify_error("invalid peer certificate").starts_with("TLS error:"));
         assert!(classify_error("deadline exceeded").starts_with("Timeout:"));
         assert!(classify_error("reflection is Unimplemented").starts_with("Reflection error:"));
-        assert!(classify_error("Connection refused (os error 111)").starts_with("Connection failed:"));
+        assert!(
+            classify_error("Connection refused (os error 111)").starts_with("Connection failed:")
+        );
         assert_eq!(classify_error("custom app error"), "custom app error");
     }
 

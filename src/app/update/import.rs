@@ -28,19 +28,17 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
             if path.is_dir() {
                 return Task::done(Message::Import(ImportMsg::ProjectFolderPicked(Some(path))));
             }
-            let file_name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string());
+            let file_name = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
             let limit = crate::consts::IMPORT_FILE_LIMIT;
             Task::perform(
                 async move {
                     match crate::services::files::read_capped(&path, limit).await {
-                        Ok(bytes) => {
-                            crate::services::import::import_collection(&String::from_utf8_lossy(
-                                &bytes,
-                            ))
-                        }
+                        Ok(bytes) => crate::services::import::import_collection(
+                            &String::from_utf8_lossy(&bytes),
+                        ),
                         Err(e) => Err(e.describe(&file_name, limit)),
                     }
                 },

@@ -71,10 +71,8 @@ pub(super) fn handle(state: &mut AppState, msg: UpdateMsg) -> Task<Message> {
         }
         UpdateMsg::Progress(event) => match event {
             InstallEvent::Downloading { downloaded, total } => {
-                state.update = UpdateState::Installing(InstallStage::Downloading {
-                    downloaded,
-                    total,
-                });
+                state.update =
+                    UpdateState::Installing(InstallStage::Downloading { downloaded, total });
             }
             InstallEvent::Verifying => {
                 state.update = UpdateState::Installing(InstallStage::Verifying);

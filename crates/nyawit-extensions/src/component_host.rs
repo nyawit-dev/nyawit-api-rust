@@ -453,8 +453,9 @@ struct ComponentHostState {
 
 const MAX_LOG_ENTRIES_PER_EXT: usize = 100;
 
-static EXT_LOGS: LazyLock<Mutex<BTreeMap<String, Vec<(String, String)>>>> =
-    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+type ExtLogs = BTreeMap<String, Vec<(String, String)>>;
+
+static EXT_LOGS: LazyLock<Mutex<ExtLogs>> = LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
 fn push_extension_log(extension_id: &str, level: &str, message: &str) -> String {
     let truncated = if message.len() > MAX_LOG_MESSAGE_BYTES {
@@ -540,7 +541,8 @@ impl dynvar_bindings::nyawit::extensions::host::Host for ComponentHostState {
         };
         if self.logs.len() < 64 {
             let truncated = message.chars().take(MAX_LOG_MESSAGE_BYTES).collect();
-            self.logs.push((format!("{}:{label}", self.extension_id), truncated));
+            self.logs
+                .push((format!("{}:{label}", self.extension_id), truncated));
         }
     }
 }
@@ -553,7 +555,11 @@ impl codegen_bindings::nyawit::extensions::host::Host for ComponentHostState {
         self.variables.get_non_secret(&name).map(str::to_owned)
     }
 
-    fn log(&mut self, level: codegen_bindings::nyawit::extensions::host::LogLevel, message: String) {
+    fn log(
+        &mut self,
+        level: codegen_bindings::nyawit::extensions::host::LogLevel,
+        message: String,
+    ) {
         use codegen_bindings::nyawit::extensions::host::LogLevel;
         let label = match level {
             LogLevel::Trace => "trace",
@@ -564,7 +570,8 @@ impl codegen_bindings::nyawit::extensions::host::Host for ComponentHostState {
         };
         if self.logs.len() < 64 {
             let truncated = message.chars().take(MAX_LOG_MESSAGE_BYTES).collect();
-            self.logs.push((format!("{}:{label}", self.extension_id), truncated));
+            self.logs
+                .push((format!("{}:{label}", self.extension_id), truncated));
         }
     }
 }
@@ -622,33 +629,33 @@ impl ComponentDynamicVarExtension {
         dispatch_component_world!(
             self,
             new_host_state(
-            &self.manifest,
-            variables.clone(),
-            self.manifest.has_permission(Permission::VariablesRead),
-        ),
+                &self.manifest,
+                variables.clone(),
+                self.manifest.has_permission(Permission::VariablesRead),
+            ),
             dynvar_bindings::DynamicVariableExtension,
             v03_dynvar_bindings::DynamicVariableExtension,
             |store, instance, b| {
-        let value = instance
-            .call_resolve_variable(&mut store, name, args)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?
-            .map_err(ExtensionError::Guest)?;
-        if value.len() > MAX_DYNAMIC_VAR_BYTES {
-            return Err(ExtensionError::Guest(format!(
-                "dynamic variable output is {} bytes, over the {MAX_DYNAMIC_VAR_BYTES} byte limit",
-                value.len()
-            )));
-        }
-        // A guest returning a `{{variable}}` placeholder would
-        // have the host substitute a value it was never allowed
-        // to read (a secret above all) into the request wherever
-        // the token sat. Fail closed instead.
-        if value.contains("{{") {
-            return Err(ExtensionError::Guest(
-                "dynamic variable output contains a {{variable}} placeholder".to_owned(),
-            ));
-        }
-        Ok(value)
+                let value = instance
+                    .call_resolve_variable(&mut store, name, args)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?
+                    .map_err(ExtensionError::Guest)?;
+                if value.len() > MAX_DYNAMIC_VAR_BYTES {
+                    return Err(ExtensionError::Guest(format!(
+                        "dynamic variable output is {} bytes, over the {MAX_DYNAMIC_VAR_BYTES} byte limit",
+                        value.len()
+                    )));
+                }
+                // A guest returning a `{{variable}}` placeholder would
+                // have the host substitute a value it was never allowed
+                // to read (a secret above all) into the request wherever
+                // the token sat. Fail closed instead.
+                if value.contains("{{") {
+                    return Err(ExtensionError::Guest(
+                        "dynamic variable output contains a {{variable}} placeholder".to_owned(),
+                    ));
+                }
+                Ok(value)
             }
         )
     }
@@ -684,7 +691,11 @@ impl ComponentCodegenExtension {
         &self.manifest
     }
 
-    pub fn generate_code(&self, request: &CodegenRequest, secret_values: &[&str]) -> Result<String> {
+    pub fn generate_code(
+        &self,
+        request: &CodegenRequest,
+        secret_values: &[&str],
+    ) -> Result<String> {
         let redacted = redact_sign_request(
             &SignRequest {
                 method: request.method.clone(),
@@ -704,31 +715,31 @@ impl ComponentCodegenExtension {
             codegen_bindings::CodegenExtension,
             v03_codegen_bindings::CodegenExtension,
             |store, instance, b| {
-        let wit_req = b::nyawit::extensions::host::CodegenRequest {
-            method: redacted.method,
-            url: redacted.url,
-            headers: redacted
-                .headers
-                .into_iter()
-                .map(|(name, value)| b::nyawit::extensions::host::Header { name, value })
-                .collect(),
-            body,
-        };
-        let code = instance
-            .call_generate_code(&mut store, &wit_req)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?
-            .map_err(ExtensionError::Guest)?;
-        let mut code = code;
-        for secret in secret_values {
-            code = crate::host::scrub_secret(&code, secret);
-        }
-        if code.len() > MAX_CODEGEN_BYTES {
-            return Err(ExtensionError::Guest(format!(
-                "codegen output is {} bytes, over the {MAX_CODEGEN_BYTES} byte limit",
-                code.len()
-            )));
-        }
-        Ok(code)
+                let wit_req = b::nyawit::extensions::host::CodegenRequest {
+                    method: redacted.method,
+                    url: redacted.url,
+                    headers: redacted
+                        .headers
+                        .into_iter()
+                        .map(|(name, value)| b::nyawit::extensions::host::Header { name, value })
+                        .collect(),
+                    body,
+                };
+                let code = instance
+                    .call_generate_code(&mut store, &wit_req)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?
+                    .map_err(ExtensionError::Guest)?;
+                let mut code = code;
+                for secret in secret_values {
+                    code = crate::host::scrub_secret(&code, secret);
+                }
+                if code.len() > MAX_CODEGEN_BYTES {
+                    return Err(ExtensionError::Guest(format!(
+                        "codegen output is {} bytes, over the {MAX_CODEGEN_BYTES} byte limit",
+                        code.len()
+                    )));
+                }
+                Ok(code)
             }
         )
     }
@@ -901,54 +912,53 @@ impl ComponentAuthExtension {
         dispatch_component_world!(
             self,
             ComponentHostState {
-            extension_id: self.manifest.id.clone(),
-            variables: variables.clone(),
-            variables_allowed: self.manifest.has_permission(Permission::VariablesRead),
-            limits: StoreLimitsBuilder::new()
-                .memory_size(MAX_COMPONENT_MEMORY_BYTES)
-                // A Component Model binary instantiates shim/fixup core
-                // instances alongside the guest module itself.
-                .instances(8)
-                .memories(2)
-                .build(),
-            logs: Vec::new(),
-            granted_permissions: Vec::new(),
-            storage_root: None,
-        },
+                extension_id: self.manifest.id.clone(),
+                variables: variables.clone(),
+                variables_allowed: self.manifest.has_permission(Permission::VariablesRead),
+                limits: StoreLimitsBuilder::new()
+                    .memory_size(MAX_COMPONENT_MEMORY_BYTES)
+                    // A Component Model binary instantiates shim/fixup core
+                    // instances alongside the guest module itself.
+                    .instances(8)
+                    .memories(2)
+                    .build(),
+                logs: Vec::new(),
+                granted_permissions: Vec::new(),
+                storage_root: None,
+            },
             bindings::Extension,
             v03_bindings::Extension,
             |store, instance, b| {
+                let wit_request = b::nyawit::extensions::host::SignRequest {
+                    method: redacted.method,
+                    url: redacted.url,
+                    headers: redacted
+                        .headers
+                        .into_iter()
+                        .map(|(name, value)| b::nyawit::extensions::host::Header { name, value })
+                        .collect(),
+                };
+                let wit_result = instance
+                    .call_sign_request(&mut store, &wit_request)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?
+                    .map_err(ExtensionError::Guest)?;
 
-        let wit_request = b::nyawit::extensions::host::SignRequest {
-            method: redacted.method,
-            url: redacted.url,
-            headers: redacted
-                .headers
-                .into_iter()
-                .map(|(name, value)| b::nyawit::extensions::host::Header { name, value })
-                .collect(),
-        };
-        let wit_result = instance
-            .call_sign_request(&mut store, &wit_request)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?
-            .map_err(ExtensionError::Guest)?;
-
-        let mut headers = BTreeMap::new();
-        for header in wit_result.headers {
-            if header.value.contains(REDACTED) {
-                continue;
-            }
-            if headers.contains_key(&header.name) {
-                return Err(ExtensionError::InvalidHeader(format!(
-                    "duplicate header {:?}",
-                    header.name
-                )));
-            }
-            headers.insert(header.name, header.value);
-        }
-        let response = SignResponse { headers };
-        validate_sign_response(&response)?;
-        Ok(response)
+                let mut headers = BTreeMap::new();
+                for header in wit_result.headers {
+                    if header.value.contains(REDACTED) {
+                        continue;
+                    }
+                    if headers.contains_key(&header.name) {
+                        return Err(ExtensionError::InvalidHeader(format!(
+                            "duplicate header {:?}",
+                            header.name
+                        )));
+                    }
+                    headers.insert(header.name, header.value);
+                }
+                let response = SignResponse { headers };
+                validate_sign_response(&response)?;
+                Ok(response)
             }
         )
     }
@@ -1038,6 +1048,7 @@ impl VersionedAuthExtension {
 /// host or the `0.2.x`/`0.3.x` Component Model host based on `manifest.api-version`.
 /// Refuses symlinks at the folder, manifest, or any component of `entry`, and
 /// caches compiled artifacts by `(dir, manifest mtime, wasm mtime, granted)`.
+#[allow(clippy::items_after_statements)] // cache types sit with the cache they describe
 pub fn load_versioned_auth_from_dir(
     extensions_dir: &Path,
     id: &str,
@@ -1119,7 +1130,10 @@ pub fn load_versioned_auth_from_dir(
 
     let mut wasm = Vec::new();
     std::fs::File::open(&walked)
-        .and_then(|file| file.take((MAX_MODULE_BYTES as u64) + 1).read_to_end(&mut wasm))
+        .and_then(|file| {
+            file.take((MAX_MODULE_BYTES as u64) + 1)
+                .read_to_end(&mut wasm)
+        })
         .map_err(|source| ExtensionError::Io {
             path: walked.clone(),
             source,
@@ -1229,39 +1243,36 @@ impl ComponentTransformExtension {
             transform_bindings::TransformExtension,
             v03_transform_bindings::TransformExtension,
             |store, instance, b| {
-        let wit_req = b::nyawit::extensions::host::CodegenRequest {
-            method: redacted.method,
-            url: redacted.url,
-            headers: redacted
-                .headers
-                .into_iter()
-                .map(|(name, value)| b::nyawit::extensions::host::Header {
-                    name,
-                    value,
+                let wit_req = b::nyawit::extensions::host::CodegenRequest {
+                    method: redacted.method,
+                    url: redacted.url,
+                    headers: redacted
+                        .headers
+                        .into_iter()
+                        .map(|(name, value)| b::nyawit::extensions::host::Header { name, value })
+                        .collect(),
+                    body,
+                };
+                let out = instance
+                    .call_transform_request(&mut store, &wit_req)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?
+                    .map_err(ExtensionError::Guest)?;
+                let mut headers = BTreeMap::new();
+                for header in out.headers {
+                    if !header.value.contains(REDACTED) {
+                        headers.insert(header.name, header.value);
+                    }
+                }
+                validate_sign_response(&SignResponse {
+                    headers: headers.clone(),
+                })?;
+                Ok(CodegenRequest {
+                    method: out.method,
+                    url: out.url,
+                    headers,
+                    body: out.body,
+                    credential_names: Vec::new(),
                 })
-                .collect(),
-            body,
-        };
-        let out = instance
-            .call_transform_request(&mut store, &wit_req)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?
-            .map_err(ExtensionError::Guest)?;
-        let mut headers = BTreeMap::new();
-        for header in out.headers {
-            if !header.value.contains(REDACTED) {
-                headers.insert(header.name, header.value);
-            }
-        }
-        validate_sign_response(&SignResponse {
-            headers: headers.clone(),
-        })?;
-        Ok(CodegenRequest {
-            method: out.method,
-            url: out.url,
-            headers,
-            body: out.body,
-            credential_names: Vec::new(),
-        })
             }
         )
     }
@@ -1283,31 +1294,31 @@ impl ComponentTransformExtension {
             transform_bindings::TransformExtension,
             v03_transform_bindings::TransformExtension,
             |store, instance, b| {
-        let wit_res = b::nyawit::extensions::host::HttpResponse {
-            status: redacted.status,
-            headers: redacted
-                .headers
-                .iter()
-                .map(|(name, value)| b::nyawit::extensions::host::Header {
-                    name: name.clone(),
-                    value: value.clone(),
+                let wit_res = b::nyawit::extensions::host::HttpResponse {
+                    status: redacted.status,
+                    headers: redacted
+                        .headers
+                        .iter()
+                        .map(|(name, value)| b::nyawit::extensions::host::Header {
+                            name: name.clone(),
+                            value: value.clone(),
+                        })
+                        .collect(),
+                    body: redacted.body.clone(),
+                };
+                let out = instance
+                    .call_transform_response(&mut store, &wit_res)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?
+                    .map_err(ExtensionError::Guest)?;
+                let mut headers = BTreeMap::new();
+                for header in out.headers {
+                    headers.insert(header.name, header.value);
+                }
+                Ok(HttpResponse {
+                    status: out.status,
+                    headers,
+                    body: out.body,
                 })
-                .collect(),
-            body: redacted.body.clone(),
-        };
-        let out = instance
-            .call_transform_response(&mut store, &wit_res)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?
-            .map_err(ExtensionError::Guest)?;
-        let mut headers = BTreeMap::new();
-        for header in out.headers {
-            headers.insert(header.name, header.value);
-        }
-        Ok(HttpResponse {
-            status: out.status,
-            headers,
-            body: out.body,
-        })
             }
         )
     }
@@ -1329,36 +1340,36 @@ impl ComponentTransformExtension {
             transform_bindings::TransformExtension,
             v03_transform_bindings::TransformExtension,
             |store, instance, b| {
-        let wit_res = b::nyawit::extensions::host::HttpResponse {
-            status: redacted.status,
-            headers: redacted
-                .headers
-                .iter()
-                .map(|(name, value)| b::nyawit::extensions::host::Header {
-                    name: name.clone(),
-                    value: value.clone(),
-                })
-                .collect(),
-            body: redacted.body.clone(),
-        };
-        let out = instance
-            .call_validate(&mut store, &wit_res)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?
-            .map_err(ExtensionError::Guest)?;
-        if out.len() > MAX_ASSERTIONS {
-            return Err(ExtensionError::Guest(format!(
-                "validator returned {} assertions, over the {MAX_ASSERTIONS} limit",
-                out.len()
-            )));
-        }
-        Ok(out
-            .into_iter()
-            .map(|a| AssertionResult {
-                name: a.name,
-                passed: a.passed,
-                message: a.message,
-            })
-            .collect())
+                let wit_res = b::nyawit::extensions::host::HttpResponse {
+                    status: redacted.status,
+                    headers: redacted
+                        .headers
+                        .iter()
+                        .map(|(name, value)| b::nyawit::extensions::host::Header {
+                            name: name.clone(),
+                            value: value.clone(),
+                        })
+                        .collect(),
+                    body: redacted.body.clone(),
+                };
+                let out = instance
+                    .call_validate(&mut store, &wit_res)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?
+                    .map_err(ExtensionError::Guest)?;
+                if out.len() > MAX_ASSERTIONS {
+                    return Err(ExtensionError::Guest(format!(
+                        "validator returned {} assertions, over the {MAX_ASSERTIONS} limit",
+                        out.len()
+                    )));
+                }
+                Ok(out
+                    .into_iter()
+                    .map(|a| AssertionResult {
+                        name: a.name,
+                        passed: a.passed,
+                        message: a.message,
+                    })
+                    .collect())
             }
         )
     }
@@ -1407,17 +1418,17 @@ impl ComponentImporterExtension {
             importer_bindings::ImporterExtension,
             v03_importer_bindings::ImporterExtension,
             |store, instance, b| {
-        let json = instance
-            .call_import_collection(&mut store, bytes, filename)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?
-            .map_err(ExtensionError::Guest)?;
-        if json.len() > MAX_IMPORT_EXPORT_BYTES {
-            return Err(ExtensionError::Guest(format!(
-                "import output is {} bytes, over the {MAX_IMPORT_EXPORT_BYTES} byte limit",
-                json.len()
-            )));
-        }
-        Ok(json)
+                let json = instance
+                    .call_import_collection(&mut store, bytes, filename)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?
+                    .map_err(ExtensionError::Guest)?;
+                if json.len() > MAX_IMPORT_EXPORT_BYTES {
+                    return Err(ExtensionError::Guest(format!(
+                        "import output is {} bytes, over the {MAX_IMPORT_EXPORT_BYTES} byte limit",
+                        json.len()
+                    )));
+                }
+                Ok(json)
             }
         )
     }
@@ -1479,30 +1490,31 @@ impl ComponentExporterExtension {
             exporter_bindings::ExporterExtension,
             v03_exporter_bindings::ExporterExtension,
             |store, instance, b| {
-        let bytes = instance
-            .call_export_collection(&mut store, &redacted)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?
-            .map_err(ExtensionError::Guest)?;
-        if bytes.len() > MAX_IMPORT_EXPORT_BYTES {
-            return Err(ExtensionError::Guest(format!(
-                "export output is {} bytes, over the {MAX_IMPORT_EXPORT_BYTES} byte limit",
-                bytes.len()
-            )));
-        }
-        // The guest only ever saw the redacted form, so a known
-        // secret in its output means it reconstructed one; refuse
-        // the export rather than write it to disk.
-        for secret in secret_values.iter().filter(|secret| !secret.is_empty()) {
-            if bytes
-                .windows(secret.len())
-                .any(|window| window == secret.as_bytes())
-            {
-                return Err(ExtensionError::Guest(
-                    "exporter output contains a secret value; refusing the export".to_owned(),
-                ));
-            }
-        }
-        Ok(bytes)
+                let bytes = instance
+                    .call_export_collection(&mut store, &redacted)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?
+                    .map_err(ExtensionError::Guest)?;
+                if bytes.len() > MAX_IMPORT_EXPORT_BYTES {
+                    return Err(ExtensionError::Guest(format!(
+                        "export output is {} bytes, over the {MAX_IMPORT_EXPORT_BYTES} byte limit",
+                        bytes.len()
+                    )));
+                }
+                // The guest only ever saw the redacted form, so a known
+                // secret in its output means it reconstructed one; refuse
+                // the export rather than write it to disk.
+                for secret in secret_values.iter().filter(|secret| !secret.is_empty()) {
+                    if bytes
+                        .windows(secret.len())
+                        .any(|window| window == secret.as_bytes())
+                    {
+                        return Err(ExtensionError::Guest(
+                            "exporter output contains a secret value; refusing the export"
+                                .to_owned(),
+                        ));
+                    }
+                }
+                Ok(bytes)
             }
         )
     }
@@ -1546,6 +1558,7 @@ pub struct UiTree {
 /// Validate a declarative UI tree: bounds-check `root` and every child index,
 /// cap node count (`MAX_UI_NODES`) and depth (`MAX_UI_DEPTH`), reject cycles,
 /// and accept only known widget kinds.
+#[allow(clippy::items_after_statements)] // walk helper sits after the node checks it follows
 pub fn validate_ui_tree(tree: &UiTree) -> Result<()> {
     if tree.nodes.is_empty() {
         return Err(ExtensionError::Guest("ui tree has no nodes".to_owned()));
@@ -1649,25 +1662,25 @@ impl ComponentIntegrationExtension {
         dispatch_component_world!(
             self,
             new_host_state(
-            &self.manifest,
-            variables.clone(),
-            self.manifest.has_permission(Permission::VariablesRead),
-        ),
+                &self.manifest,
+                variables.clone(),
+                self.manifest.has_permission(Permission::VariablesRead),
+            ),
             integration_bindings::IntegrationExtension,
             v03_integration_bindings::IntegrationExtension,
             |store, instance, b| {
-        let wit_summary = b::nyawit::extensions::host::RunSummary {
-            collection_name: summary.collection_name.clone(),
-            total: summary.total,
-            passed: summary.passed,
-            failed: summary.failed,
-            skipped: summary.skipped,
-            duration_ms: summary.duration_ms,
-        };
-        instance
-            .call_on_run_finished(&mut store, &wit_summary)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?
-            .map_err(ExtensionError::Guest)
+                let wit_summary = b::nyawit::extensions::host::RunSummary {
+                    collection_name: summary.collection_name.clone(),
+                    total: summary.total,
+                    passed: summary.passed,
+                    failed: summary.failed,
+                    skipped: summary.skipped,
+                    duration_ms: summary.duration_ms,
+                };
+                instance
+                    .call_on_run_finished(&mut store, &wit_summary)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?
+                    .map_err(ExtensionError::Guest)
             }
         )
     }
@@ -1713,8 +1726,7 @@ impl ComponentUiExtension {
         wasm: &[u8],
         granted: &[Permission],
     ) -> Result<Self> {
-        let (engine, component) =
-            compile_component(&manifest, wasm, granted, ExtensionKind::Ui)?;
+        let (engine, component) = compile_component(&manifest, wasm, granted, ExtensionKind::Ui)?;
         Ok(Self {
             engine,
             component,
@@ -1739,13 +1751,13 @@ impl ComponentUiExtension {
             ui_bindings::UiExtension,
             v03_ui_bindings::UiExtension,
             |store, instance, b| {
-        let wit_tree = instance
-            .call_render_view(&mut store, view_id)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?
-            .map_err(ExtensionError::Guest)?;
-        let tree = convert_tree!(wit_tree, b);
-        validate_ui_tree(&tree)?;
-        Ok(tree)
+                let wit_tree = instance
+                    .call_render_view(&mut store, view_id)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?
+                    .map_err(ExtensionError::Guest)?;
+                let tree = convert_tree!(wit_tree, b);
+                validate_ui_tree(&tree)?;
+                Ok(tree)
             }
         )
     }
@@ -1761,28 +1773,27 @@ impl ComponentUiExtension {
             ui_bindings::UiExtension,
             v03_ui_bindings::UiExtension,
             |store, instance, b| {
-        let wit_event = b::nyawit::extensions::host::UiEvent {
-            view_id: event.view_id.clone(),
-            action_id: event.action_id.clone(),
-            payload: event.payload.clone(),
-        };
-        let wit_tree = instance
-            .call_on_ui_event(&mut store, &wit_event)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?
-            .map_err(ExtensionError::Guest)?;
-        match wit_tree {
-            Some(raw) => {
-                let tree = convert_tree!(raw, b);
-                validate_ui_tree(&tree)?;
-                Ok(Some(tree))
-            }
-            None => Ok(None),
-        }
+                let wit_event = b::nyawit::extensions::host::UiEvent {
+                    view_id: event.view_id.clone(),
+                    action_id: event.action_id.clone(),
+                    payload: event.payload.clone(),
+                };
+                let wit_tree = instance
+                    .call_on_ui_event(&mut store, &wit_event)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?
+                    .map_err(ExtensionError::Guest)?;
+                match wit_tree {
+                    Some(raw) => {
+                        let tree = convert_tree!(raw, b);
+                        validate_ui_tree(&tree)?;
+                        Ok(Some(tree))
+                    }
+                    None => Ok(None),
+                }
             }
         )
     }
 }
-
 
 /// Request handed to a custom `protocol` extension.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1848,39 +1859,36 @@ impl ComponentProtocolExtension {
         dispatch_component_world!(
             self,
             new_host_state(
-            &self.manifest,
-            variables.clone(),
-            self.manifest.has_permission(Permission::VariablesRead),
-        ),
+                &self.manifest,
+                variables.clone(),
+                self.manifest.has_permission(Permission::VariablesRead),
+            ),
             protocol_bindings::ProtocolExtension,
             v03_protocol_bindings::ProtocolExtension,
             |store, instance, b| {
-        let wit_req = b::nyawit::extensions::host::ProtocolRequest {
-            scheme: redacted.method,
-            url: redacted.url,
-            headers: redacted
-                .headers
-                .into_iter()
-                .map(|(name, value)| b::nyawit::extensions::host::Header {
-                    name,
-                    value,
+                let wit_req = b::nyawit::extensions::host::ProtocolRequest {
+                    scheme: redacted.method,
+                    url: redacted.url,
+                    headers: redacted
+                        .headers
+                        .into_iter()
+                        .map(|(name, value)| b::nyawit::extensions::host::Header { name, value })
+                        .collect(),
+                    body,
+                };
+                let out = instance
+                    .call_send_protocol(&mut store, &wit_req)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?
+                    .map_err(ExtensionError::Guest)?;
+                let mut headers = BTreeMap::new();
+                for header in out.headers {
+                    headers.insert(header.name, header.value);
+                }
+                Ok(HttpResponse {
+                    status: out.status,
+                    headers,
+                    body: out.body,
                 })
-                .collect(),
-            body,
-        };
-        let out = instance
-            .call_send_protocol(&mut store, &wit_req)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?
-            .map_err(ExtensionError::Guest)?;
-        let mut headers = BTreeMap::new();
-        for header in out.headers {
-            headers.insert(header.name, header.value);
-        }
-        Ok(HttpResponse {
-            status: out.status,
-            headers,
-            body: out.body,
-        })
             }
         )
     }
@@ -1923,13 +1931,13 @@ impl ComponentCustomExtension {
             component_bindings::ComponentExtension,
             v03_component_bindings::ComponentExtension,
             |store, instance, b| {
-        let raw = instance
-            .call_render_component(&mut store, component_id, props_json)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?
-            .map_err(ExtensionError::Guest)?;
-        let tree = convert_tree!(raw, b);
-        validate_ui_tree(&tree)?;
-        Ok(tree)
+                let raw = instance
+                    .call_render_component(&mut store, component_id, props_json)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?
+                    .map_err(ExtensionError::Guest)?;
+                let tree = convert_tree!(raw, b);
+                validate_ui_tree(&tree)?;
+                Ok(tree)
             }
         )
     }
@@ -1941,28 +1949,27 @@ impl ComponentCustomExtension {
             component_bindings::ComponentExtension,
             v03_component_bindings::ComponentExtension,
             |store, instance, b| {
-        let wit_event = b::nyawit::extensions::host::UiEvent {
-            view_id: event.view_id.clone(),
-            action_id: event.action_id.clone(),
-            payload: event.payload.clone(),
-        };
-        let raw = instance
-            .call_on_component_event(&mut store, &wit_event)
-            .map_err(|e| ExtensionError::Guest(e.to_string()))?
-            .map_err(ExtensionError::Guest)?;
-        match raw {
-            Some(tree) => {
-                let converted = convert_tree!(tree, b);
-                validate_ui_tree(&converted)?;
-                Ok(Some(converted))
-            }
-            None => Ok(None),
-        }
+                let wit_event = b::nyawit::extensions::host::UiEvent {
+                    view_id: event.view_id.clone(),
+                    action_id: event.action_id.clone(),
+                    payload: event.payload.clone(),
+                };
+                let raw = instance
+                    .call_on_component_event(&mut store, &wit_event)
+                    .map_err(|e| ExtensionError::Guest(e.to_string()))?
+                    .map_err(ExtensionError::Guest)?;
+                match raw {
+                    Some(tree) => {
+                        let converted = convert_tree!(tree, b);
+                        validate_ui_tree(&converted)?;
+                        Ok(Some(converted))
+                    }
+                    None => Ok(None),
+                }
             }
         )
     }
 }
-
 
 /// Isolated per-extension storage root for a component loaded
 /// from `extensions_dir`: the sibling `extension-storage` folder
@@ -1982,7 +1989,8 @@ pub fn load_protocol_from_dir(
     granted: &[Permission],
 ) -> Result<Arc<ComponentProtocolExtension>> {
     let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Protocol)?;
-    let mut extension = ComponentProtocolExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    let mut extension =
+        ComponentProtocolExtension::from_manifest_and_component(manifest, &wasm, granted)?;
     extension.storage_root = storage_root_for(extensions_dir);
     Ok(Arc::new(extension))
 }
@@ -1994,7 +2002,8 @@ pub fn load_component_from_dir(
     granted: &[Permission],
 ) -> Result<Arc<ComponentCustomExtension>> {
     let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Component)?;
-    let mut extension = ComponentCustomExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    let mut extension =
+        ComponentCustomExtension::from_manifest_and_component(manifest, &wasm, granted)?;
     extension.storage_root = storage_root_for(extensions_dir);
     Ok(Arc::new(extension))
 }
@@ -2006,7 +2015,8 @@ pub fn load_integration_from_dir(
     granted: &[Permission],
 ) -> Result<Arc<ComponentIntegrationExtension>> {
     let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Integration)?;
-    let mut extension = ComponentIntegrationExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    let mut extension =
+        ComponentIntegrationExtension::from_manifest_and_component(manifest, &wasm, granted)?;
     extension.storage_root = storage_root_for(extensions_dir);
     Ok(Arc::new(extension))
 }
@@ -2018,7 +2028,8 @@ pub fn load_ui_from_dir(
     granted: &[Permission],
 ) -> Result<Arc<ComponentUiExtension>> {
     let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Ui)?;
-    let mut extension = ComponentUiExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    let mut extension =
+        ComponentUiExtension::from_manifest_and_component(manifest, &wasm, granted)?;
     extension.storage_root = storage_root_for(extensions_dir);
     Ok(Arc::new(extension))
 }
@@ -2030,7 +2041,8 @@ pub fn load_transform_from_dir(
     granted: &[Permission],
 ) -> Result<Arc<ComponentTransformExtension>> {
     let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Transform)?;
-    let mut extension = ComponentTransformExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    let mut extension =
+        ComponentTransformExtension::from_manifest_and_component(manifest, &wasm, granted)?;
     extension.storage_root = storage_root_for(extensions_dir);
     Ok(Arc::new(extension))
 }
@@ -2042,7 +2054,8 @@ pub fn load_importer_from_dir(
     granted: &[Permission],
 ) -> Result<Arc<ComponentImporterExtension>> {
     let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Importer)?;
-    let mut extension = ComponentImporterExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    let mut extension =
+        ComponentImporterExtension::from_manifest_and_component(manifest, &wasm, granted)?;
     extension.storage_root = storage_root_for(extensions_dir);
     Ok(Arc::new(extension))
 }
@@ -2054,7 +2067,8 @@ pub fn load_exporter_from_dir(
     granted: &[Permission],
 ) -> Result<Arc<ComponentExporterExtension>> {
     let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Exporter)?;
-    let mut extension = ComponentExporterExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    let mut extension =
+        ComponentExporterExtension::from_manifest_and_component(manifest, &wasm, granted)?;
     extension.storage_root = storage_root_for(extensions_dir);
     Ok(Arc::new(extension))
 }
@@ -2065,8 +2079,10 @@ pub fn load_dynamic_var_from_dir(
     id: &str,
     granted: &[Permission],
 ) -> Result<Arc<ComponentDynamicVarExtension>> {
-    let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::DynamicVariable)?;
-    let mut extension = ComponentDynamicVarExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    let (manifest, wasm) =
+        read_capability_wasm(extensions_dir, id, ExtensionKind::DynamicVariable)?;
+    let mut extension =
+        ComponentDynamicVarExtension::from_manifest_and_component(manifest, &wasm, granted)?;
     extension.storage_root = storage_root_for(extensions_dir);
     Ok(Arc::new(extension))
 }
@@ -2078,7 +2094,8 @@ pub fn load_codegen_from_dir(
     granted: &[Permission],
 ) -> Result<Arc<ComponentCodegenExtension>> {
     let (manifest, wasm) = read_capability_wasm(extensions_dir, id, ExtensionKind::Codegen)?;
-    let mut extension = ComponentCodegenExtension::from_manifest_and_component(manifest, &wasm, granted)?;
+    let mut extension =
+        ComponentCodegenExtension::from_manifest_and_component(manifest, &wasm, granted)?;
     extension.storage_root = storage_root_for(extensions_dir);
     Ok(Arc::new(extension))
 }
@@ -2103,10 +2120,7 @@ fn read_capability_wasm(
 /// manifest, or any component of `entry`. Shared by the kind
 /// loaders above and the v0.3 `run-action` loader
 /// (`crate::v03_host::load_v03_from_dir`).
-pub(crate) fn read_extension_wasm(
-    extensions_dir: &Path,
-    id: &str,
-) -> Result<(Manifest, Vec<u8>)> {
+pub(crate) fn read_extension_wasm(extensions_dir: &Path, id: &str) -> Result<(Manifest, Vec<u8>)> {
     use std::io::Read as _;
 
     if !crate::manifest::valid_extension_id(id) {
@@ -2149,7 +2163,10 @@ pub(crate) fn read_extension_wasm(
     }
     let mut wasm = Vec::new();
     std::fs::File::open(&walked)
-        .and_then(|file| file.take((MAX_MODULE_BYTES as u64) + 1).read_to_end(&mut wasm))
+        .and_then(|file| {
+            file.take((MAX_MODULE_BYTES as u64) + 1)
+                .read_to_end(&mut wasm)
+        })
         .map_err(|source| ExtensionError::Io {
             path: walked,
             source,
@@ -2279,7 +2296,7 @@ snippets = "snippets/api.json"
             text: None,
             action_id: None,
             direction: UiDirection::Column,
-            children: (1..=kinds.len() as u32).collect(),
+            children: (1..=u32::try_from(kinds.len()).unwrap_or(u32::MAX)).collect(),
         }];
         for kind in kinds {
             nodes.push(UiNode {

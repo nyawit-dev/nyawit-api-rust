@@ -32,13 +32,14 @@ pub(super) fn handle(state: &mut AppState, msg: SseMsg) -> Task<Message> {
             // Resolve URL, enabled headers, and synthesized Auth headers
             // (Bearer, Basic, ApiKey, Cookie, JWT, OAuth2, AWS SigV4, OAuth1,
             // NTLM Type 1) using the same helper WebSocket Connect uses.
-            let (url, headers) = match super::request::resolve_stream_url_and_headers(tab, env.as_ref()) {
-                Ok(pair) => pair,
-                Err(error) => {
-                    tab.sse.error = Some(error);
-                    return Task::none();
-                }
-            };
+            let (url, headers) =
+                match super::request::resolve_stream_url_and_headers(tab, env.as_ref()) {
+                    Ok(pair) => pair,
+                    Err(error) => {
+                        tab.sse.error = Some(error);
+                        return Task::none();
+                    }
+                };
             tab.sse.url = url;
             tab.sse.headers = headers;
             tab.sse.generation += 1;

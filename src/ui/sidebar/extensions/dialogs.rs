@@ -3,9 +3,7 @@
 
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Background, Border, Element, Length, Padding};
-use nyawit_extensions::{
-    ExtensionKind, InstallAction, InstalledExtension, Permission, Store,
-};
+use nyawit_extensions::{ExtensionKind, InstallAction, InstalledExtension, Permission, Store};
 
 use super::{
     ExtConfirm, ExtUiState, chip, ellipsis, format_bytes, hint, kind_avatar, permission_diff,
@@ -154,6 +152,7 @@ fn notice_visuals(
 /// hairline, structured body, hairline, and a subtly tinted footer band
 /// with right-aligned actions. Bottom corners match the shell radius so
 /// the footer never bleeds past the rounded border.
+#[allow(clippy::too_many_arguments)] // one dialog shell, every zone explicit
 fn modal_shell<'a>(
     t: &'static Tokens,
     icon_tile: Element<'a, Message>,
@@ -181,11 +180,7 @@ fn modal_shell<'a>(
     ]
     .spacing(2.0);
     if let Some(sub) = subtitle {
-        heading_col = heading_col.push(
-            text(sub)
-                .size(TEXT_SM)
-                .color(t.text_muted),
-        );
+        heading_col = heading_col.push(text(sub).size(TEXT_SM).color(t.text_muted));
     }
     let header = container(
         row![
@@ -206,14 +201,12 @@ fn modal_shell<'a>(
         bottom: SPACE_LG,
         left: SPACE_2XL,
     });
-    let body_wrap = container(body)
-        .width(Length::Fill)
-        .padding(Padding {
-            top: SPACE_LG,
-            right: SPACE_2XL,
-            bottom: SPACE_XL,
-            left: SPACE_2XL,
-        });
+    let body_wrap = container(body).width(Length::Fill).padding(Padding {
+        top: SPACE_LG,
+        right: SPACE_2XL,
+        bottom: SPACE_XL,
+        left: SPACE_2XL,
+    });
     let footer = container(
         row![
             text(crate::i18n::tr(footer_note))
@@ -313,15 +306,9 @@ fn notice_dialog<'a>(t: &'static Tokens, notice: &str) -> Element<'a, Message> {
             icons::alert_triangle().size(19.0).color(fg).into(),
         )
     } else if fg == t.status.warning {
-        (
-            "ATTENTION",
-            icons::alert().size(19.0).color(fg).into(),
-        )
+        ("ATTENTION", icons::alert().size(19.0).color(fg).into())
     } else {
-        (
-            "DONE",
-            icons::check().size(19.0).color(fg).into(),
-        )
+        ("DONE", icons::check().size(19.0).color(fg).into())
     };
     let card = container(modal_shell(
         t,
@@ -360,7 +347,10 @@ fn remove_store_modal_card<'a>(
     installed_from: usize,
 ) -> Element<'a, Message> {
     let summary = if installed_from == 0 {
-        format!("Remove store \"{}\"? You can add it again later.", store.name)
+        format!(
+            "Remove store \"{}\"? You can add it again later.",
+            store.name
+        )
     } else {
         format!(
             "{installed_from} installed extension(s) will remain installed, and their source will read \"Removed store\"."
@@ -473,7 +463,6 @@ fn modal_backdrop<'a>(
     })
 }
 
-
 /// Subtle indicator inside the hero card while the confirmation
 /// panel below is waiting for the user's decision (replaces the
 /// action buttons so no duplicate Install/Update button shows).
@@ -507,45 +496,55 @@ pub(super) fn confirm_panel<'a>(
             .collect()
     };
     let mut fact_rows: Vec<(&'static str, Element<'a, Message>)> = Vec::new();
-    let (eyebrow, title, subtitle, ext_kind, summary, permissions, added, removed, confirm_label, danger) =
-        match confirm {
-            ExtConfirm::Plan {
-                plan,
-                rollback,
-                shown_record,
-            } => {
-                let (eyebrow, title, confirm_label) = if *rollback {
-                    (
-                        "CONFIRM ROLLBACK",
-                        format!("Roll back {} to v{}?", plan.name, plan.version),
-                        format!("Roll back to v{}", plan.version),
-                    )
-                } else {
-                    match plan.action {
-                        InstallAction::Install => (
-                            "INSTALL EXTENSION",
-                            format!("Install {}?", plan.name),
-                            format!("Confirm & Install v{}", plan.version),
-                        ),
-                        InstallAction::Update => (
-                            "UPDATE EXTENSION",
-                            format!("Update {}?", plan.name),
-                            format!("Confirm & Update v{}", plan.version),
-                        ),
-                        InstallAction::ChangeVersion => (
-                            "CHANGE VERSION",
-                            format!("Switch {} version?", plan.name),
-                            format!("Confirm & Switch v{}", plan.version),
-                        ),
-                        InstallAction::Repair => (
-                            "REPAIR EXTENSION",
-                            format!("Repair {}?", plan.name),
-                            format!("Confirm & Repair v{}", plan.version),
-                        ),
-                    }
-                };
-                let (added, removed) = permission_diff(shown_record.as_deref(), plan);
-                let mut summary = match plan.action {
+    let (
+        eyebrow,
+        title,
+        subtitle,
+        ext_kind,
+        summary,
+        permissions,
+        added,
+        removed,
+        confirm_label,
+        danger,
+    ) = match confirm {
+        ExtConfirm::Plan {
+            plan,
+            rollback,
+            shown_record,
+        } => {
+            let (eyebrow, title, confirm_label) = if *rollback {
+                (
+                    "CONFIRM ROLLBACK",
+                    format!("Roll back {} to v{}?", plan.name, plan.version),
+                    format!("Roll back to v{}", plan.version),
+                )
+            } else {
+                match plan.action {
+                    InstallAction::Install => (
+                        "INSTALL EXTENSION",
+                        format!("Install {}?", plan.name),
+                        format!("Confirm & Install v{}", plan.version),
+                    ),
+                    InstallAction::Update => (
+                        "UPDATE EXTENSION",
+                        format!("Update {}?", plan.name),
+                        format!("Confirm & Update v{}", plan.version),
+                    ),
+                    InstallAction::ChangeVersion => (
+                        "CHANGE VERSION",
+                        format!("Switch {} version?", plan.name),
+                        format!("Confirm & Switch v{}", plan.version),
+                    ),
+                    InstallAction::Repair => (
+                        "REPAIR EXTENSION",
+                        format!("Repair {}?", plan.name),
+                        format!("Confirm & Repair v{}", plan.version),
+                    ),
+                }
+            };
+            let (added, removed) = permission_diff(shown_record.as_deref(), plan);
+            let mut summary = match plan.action {
                     InstallAction::Repair => {
                         "Re-downloads this exact version to replace corrupt files. Your switch, pin, and rollback target stay unchanged."
                             .to_owned()
@@ -559,133 +558,133 @@ pub(super) fn confirm_panel<'a>(
                             .to_owned()
                     }
                 };
-                if plan.action != InstallAction::Repair
-                    && let Some(record) = shown_record.as_deref()
-                    && record.pinned_version.is_some()
-                {
-                    summary.push_str(" Confirming moves your pin to the new version.");
-                }
-                fact_rows.push((
-                    "Source",
-                    text(ui.install_source_label(&plan.source))
-                        .size(TEXT_SM)
-                        .color(t.text)
-                        .into(),
-                ));
-                fact_rows.push((
-                    "Publisher",
-                    if plan.verified {
-                        row![
-                            verified_chip(t, true),
-                            text("Verified publisher")
-                                .size(TEXT_SM)
-                                .color(t.accent_text),
-                        ]
-                        .spacing(SPACE_XS + 2.0)
-                        .align_y(Alignment::Center)
-                        .into()
-                    } else {
-                        row![
-                            verified_chip(t, false),
-                            text("Unverified publisher")
-                                .size(TEXT_SM)
-                                .color(t.status.warning),
-                        ]
-                        .spacing(SPACE_XS + 2.0)
-                        .align_y(Alignment::Center)
-                        .into()
-                    },
-                ));
-                fact_rows.push((
-                    "Security",
-                    text(match &plan.signature {
-                        Some(sig) => format!("Signed · {}", sig.key_id),
-                        None => "Unsigned package".to_owned(),
-                    })
-                    .size(TEXT_SM)
-                    .color(if plan.signature.is_some() {
-                        t.text
-                    } else {
-                        t.status.warning
-                    })
-                    .into(),
-                ));
-                let ver_text = match plan.current_version {
-                    Some(current) if current != plan.version => {
-                        format!("v{current}  →  v{}", plan.version)
-                    }
-                    _ => format!("v{}", plan.version),
-                };
-                fact_rows.push((
-                    "Version",
-                    text(ver_text)
-                        .size(TEXT_SM)
-                        .font(crate::ui::theme::MONO)
-                        .color(t.text)
-                        .into(),
-                ));
-                fact_rows.push((
-                    "Capabilities",
-                    text(
-                        plan.capabilities
-                            .iter()
-                            .map(|cap| {
-                                if plan.added_capabilities.contains(cap) {
-                                    format!("{} (new)", cap.as_str())
-                                } else {
-                                    cap.as_str().to_owned()
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    )
-                    .size(TEXT_SM)
-                    .color(if plan.added_capabilities.is_empty() {
-                        t.text
-                    } else {
-                        t.status.warning
-                    })
-                    .into(),
-                ));
-                if let Some(size) = plan.size_bytes {
-                    fact_rows.push((
-                        "Size",
-                        text(format_bytes(size))
-                            .size(TEXT_SM)
-                            .color(t.text_muted)
-                            .into(),
-                    ));
-                }
-                (
-                    eyebrow,
-                    title,
-                    Some(format!("{} · {}", plan.kind.as_str(), plan.id)),
-                    plan.kind,
-                    summary,
-                    spellings(&plan.permissions),
-                    spellings(&added),
-                    spellings(&removed),
-                    confirm_label,
-                    false,
-                )
+            if plan.action != InstallAction::Repair
+                && let Some(record) = shown_record.as_deref()
+                && record.pinned_version.is_some()
+            {
+                summary.push_str(" Confirming moves your pin to the new version.");
             }
-            ExtConfirm::Uninstall { record: shown } => {
+            fact_rows.push((
+                "Source",
+                text(ui.install_source_label(&plan.source))
+                    .size(TEXT_SM)
+                    .color(t.text)
+                    .into(),
+            ));
+            fact_rows.push((
+                "Publisher",
+                if plan.verified {
+                    row![
+                        verified_chip(t, true),
+                        text("Verified publisher")
+                            .size(TEXT_SM)
+                            .color(t.accent_text),
+                    ]
+                    .spacing(SPACE_XS + 2.0)
+                    .align_y(Alignment::Center)
+                    .into()
+                } else {
+                    row![
+                        verified_chip(t, false),
+                        text("Unverified publisher")
+                            .size(TEXT_SM)
+                            .color(t.status.warning),
+                    ]
+                    .spacing(SPACE_XS + 2.0)
+                    .align_y(Alignment::Center)
+                    .into()
+                },
+            ));
+            fact_rows.push((
+                "Security",
+                text(match &plan.signature {
+                    Some(sig) => format!("Signed · {}", sig.key_id),
+                    None => "Unsigned package".to_owned(),
+                })
+                .size(TEXT_SM)
+                .color(if plan.signature.is_some() {
+                    t.text
+                } else {
+                    t.status.warning
+                })
+                .into(),
+            ));
+            let ver_text = match plan.current_version {
+                Some(current) if current != plan.version => {
+                    format!("v{current}  →  v{}", plan.version)
+                }
+                _ => format!("v{}", plan.version),
+            };
+            fact_rows.push((
+                "Version",
+                text(ver_text)
+                    .size(TEXT_SM)
+                    .font(crate::ui::theme::MONO)
+                    .color(t.text)
+                    .into(),
+            ));
+            fact_rows.push((
+                "Capabilities",
+                text(
+                    plan.capabilities
+                        .iter()
+                        .map(|cap| {
+                            if plan.added_capabilities.contains(cap) {
+                                format!("{} (new)", cap.as_str())
+                            } else {
+                                cap.as_str().to_owned()
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )
+                .size(TEXT_SM)
+                .color(if plan.added_capabilities.is_empty() {
+                    t.text
+                } else {
+                    t.status.warning
+                })
+                .into(),
+            ));
+            if let Some(size) = plan.size_bytes {
                 fact_rows.push((
-                    "Source",
-                    text(ui.record_source_label(shown))
+                    "Size",
+                    text(format_bytes(size))
                         .size(TEXT_SM)
-                        .color(t.text)
+                        .color(t.text_muted)
                         .into(),
                 ));
-                fact_rows.push((
-                    "Version",
-                    text(format!("v{}", shown.version))
-                        .size(TEXT_SM)
-                        .font(crate::ui::theme::MONO)
-                        .color(t.text)
-                        .into(),
-                ));
-                (
+            }
+            (
+                eyebrow,
+                title,
+                Some(format!("{} · {}", plan.kind.as_str(), plan.id)),
+                plan.kind,
+                summary,
+                spellings(&plan.permissions),
+                spellings(&added),
+                spellings(&removed),
+                confirm_label,
+                false,
+            )
+        }
+        ExtConfirm::Uninstall { record: shown } => {
+            fact_rows.push((
+                "Source",
+                text(ui.record_source_label(shown))
+                    .size(TEXT_SM)
+                    .color(t.text)
+                    .into(),
+            ));
+            fact_rows.push((
+                "Version",
+                text(format!("v{}", shown.version))
+                    .size(TEXT_SM)
+                    .font(crate::ui::theme::MONO)
+                    .color(t.text)
+                    .into(),
+            ));
+            (
                     "CONFIRM REMOVAL",
                     format!("Uninstall {}?", shown.name),
                     Some(format!("{} · {}", shown.kind.as_str(), shown.id)),
@@ -698,147 +697,147 @@ pub(super) fn confirm_panel<'a>(
                     "Confirm & Uninstall".to_owned(),
                     true,
                 )
+        }
+        ExtConfirm::Local {
+            plan,
+            source_dir,
+            shown_record,
+        } => {
+            let manifest = &plan.manifest;
+            let title = match plan.action {
+                InstallAction::Install => format!("Install {}?", manifest.name),
+                InstallAction::Update => format!("Update {}?", manifest.name),
+                _ => format!("Replace {}?", manifest.name),
+            };
+            let added: Vec<String> = spellings(&plan.added_permissions);
+            let removed: Vec<String> = shown_record.as_deref().map_or_else(Vec::new, |record| {
+                record
+                    .granted_permissions
+                    .iter()
+                    .filter(|permission| !plan.permissions.contains(permission))
+                    .map(|permission| permission.as_str().to_owned())
+                    .collect()
+            });
+            let mut summary = "Copies the folder into your extensions directory without modifying the original files.".to_owned();
+            if let (Some(current), Some(source)) =
+                (plan.current_version, plan.current_source.as_ref())
+            {
+                summary.push_str(&format!(
+                    " Overrides v{current} from {} and labels it Local.",
+                    ui.install_source_label(source)
+                ));
             }
-            ExtConfirm::Local {
-                plan,
-                source_dir,
-                shown_record,
-            } => {
-                let manifest = &plan.manifest;
-                let title = match plan.action {
-                    InstallAction::Install => format!("Install {}?", manifest.name),
-                    InstallAction::Update => format!("Update {}?", manifest.name),
-                    _ => format!("Replace {}?", manifest.name),
-                };
-                let added: Vec<String> = spellings(&plan.added_permissions);
-                let removed: Vec<String> = shown_record.as_deref().map_or_else(Vec::new, |record| {
-                    record
-                        .granted_permissions
-                        .iter()
-                        .filter(|permission| !plan.permissions.contains(permission))
-                        .map(|permission| permission.as_str().to_owned())
-                        .collect()
-                });
-                let mut summary = "Copies the folder into your extensions directory without modifying the original files.".to_owned();
-                if let (Some(current), Some(source)) =
-                    (plan.current_version, plan.current_source.as_ref())
-                {
-                    summary.push_str(&format!(
-                        " Overrides v{current} from {} and labels it Local.",
-                        ui.install_source_label(source)
-                    ));
-                }
-                fact_rows.push((
-                    "Folder",
-                    text(ellipsis(&source_dir.display().to_string(), 44))
-                        .size(TEXT_SM)
-                        .font(crate::ui::theme::MONO)
-                        .color(t.text_muted)
-                        .into(),
-                ));
-                fact_rows.push((
-                    "Publisher",
-                    row![
-                        verified_chip(t, false),
-                        text(format!("{} (Local · unverified)", manifest.author))
-                            .size(TEXT_SM)
-                            .color(t.status.warning),
-                    ]
-                    .spacing(SPACE_XS + 2.0)
-                    .align_y(Alignment::Center)
+            fact_rows.push((
+                "Folder",
+                text(ellipsis(&source_dir.display().to_string(), 44))
+                    .size(TEXT_SM)
+                    .font(crate::ui::theme::MONO)
+                    .color(t.text_muted)
                     .into(),
-                ));
-                fact_rows.push((
-                    "Version",
-                    text(match plan.current_version {
-                        Some(current) if current.to_string() != manifest.version => {
-                            format!("v{current}  →  v{}", manifest.version)
-                        }
-                        _ => format!("v{}", manifest.version),
-                    })
+            ));
+            fact_rows.push((
+                "Publisher",
+                row![
+                    verified_chip(t, false),
+                    text(format!("{} (Local · unverified)", manifest.author))
+                        .size(TEXT_SM)
+                        .color(t.status.warning),
+                ]
+                .spacing(SPACE_XS + 2.0)
+                .align_y(Alignment::Center)
+                .into(),
+            ));
+            fact_rows.push((
+                "Version",
+                text(match plan.current_version {
+                    Some(current) if current.to_string() != manifest.version => {
+                        format!("v{current}  →  v{}", manifest.version)
+                    }
+                    _ => format!("v{}", manifest.version),
+                })
+                .size(TEXT_SM)
+                .font(crate::ui::theme::MONO)
+                .color(t.text)
+                .into(),
+            ));
+            fact_rows.push((
+                "License",
+                text(manifest.license.clone())
+                    .size(TEXT_SM)
+                    .color(t.text_muted)
+                    .into(),
+            ));
+            fact_rows.push((
+                "Capabilities",
+                text(
+                    manifest
+                        .all_capabilities()
+                        .iter()
+                        .map(|cap| {
+                            if plan.added_capabilities.contains(cap) {
+                                format!("{} (new)", cap.as_str())
+                            } else {
+                                cap.as_str().to_owned()
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )
+                .size(TEXT_SM)
+                .color(if plan.added_capabilities.is_empty() {
+                    t.text
+                } else {
+                    t.status.warning
+                })
+                .into(),
+            ));
+            (
+                "LOCAL EXTENSION",
+                title,
+                Some(format!("{} · {}", manifest.kind.as_str(), manifest.id)),
+                manifest.kind,
+                summary,
+                spellings(&plan.permissions),
+                added,
+                removed,
+                "Confirm & Install".to_owned(),
+                false,
+            )
+        }
+        ExtConfirm::BuiltinGrant {
+            id,
+            name: grant_name,
+            version,
+            permissions,
+            shown_grant,
+        } => {
+            let already: Vec<String> = shown_grant.clone();
+            let removed: Vec<String> = already
+                .iter()
+                .filter(|permission| !permissions.contains(permission))
+                .cloned()
+                .collect();
+            let added: Vec<String> = permissions
+                .iter()
+                .filter(|permission| !already.contains(permission))
+                .cloned()
+                .collect();
+            fact_rows.push((
+                "Source",
+                text("Built-in · Official")
+                    .size(TEXT_SM)
+                    .color(t.text)
+                    .into(),
+            ));
+            fact_rows.push((
+                "Version",
+                text(format!("v{version}"))
                     .size(TEXT_SM)
                     .font(crate::ui::theme::MONO)
                     .color(t.text)
                     .into(),
-                ));
-                fact_rows.push((
-                    "License",
-                    text(manifest.license.clone())
-                        .size(TEXT_SM)
-                        .color(t.text_muted)
-                        .into(),
-                ));
-                fact_rows.push((
-                    "Capabilities",
-                    text(
-                        manifest
-                            .all_capabilities()
-                            .iter()
-                            .map(|cap| {
-                                if plan.added_capabilities.contains(cap) {
-                                    format!("{} (new)", cap.as_str())
-                                } else {
-                                    cap.as_str().to_owned()
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    )
-                    .size(TEXT_SM)
-                    .color(if plan.added_capabilities.is_empty() {
-                        t.text
-                    } else {
-                        t.status.warning
-                    })
-                    .into(),
-                ));
-                (
-                    "LOCAL EXTENSION",
-                    title,
-                    Some(format!("{} · {}", manifest.kind.as_str(), manifest.id)),
-                    manifest.kind,
-                    summary,
-                    spellings(&plan.permissions),
-                    added,
-                    removed,
-                    "Confirm & Install".to_owned(),
-                    false,
-                )
-            }
-            ExtConfirm::BuiltinGrant {
-                id,
-                name: grant_name,
-                version,
-                permissions,
-                shown_grant,
-            } => {
-                let already: Vec<String> = shown_grant.clone();
-                let removed: Vec<String> = already
-                    .iter()
-                    .filter(|permission| !permissions.contains(permission))
-                    .cloned()
-                    .collect();
-                let added: Vec<String> = permissions
-                    .iter()
-                    .filter(|permission| !already.contains(permission))
-                    .cloned()
-                    .collect();
-                fact_rows.push((
-                    "Source",
-                    text("Built-in · Official")
-                        .size(TEXT_SM)
-                        .color(t.text)
-                        .into(),
-                ));
-                fact_rows.push((
-                    "Version",
-                    text(format!("v{version}"))
-                        .size(TEXT_SM)
-                        .font(crate::ui::theme::MONO)
-                        .color(t.text)
-                        .into(),
-                ));
-                (
+            ));
+            (
                     "PERMISSION APPROVAL",
                     format!("Enable {grant_name}?"),
                     Some(id.clone()),
@@ -851,9 +850,9 @@ pub(super) fn confirm_panel<'a>(
                     "Confirm & Enable".to_owned(),
                     false,
                 )
-            }
-            ExtConfirm::RemoveStore { .. } => return Space::new().into(),
-        };
+        }
+        ExtConfirm::RemoveStore { .. } => return Space::new().into(),
+    };
     let _ = name;
     let _ = record;
 
@@ -918,12 +917,7 @@ pub(super) fn confirm_panel<'a>(
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
             Space::new().width(Length::Fill),
-            pill_tinted(
-                perm_count_label,
-                t.hover,
-                t.text_muted,
-                None,
-            ),
+            pill_tinted(perm_count_label, t.hover, t.text_muted, None,),
         ]
         .spacing(SPACE_XS + 2.0)
         .align_y(Alignment::Center),
@@ -936,7 +930,9 @@ pub(super) fn confirm_panel<'a>(
                     .size(11.5)
                     .color(t.text_subtle)
                     .width(Length::Fixed(92.0)),
-                row(chips(&permissions, true, false)).spacing(SPACE_XS).wrap(),
+                row(chips(&permissions, true, false))
+                    .spacing(SPACE_XS)
+                    .wrap(),
             ]
             .spacing(SPACE_MD)
             .align_y(Alignment::Center),
@@ -948,7 +944,9 @@ pub(super) fn confirm_panel<'a>(
                     .size(11.5)
                     .color(t.text_subtle)
                     .width(Length::Fixed(92.0)),
-                row(chips(&permissions, false, false)).spacing(SPACE_XS).wrap(),
+                row(chips(&permissions, false, false))
+                    .spacing(SPACE_XS)
+                    .wrap(),
             ]
             .spacing(SPACE_MD)
             .align_y(Alignment::Center),
@@ -1057,4 +1055,3 @@ pub(super) fn confirm_panel<'a>(
         border_col,
     )
 }
-

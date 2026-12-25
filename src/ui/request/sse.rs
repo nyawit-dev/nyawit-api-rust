@@ -98,8 +98,7 @@ pub fn view<'a>(
             let request_key = tab
                 .saved_as
                 .as_ref()
-                .map(|(_, req_id)| req_id.as_str())
-                .unwrap_or(&tab.id);
+                .map_or(tab.id.as_str(), |(_, req_id)| req_id.as_str());
             let active_auth: Vec<(String, String)> = state
                 .extension_ui
                 .installed
@@ -221,7 +220,10 @@ fn events_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Messa
             .collect::<Vec<_>>()
             .join("\n\n");
         status = status
-            .push(action_chip("Copy all", Message::Request(RequestMsg::CopyText(all_text))))
+            .push(action_chip(
+                "Copy all",
+                Message::Request(RequestMsg::CopyText(all_text)),
+            ))
             .push(action_chip("Clear", Message::Sse(SseMsg::Clear)));
     }
     let status_bar = container(status).padding([4, 12]);
@@ -278,7 +280,10 @@ fn events_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Messa
 }
 
 /// One received event: timestamp, type, optional id, copy button, and data.
-fn event_row<'a>(event: &'a crate::services::sse::SseEvent, timestamp: &'a str) -> Element<'a, Message> {
+fn event_row<'a>(
+    event: &'a crate::services::sse::SseEvent,
+    timestamp: &'a str,
+) -> Element<'a, Message> {
     let mut header = row![
         text(timestamp)
             .size(TEXT_CAPTION)
@@ -330,32 +335,28 @@ fn event_row<'a>(event: &'a crate::services::sse::SseEvent, timestamp: &'a str) 
 }
 
 fn action_chip<'a>(label: &'static str, msg: Message) -> Element<'a, Message> {
-    button(
-        text(label)
-            .size(TEXT_CAPTION)
-            .color(Palette::text_muted()),
-    )
-    .padding([2, 8])
-    .style(|_, status| {
-        let hovered = matches!(
-            status,
-            iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
-        );
-        iced::widget::button::Style {
-            background: hovered.then_some(Background::Color(Palette::hover())),
-            text_color: if hovered {
-                Palette::text()
-            } else {
-                Palette::text_muted()
-            },
-            border: Border {
-                color: Palette::border_subtle(),
-                width: 1.0,
-                radius: 4.0.into(),
-            },
-            ..Default::default()
-        }
-    })
-    .on_press(msg)
-    .into()
+    button(text(label).size(TEXT_CAPTION).color(Palette::text_muted()))
+        .padding([2, 8])
+        .style(|_, status| {
+            let hovered = matches!(
+                status,
+                iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
+            );
+            iced::widget::button::Style {
+                background: hovered.then_some(Background::Color(Palette::hover())),
+                text_color: if hovered {
+                    Palette::text()
+                } else {
+                    Palette::text_muted()
+                },
+                border: Border {
+                    color: Palette::border_subtle(),
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                ..Default::default()
+            }
+        })
+        .on_press(msg)
+        .into()
 }

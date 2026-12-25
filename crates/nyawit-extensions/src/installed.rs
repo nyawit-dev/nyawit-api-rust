@@ -626,10 +626,7 @@ impl InstalledRegistry {
     /// an extension is the thing breaking the application, so
     /// nothing extension-shaped may keep running through it.
     pub fn effective_enabled(&self, id: &str) -> bool {
-        !self.safe_mode
-            && self
-                .get(id)
-                .is_some_and(|record| record.enabled)
+        !self.safe_mode && self.get(id).is_some_and(|record| record.enabled)
     }
 
     /// Whether safe mode is on.
@@ -1000,9 +997,8 @@ impl InstalledRegistry {
             .filter(|permission| !already_granted.contains(permission))
             .collect();
         let capabilities = release.all_capabilities(extension.kind);
-        let granted_capabilities = current
-            .map(|record| record.granted_capability_set())
-            .unwrap_or_default();
+        let granted_capabilities =
+            current.map_or_default(InstalledExtension::granted_capability_set);
         let added_capabilities: Vec<ExtensionKind> = capabilities
             .iter()
             .copied()
@@ -1070,7 +1066,7 @@ impl InstalledRegistry {
                 record.kind = plan.kind;
                 record.source = plan.source;
                 record.granted_permissions = approved.granted_permissions;
-                record.granted_capabilities = plan.capabilities.clone();
+                record.granted_capabilities.clone_from(&plan.capabilities);
                 record.checksum_sha256 = Some(plan.checksum_sha256);
                 record.installed_at_unix = installed_at_unix;
                 if record.pinned_version.is_some() {
@@ -1165,9 +1161,8 @@ impl InstalledRegistry {
         };
         let already_granted: &[Permission] =
             current.map_or_default(|record| record.granted_permissions.as_slice());
-        let granted_capabilities = current
-            .map(|record| record.granted_capability_set())
-            .unwrap_or_default();
+        let granted_capabilities =
+            current.map_or_default(InstalledExtension::granted_capability_set);
         Ok(LocalInstallPlan {
             manifest: manifest.clone(),
             action,
@@ -1989,7 +1984,10 @@ mod tests {
         // The capability-widening update is not automatic, even
         // though no permission was added and it is signed.
         let sweep = registry.auto_update_sweep(&catalog, StoreKind::Official);
-        assert!(sweep.plans.is_empty(), "capability widening is never automatic");
+        assert!(
+            sweep.plans.is_empty(),
+            "capability widening is never automatic"
+        );
         assert!(matches!(
             &sweep.skipped[0].reason,
             AutoUpdateSkip::NeedsApproval {
@@ -2002,8 +2000,12 @@ mod tests {
             .expect("prepare update");
         assert_eq!(plan.added_capabilities, [ExtensionKind::Transform]);
         assert!(!plan.auto_update_allowed());
-        let approved = plan.approve(&[]).expect("user confirms the shown capability");
-        let record = registry.apply_install(approved, None).expect("apply update");
+        let approved = plan
+            .approve(&[])
+            .expect("user confirms the shown capability");
+        let record = registry
+            .apply_install(approved, None)
+            .expect("apply update");
         assert_eq!(
             record.granted_capability_set(),
             [ExtensionKind::Auth, ExtensionKind::Transform]

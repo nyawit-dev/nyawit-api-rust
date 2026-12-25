@@ -92,9 +92,9 @@ pub use local::{
 };
 pub use manifest::{
     ApiContract, ContributedCommand, ContributedSetting, ContributedView, ExtensionKind,
-    HOST_API_VERSION, HOST_API_VERSION_V0_1, HOST_API_VERSION_V0_2, HOST_API_VERSION_V0_3, Manifest,
-    SUPPORTED_API_VERSIONS, SUPPORTED_API_VERSIONS_LABEL, api_version_compatible, parse_version, valid_extension_id,
-    valid_license,
+    HOST_API_VERSION, HOST_API_VERSION_V0_1, HOST_API_VERSION_V0_2, HOST_API_VERSION_V0_3,
+    Manifest, SUPPORTED_API_VERSIONS, SUPPORTED_API_VERSIONS_LABEL, api_version_compatible,
+    parse_version, valid_extension_id, valid_license,
 };
 pub use permission::{Permission, UnknownPermission};
 pub use registry::{

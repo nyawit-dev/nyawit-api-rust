@@ -16,9 +16,7 @@
 
 mod editor;
 
-use iced::widget::{
-    Space, button, column, container, hover, mouse_area, row, text, text_input,
-};
+use iced::widget::{Space, button, column, container, hover, mouse_area, row, text, text_input};
 use iced::{Alignment, Background, Element, Length, Padding};
 
 use crate::i18n::t;
@@ -43,6 +41,7 @@ const ACTIONS: f32 = CONTROL_SM + SPACE_MD;
 const MENU_WIDTH: f32 = 200.0;
 const COMPARE_DIALOG_WIDTH: f32 = 420.0;
 const COMPARE_LIST_MAX_HEIGHT: f32 = 340.0;
+const PICKER_SHOWN: usize = 200;
 pub(crate) const COMPARE_SEARCH_ID: &str = "env-compare-search";
 
 /// Centered picker dialog opened by "Compare with…" in an environment's
@@ -63,8 +62,9 @@ pub fn compare_picker_dialog<'a>(
         })
         .collect();
     let dismiss = Message::Sidebar(SidebarMsg::EnvironmentComparePickerClosed);
-    let close = crate::ui::components::icon_button::icon_button(t, icons::close(), IconSize::Medium)
-        .on_press(dismiss.clone());
+    let close =
+        crate::ui::components::icon_button::icon_button(t, icons::close(), IconSize::Medium)
+            .on_press(dismiss.clone());
     let header = row![
         column![
             text("Compare Environment")
@@ -72,9 +72,12 @@ pub fn compare_picker_dialog<'a>(
                 .line_height(line(LINE_MD))
                 .font(UI_FONT_MEDIUM)
                 .color(t.text),
-            text(format!("Select an environment to compare with \"{}\"", source.name))
-                .size(TEXT_SM)
-                .color(t.on_raised.text_muted),
+            text(format!(
+                "Select an environment to compare with \"{}\"",
+                source.name
+            ))
+            .size(TEXT_SM)
+            .color(t.on_raised.text_muted),
         ]
         .spacing(2.0)
         .width(Length::Fill),
@@ -99,7 +102,6 @@ pub fn compare_picker_dialog<'a>(
         .into()
     } else {
         let total_matches = matches.len();
-        const PICKER_SHOWN: usize = 200;
         let rows = matches.into_iter().take(PICKER_SHOWN).map(|other| {
             let mut label_row = row![
                 icons::columns().size(TEXT_MD).color(t.on_raised.text_muted),
@@ -254,13 +256,16 @@ fn env_blocks<'a>(state: &'a AppState, t: &'static Tokens, viewport: f32) -> Ele
         .filter(|(_, env)| keep(env))
         .map(|(i, _)| i / ENV_BLOCK)
         .collect();
-    let built = envs.chunks(ENV_BLOCK).enumerate().map(|(b, chunk)| -> Element<'a, Message> {
-        if near.contains(&b) || kept.contains(&b) {
-            column(chunk.iter().map(|env| environment_row(state, t, env))).into()
-        } else {
-            Space::new().height(chunk.len() as f32 * ROW_HEIGHT).into()
-        }
-    });
+    let built = envs
+        .chunks(ENV_BLOCK)
+        .enumerate()
+        .map(|(b, chunk)| -> Element<'a, Message> {
+            if near.contains(&b) || kept.contains(&b) {
+                column(chunk.iter().map(|env| environment_row(state, t, env))).into()
+            } else {
+                Space::new().height(chunk.len() as f32 * ROW_HEIGHT).into()
+            }
+        });
     scroll::vertical(t, column(built).padding([SPACE_XS, 0.0]))
         .on_scroll(|v| Message::Sidebar(SidebarMsg::EnvScrolled(v.absolute_offset().y)))
         .height(Length::Fill)
@@ -479,9 +484,9 @@ fn environment_row<'a>(
     // the panel absent while closed), like the tree rows: swapping
     // hover for popover/stack when the menu opened threw away the
     // row button's press state.
-    let base = mouse_area(base).on_right_press(Message::Sidebar(
-        SidebarMsg::ContextMenuOpened(env.id.clone()),
-    ));
+    let base = mouse_area(base).on_right_press(Message::Sidebar(SidebarMsg::ContextMenuOpened(
+        env.id.clone(),
+    )));
     let panel =
         menu_open.then(|| menu::scrollable_panel(t, environment_menu(state, t, env), MENU_WIDTH));
     menu::popover(

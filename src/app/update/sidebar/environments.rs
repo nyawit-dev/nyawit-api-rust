@@ -99,7 +99,11 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
             state.sidebar.env_compare_filter = filter;
             state.sidebar.env_compare_scroll = 0.0;
         }
-        SidebarMsg::EnvironmentCompareCopy { from_id, to_id, key } => {
+        SidebarMsg::EnvironmentCompareCopy {
+            from_id,
+            to_id,
+            key,
+        } => {
             if from_id == to_id {
                 return;
             }
@@ -107,7 +111,11 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
                 .environments
                 .iter()
                 .find(|e| e.id == from_id)
-                .and_then(|e| e.variables.get(&key).map(|v| (v.clone(), e.var_meta.get(&key).cloned())))
+                .and_then(|e| {
+                    e.variables
+                        .get(&key)
+                        .map(|v| (v.clone(), e.var_meta.get(&key).cloned()))
+                })
             else {
                 return;
             };
@@ -120,11 +128,16 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) {
                 target.var_meta.insert(key.clone(), meta);
             }
             if state.sidebar.env_editing.as_deref() == Some(to_id.as_str()) {
-                if let Some(row) = state.sidebar.env_edit_rows.iter_mut().find(|r| r.key == key) {
+                if let Some(row) = state
+                    .sidebar
+                    .env_edit_rows
+                    .iter_mut()
+                    .find(|r| r.key == key)
+                {
                     row.value = value;
                 } else {
                     let mut row = VarRow::new_empty();
-                    row.key = key.clone();
+                    row.key.clone_from(&key);
                     row.value = value;
                     state.sidebar.env_edit_rows.push(row);
                 }

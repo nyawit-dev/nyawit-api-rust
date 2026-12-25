@@ -1548,18 +1548,20 @@ mod popup_dismiss_tests {
     fn chrome_clicks_publish_with_many_collections_and_environments() {
         let (_dir, mut state) = app("chrome-clicks-many");
         for c in 0..40 {
-            state.collections.push(crate::domain::collection::Collection {
-                id: format!("c{c}"),
-                name: format!("Collection {c} API"),
-                created_at: 0,
-                source: None,
-                variables: Default::default(),
-                variable_descriptions: Default::default(),
-                docs: String::new(),
-                description: String::new(),
-                tags: Vec::new(),
-                defaults: Default::default(),
-            });
+            state
+                .collections
+                .push(crate::domain::collection::Collection {
+                    id: format!("c{c}"),
+                    name: format!("Collection {c} API"),
+                    created_at: 0,
+                    source: None,
+                    variables: Default::default(),
+                    variable_descriptions: Default::default(),
+                    docs: String::new(),
+                    description: String::new(),
+                    tags: Vec::new(),
+                    defaults: Default::default(),
+                });
         }
         for e in 0..145 {
             state

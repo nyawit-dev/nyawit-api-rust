@@ -342,7 +342,7 @@ impl WorkspaceRegistry {
         }
         let before = self.workspaces.clone();
         if let Some(workspace) = self.workspaces.iter_mut().find(|w| w.id == id) {
-            workspace.name = name.to_owned();
+            name.clone_into(&mut workspace.name);
         }
         if self.save().is_err() {
             self.workspaces = before;

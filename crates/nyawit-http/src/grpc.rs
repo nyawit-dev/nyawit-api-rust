@@ -220,9 +220,17 @@ pub async fn call_unary_with(
     metadata: Vec<(String, String)>,
     options: &GrpcOptions,
 ) -> Result<String, String> {
-    call_unary_with_meta(endpoint, tls, service, method, request_json, metadata, options)
-        .await
-        .map(|res| res.json)
+    call_unary_with_meta(
+        endpoint,
+        tls,
+        service,
+        method,
+        request_json,
+        metadata,
+        options,
+    )
+    .await
+    .map(|res| res.json)
 }
 
 /// [`call_unary_with`] returning the response JSON plus status and metadata.

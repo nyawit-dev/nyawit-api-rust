@@ -464,11 +464,12 @@ fn collect_folder_meta(groups: &[ImportedGroup], prefix: &[String], out: &mut Ve
 
 /// Attaches docs/description/tags to the group at `segments`,
 /// creating the chain when it is not there yet.
+#[allow(clippy::too_many_arguments)] // one folder.yml meta bundle, applied in one place
 fn set_group_meta(
     groups: &mut Vec<ImportedGroup>,
     collection_id: &str,
     segments: &[String],
-    display_name: String,
+    display_name: &str,
     docs: String,
     description: String,
     tags: Vec<String>,
@@ -668,7 +669,7 @@ fn import_native(files: &[(String, String)]) -> Result<ImportOutcome, String> {
                 &mut root_groups,
                 &collection.id,
                 &segments,
-                field_text(folder, "name"),
+                &field_text(folder, "name"),
                 bruno::docs_text(folder.get("docs")),
                 bruno::docs_text(folder.get("description")),
                 bruno::info_tags(folder),
@@ -1228,7 +1229,7 @@ fn import_opencollection_project(files: &[(String, String)]) -> Result<ImportOut
                     &mut root_groups,
                     &collection.id,
                     &segments,
-                    field_text(&info, "name"),
+                    &field_text(&info, "name"),
                     bruno::docs_text(doc.get("docs")),
                     bruno::info_description(&info),
                     bruno::info_tags(&info),
@@ -1405,7 +1406,7 @@ fn import_bru_project(files: &[(String, String)]) -> Result<ImportOutcome, Strin
                 &mut root_groups,
                 &collection.id,
                 &path_segments(dir),
-                meta_name,
+                &meta_name,
                 defaults.docs.clone(),
                 defaults.description.clone(),
                 defaults.tags.clone(),

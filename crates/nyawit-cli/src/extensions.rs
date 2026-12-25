@@ -174,9 +174,7 @@ impl CliExtensions {
                     .to_owned(),
             );
         }
-        if has_token
-            && let Some((id, reason)) = self.broken_dynamic_vars.first()
-        {
+        if has_token && let Some((id, reason)) = self.broken_dynamic_vars.first() {
             return Err(format!(
                 "dynamic-variable extension {id} is enabled but cannot run ({reason}); nothing was sent"
             ));
@@ -413,7 +411,10 @@ mod tests {
             exts.prepare_request(&mut request, &env).is_err(),
             "literal token must never be sent"
         );
-        assert!(request.url.contains("{{$ext.user_id}}"), "unchanged on failure");
+        assert!(
+            request.url.contains("{{$ext.user_id}}"),
+            "unchanged on failure"
+        );
     }
 
     #[test]
