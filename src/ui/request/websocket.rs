@@ -393,11 +393,13 @@ fn send_style(_t: &iced::Theme, s: iced::widget::button::Status) -> iced::widget
             radius: 8.0.into(),
             ..Default::default()
         },
-        shadow: iced::Shadow {
-            color: Color { a: 0.3, ..accent },
-            offset: iced::Vector::new(0.0, 2.0),
-            blur_radius: 8.0,
-        },
+        // No blurred shadow: the tiny-skia fallback renderer
+        // draws a quad's shadow pixmap without the damage clip
+        // mask, so every partial redraw darkens the panel
+        // interior that was not repainted (the env-menu
+        // footer and palette list turned black over time).
+        // Elevation reads from the border and raised surface.
+        shadow: iced::Shadow::default(),
         ..Default::default()
     }
 }
