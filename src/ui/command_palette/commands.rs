@@ -7,6 +7,14 @@ use crate::message::{
 use crate::state::tools::ToolsTab;
 use crate::ui::icons;
 
+/// Palette lead icon: a font glyph, or the Extensions blocks
+/// vector mark (the subsetted font has no such glyph).
+#[derive(Clone, Copy)]
+pub enum CommandIcon {
+    Glyph(fn() -> Text<'static>),
+    Extensions,
+}
+
 /// One action the palette can run.
 pub struct Command {
     pub label: &'static str,
@@ -16,7 +24,7 @@ pub struct Command {
     pub keywords: &'static str,
     /// Rebindable shortcut action id, shown with its chord in force.
     pub key: Option<&'static str>,
-    pub icon: fn() -> Text<'static>,
+    pub icon: CommandIcon,
     pub action: fn() -> Message,
     /// Listed before anything is typed.
     pub suggested: bool,
@@ -37,6 +45,15 @@ const fn command(
     label: &'static str,
     key: Option<&'static str>,
     icon: fn() -> Text<'static>,
+    action: fn() -> Message,
+) -> Command {
+    command_icon(label, key, CommandIcon::Glyph(icon), action)
+}
+
+const fn command_icon(
+    label: &'static str,
+    key: Option<&'static str>,
+    icon: CommandIcon,
     action: fn() -> Message,
 ) -> Command {
     Command {
@@ -176,7 +193,7 @@ pub static COMMANDS: [Command; 44] = [
     command("Open AI / MCP Settings", None, icons::braces, || {
         Message::Settings(SettingsMsg::PageSelected(crate::ui::settings::Page::Mcp))
     }),
-    command("Open Extensions", None, icons::extensions, || {
+    command_icon("Open Extensions", None, CommandIcon::Extensions, || {
         Message::Sidebar(SidebarMsg::PanelSelected(SidebarPanel::Extensions))
     }),
     command("Toggle Sidebar", None, icons::arrow_left, || {

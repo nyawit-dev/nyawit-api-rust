@@ -288,10 +288,17 @@ fn hit_row<'a>(
             .font(MONO)
             .color(r.methods.for_method(method))
             .into(),
-        (None, search::Target::Command(i)) => crate::ui::components::animated_icon_row(
-            (commands::COMMANDS[*i].icon)().size(ICON_MD).color(r.text_muted),
-            300.0,
-        ),
+        (None, search::Target::Command(i)) => match commands::COMMANDS[*i].icon {
+            commands::CommandIcon::Glyph(glyph) => {
+                crate::ui::components::animated_icon_row(
+                    glyph().size(ICON_MD).color(r.text_muted),
+                    300.0,
+                )
+            }
+            commands::CommandIcon::Extensions => {
+                icons::extensions_element(ICON_MD, r.text_muted)
+            }
+        },
         (None, search::Target::Workspace(_)) => crate::ui::components::animated_icon_row(
             icons::folder().size(ICON_MD).color(r.text_muted),
             300.0,

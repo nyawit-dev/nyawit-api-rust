@@ -2077,7 +2077,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     let installed_count = state.extension_ui.installed.extensions().len();
     let header = container(
         row![
-            icons::puzzle_element(TEXT_MD, t.accent_text),
+            icons::extensions_element(TEXT_MD, t.accent_text),
             text(crate::i18n::t!("sidebar.extensions").to_string())
                 .size(TEXT_LG)
                 .font(UI_FONT_MEDIUM)

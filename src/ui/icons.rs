@@ -237,6 +237,20 @@ pub fn puzzle_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
     )
 }
 
+/// Modern blocks mark for Extensions: interlocking squares, the
+/// VS Code / Lucide `blocks` shape. The subsetted icon font has no
+/// blocks/puzzle glyph, so the rail used to fall back to the plain
+/// `code` glyph — the same mark as Generate Code.
+pub fn extensions_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    svg_icon(
+        "extensions-blocks",
+        "<rect width=\"7\" height=\"7\" x=\"14\" y=\"3\" rx=\"1\"/>\
+         <path d=\"M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3\"/>",
+        size,
+        color,
+    )
+}
+
 /// Crisp vector bug icon for Report bug actions.
 pub fn bug_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
     svg_icon(
@@ -320,9 +334,6 @@ pub fn environments<'a>() -> Text<'a> {
 pub fn settings<'a>() -> Text<'a> {
     glyph('\u{e154}')
 } // settings
-pub fn extensions<'a>() -> Text<'a> {
-    glyph('\u{e093}')
-} // code (Extensions rail, VS Code style)
 
 // ── Actions ─────────────────────────────────────────────────────────────────────
 pub fn close<'a>() -> Text<'a> {

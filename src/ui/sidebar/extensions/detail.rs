@@ -52,7 +52,7 @@ pub fn detail_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
         return container(
             container(
                 column![
-                    container(icons::puzzle_element(28.0, t.accent_text))
+                    container(icons::extensions_element(28.0, t.accent_text))
                         .width(56.0)
                         .height(56.0)
                         .center_x(56.0)
