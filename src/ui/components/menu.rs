@@ -23,6 +23,14 @@ pub const ROW_ACTION: f32 = 28.0;
 /// Gap between the trigger and the panel.
 const GAP: f32 = SPACE_XS;
 
+/// Closest a panel may come to a window edge. A long panel capped at
+/// exactly the room below its trigger ended flush with (or, with the
+/// frame padding, past) the window's bottom edge: its border, shadow
+/// and pinned footer were clipped there and the footer strip read as
+/// a dim black band. Reserving this margin keeps the whole panel,
+/// footer included, inside the window.
+const EDGE_MARGIN: f32 = SPACE_MD;
+
 /// Which edge of the trigger the panel lines up with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
@@ -167,7 +175,15 @@ pub fn scrollable_panel_with_footer<'a, M: Clone + 'a>(
     labels.extend(footer_labels);
     keyboard_menu(
         t,
-        panel_frame(t, Element::new(PinnedFooter { body, footer }), width),
+        panel_frame(
+            t,
+            Element::new(PinnedFooter {
+                body,
+                footer,
+                fill: t.raised,
+            }),
+            width,
+        ),
         items,
         labels,
         checked.or(footer_checked),
@@ -620,6 +636,8 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for MenuRow<'_, M> {
 struct PinnedFooter<'a, M> {
     body: Element<'a, M>,
     footer: Element<'a, M>,
+    /// The panel surface, painted across the footer's whole strip.
+    fill: Color,
 }
 
 impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for PinnedFooter<'_, M> {
@@ -786,15 +804,33 @@ impl<M: Clone> Widget<M, iced::Theme, iced::Renderer> for PinnedFooter<'_, M> {
             );
         }
         if let Some(footer_layout) = children.next() {
-            self.footer.as_widget().draw(
-                &tree.children[1],
-                renderer,
-                theme,
-                style,
-                footer_layout,
-                cursor,
-                viewport,
-            );
+            // The footer gets its own layer, created after the body's
+            // scrollable layer: drawn in the base layer it sat under
+            // that layer, and once the list had scrolled the footer
+            // strip came out dim/black instead of the panel surface
+            // (the environment menu's "Manage environments…" band).
+            // Painting the strip first also covers any gap the footer
+            // container itself leaves unpainted.
+            let bounds = footer_layout.bounds();
+            let fill = self.fill;
+            renderer.with_layer(bounds, |renderer| {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds,
+                        ..Default::default()
+                    },
+                    Background::Color(fill),
+                );
+                self.footer.as_widget().draw(
+                    &tree.children[1],
+                    renderer,
+                    theme,
+                    style,
+                    footer_layout,
+                    cursor,
+                    viewport,
+                );
+            });
         }
     }
 
@@ -1075,12 +1111,23 @@ pub fn place(anchor: Rectangle, size: Size, align: Align, viewport: Size) -> Poi
         Align::End => anchor.x + anchor.width - size.width,
     };
     let below = anchor.y + anchor.height + GAP;
-    let y = if below + size.height > viewport.height {
-        (anchor.y - GAP - size.height).max(0.0)
+    let y = if below + size.height > viewport.height - EDGE_MARGIN {
+        anchor.y - GAP - size.height
     } else {
         below
     };
-    Point::new(x.clamp(0.0, (viewport.width - size.width).max(0.0)), y)
+    // Clamp inside the window with the edge margin on every side, so
+    // a panel taller than either side's room (or an anchor hard
+    // against an edge) still ends inside the window instead of
+    // running past its bottom. A panel larger than the window minus
+    // the margins pins to the margin; its height cap keeps that from
+    // happening for scrollable panels.
+    let max_x = (viewport.width - EDGE_MARGIN - size.width).max(EDGE_MARGIN);
+    let max_y = (viewport.height - EDGE_MARGIN - size.height).max(EDGE_MARGIN);
+    Point::new(
+        x.clamp(EDGE_MARGIN.min(max_x), max_x),
+        y.clamp(EDGE_MARGIN.min(max_y), max_y),
+    )
 }
 
 /// The tallest a panel under `anchor` may be and still fit inside
@@ -1089,8 +1136,8 @@ pub fn place(anchor: Rectangle, size: Size, align: Align, viewport: Size) -> Poi
 /// [`PanelOverlay::layout`] caps its height here and the panel's own
 /// content scrolls within the cap.
 fn available_height(anchor: Rectangle, viewport: Size) -> f32 {
-    let below = (viewport.height - anchor.y - anchor.height - GAP).max(0.0);
-    let above = (anchor.y - GAP).max(0.0);
+    let below = (viewport.height - EDGE_MARGIN - anchor.y - anchor.height - GAP).max(0.0);
+    let above = (anchor.y - GAP - EDGE_MARGIN).max(0.0);
     below.max(above)
 }
 
@@ -1379,8 +1426,8 @@ mod tests {
         let at_left_edge = Rectangle::new(Point::new(10.0, 50.0), Size::new(80.0, 24.0));
         assert_eq!(
             place(at_left_edge, size, Align::End, VIEW).x,
-            0.0,
-            "clamped inside"
+            EDGE_MARGIN,
+            "clamped inside, keeping the edge margin"
         );
     }
 
@@ -1388,10 +1435,16 @@ mod tests {
     fn a_panel_gets_the_roomier_side_of_its_anchor() {
         // A titlebar trigger: nearly the whole window is below it.
         let titlebar = Rectangle::new(Point::new(10.0, 8.0), Size::new(80.0, 36.0));
-        assert_eq!(available_height(titlebar, VIEW), 900.0 - 8.0 - 36.0 - GAP);
+        assert_eq!(
+            available_height(titlebar, VIEW),
+            900.0 - EDGE_MARGIN - 8.0 - 36.0 - GAP
+        );
         // A trigger near the bottom flips the room to above it.
         let near_bottom = Rectangle::new(Point::new(1400.0, 860.0), Size::new(30.0, 24.0));
-        assert_eq!(available_height(near_bottom, VIEW), 860.0 - GAP);
+        assert_eq!(
+            available_height(near_bottom, VIEW),
+            860.0 - GAP - EDGE_MARGIN
+        );
     }
 
     #[test]
@@ -1411,6 +1464,34 @@ mod tests {
         let near_bottom = Rectangle::new(Point::new(1400.0, 860.0), Size::new(30.0, 24.0));
         let at = place(near_bottom, Size::new(200.0, 120.0), Align::Start, VIEW);
         assert_eq!(at.y, 860.0 - GAP - 120.0, "flips above");
-        assert_eq!(at.x, 1240.0, "clamped to the right edge");
+        assert_eq!(
+            at.x,
+            1440.0 - EDGE_MARGIN - 200.0,
+            "clamped to the right edge"
+        );
+    }
+
+    #[test]
+    fn a_long_panel_under_a_top_trigger_ends_above_the_window_bottom() {
+        // The environment menu in an 800 px window: the chip sits
+        // under the titlebar and the list is far taller than the
+        // window, so the panel is capped at the room below the chip
+        // and its pinned footer must land inside the window, not
+        // flush with or past its bottom edge.
+        let view = Size::new(1280.0, 800.0);
+        let chip = Rectangle::new(Point::new(990.0, 76.0), Size::new(280.0, 36.0));
+        let height = available_height(chip, view);
+        let at = place(chip, Size::new(280.0, height), Align::End, view);
+        assert_eq!(at.y, 76.0 + 36.0 + GAP, "opens below the chip");
+        assert_eq!(
+            at.y + height,
+            800.0 - EDGE_MARGIN,
+            "the panel bottom keeps the edge margin"
+        );
+        // Even a panel taller than the cap is clamped inside.
+        let oversized = place(chip, Size::new(280.0, 900.0), Align::End, view);
+        assert!(oversized.y >= EDGE_MARGIN);
+        assert!(oversized.y + 900.0 > 800.0, "taller than the window itself");
+        assert_eq!(oversized.y, EDGE_MARGIN, "pinned to the top margin");
     }
 }

@@ -82,6 +82,104 @@ fn refresh(state: &mut AppState) -> Task<Message> {
     )
 }
 
+/// What the cached extension commands were built from: the data
+/// directory plus, per installed record, its id, name, version,
+/// effective enabled state and its manifest's `(len, mtime)` stamp.
+/// Any install, update, toggle, safe-mode change or manifest edit
+/// changes the key and rebuilds; an unchanged key reuses the cache.
+type ExtCommandKey = Vec<(String, String, (u64, u64, u64), bool, Option<(u64, u128)>)>;
+
+/// Extension-contributed palette commands, cached across palette
+/// opens. Building them reads and parses every enabled extension's
+/// `extension.toml` from disk; doing that synchronously on every
+/// open put disk IO in front of the palette's first frame.
+#[derive(Default)]
+struct ExtCommandCache {
+    key: Option<ExtCommandKey>,
+    commands: Vec<search::OwnedExtCommand>,
+}
+
+impl ExtCommandCache {
+    fn get_or_build(
+        &mut self,
+        key: ExtCommandKey,
+        build: impl FnOnce() -> Vec<search::OwnedExtCommand>,
+    ) -> Vec<search::OwnedExtCommand> {
+        if self.key.as_ref() != Some(&key) {
+            self.commands = build();
+            self.key = Some(key);
+        }
+        self.commands.clone()
+    }
+}
+
+thread_local! {
+    static EXT_COMMANDS: std::cell::RefCell<ExtCommandCache> =
+        const { std::cell::RefCell::new(ExtCommandCache { key: None, commands: Vec::new() }) };
+}
+
+fn ext_commands(state: &AppState) -> Vec<search::OwnedExtCommand> {
+    let ext_dir = state.data_dir.join("extensions");
+    let mut key: ExtCommandKey = vec![(
+        ext_dir.to_string_lossy().into_owned(),
+        String::new(),
+        (0, 0, 0),
+        false,
+        None,
+    )];
+    let mut enabled: Vec<(String, String)> = Vec::new();
+    for record in state.extension_ui.installed.extensions() {
+        let on = state.extension_ui.installed.effective_enabled(&record.id);
+        let stamp = on.then(|| {
+            std::fs::metadata(ext_dir.join(&record.id).join("extension.toml"))
+                .ok()
+                .map(|meta| {
+                    let mtime = meta
+                        .modified()
+                        .ok()
+                        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map_or(0, |since| since.as_nanos());
+                    (meta.len(), mtime)
+                })
+        });
+        key.push((
+            record.id.clone(),
+            record.name.clone(),
+            (
+                record.version.major,
+                record.version.minor,
+                record.version.patch,
+            ),
+            on,
+            stamp.flatten(),
+        ));
+        if on {
+            enabled.push((record.id.clone(), record.name.clone()));
+        }
+    }
+    EXT_COMMANDS.with(|cache| {
+        cache.borrow_mut().get_or_build(key, || {
+            let mut commands = Vec::new();
+            for (id, name) in &enabled {
+                if let Ok(manifest) =
+                    nyawit_extensions::Manifest::from_path(&ext_dir.join(id).join("extension.toml"))
+                {
+                    for cmd in manifest.commands {
+                        commands.push(search::OwnedExtCommand {
+                            extension_id: id.clone(),
+                            extension_name: name.clone(),
+                            command_id: cmd.id,
+                            title: cmd.title,
+                            category: cmd.category,
+                        });
+                    }
+                }
+            }
+            commands
+        })
+    })
+}
+
 fn corpus(state: &AppState) -> OwnedCorpus {
     let folders: HashMap<&str, &Group> = state.groups.iter().map(|g| (g.id.as_str(), g)).collect();
     let collection_name = |id: &str| {
@@ -167,26 +265,7 @@ fn corpus(state: &AppState) -> OwnedCorpus {
         .iter()
         .filter_map(|tab| tab.saved_as.as_ref().map(|(_, id)| id.clone()))
         .collect();
-    let ext_dir = state.data_dir.join("extensions");
-    let mut ext_commands = Vec::new();
-    for record in state.extension_ui.installed.extensions() {
-        if !state.extension_ui.installed.effective_enabled(&record.id) {
-            continue;
-        }
-        if let Ok(manifest) =
-            nyawit_extensions::Manifest::from_path(&ext_dir.join(&record.id).join("extension.toml"))
-        {
-            for cmd in manifest.commands {
-                ext_commands.push(search::OwnedExtCommand {
-                    extension_id: record.id.clone(),
-                    extension_name: record.name.clone(),
-                    command_id: cmd.id,
-                    title: cmd.title,
-                    category: cmd.category,
-                });
-            }
-        }
-    }
+    let ext_commands = ext_commands(state);
     OwnedCorpus {
         tabs,
         open,
@@ -374,6 +453,37 @@ mod tests {
             0,
             "duplicate Enter in the same frame is ignored"
         );
+    }
+
+    #[test]
+    fn extension_commands_are_rebuilt_only_when_the_key_changes() {
+        let builds = std::cell::Cell::new(0);
+        let mut cache = ExtCommandCache::default();
+        let key = |enabled: bool| {
+            vec![(
+                "dev.demo.ext".to_owned(),
+                "Demo".to_owned(),
+                (1, 0, 0),
+                enabled,
+                Some((42, 7)),
+            )]
+        };
+        let build = |builds: &std::cell::Cell<i32>| {
+            builds.set(builds.get() + 1);
+            vec![search::OwnedExtCommand {
+                extension_id: "dev.demo.ext".into(),
+                extension_name: "Demo".into(),
+                command_id: "demo.sync".into(),
+                title: "Sync".into(),
+                category: None,
+            }]
+        };
+        let first = cache.get_or_build(key(true), || build(&builds));
+        let second = cache.get_or_build(key(true), || build(&builds));
+        assert_eq!(builds.get(), 1, "same key: no disk re-read");
+        assert_eq!(first.len(), second.len());
+        let _ = cache.get_or_build(key(false), || build(&builds));
+        assert_eq!(builds.get(), 2, "toggling the extension rebuilds");
     }
 
     /// `cargo test --release bench_palette -- --ignored --nocapture`
