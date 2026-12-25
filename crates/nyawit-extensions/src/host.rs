@@ -612,16 +612,19 @@ fn decode_view(
 /// token-like query and fragment parameter values, the whole URL
 /// userinfo, and every occurrence of a value in `secret_values`
 /// (anywhere in the method, URL, header names or values, in any
-/// encoding) replaced by [`REDACTED`]. Header and parameter *names*
-/// survive, so the guest knows a credential is present and signs
-/// the redacted form.
+/// encoding) replaced by [`REDACTED`]. A literal credential nobody
+/// named — a JWT, a `ghp_…` token, a private key pasted under an
+/// innocuous header name or into an innocuous query parameter — is
+/// still masked by shape ([`redact_token_patterns`]). Header and
+/// parameter *names* survive, so the guest knows a credential is
+/// present and signs the redacted form.
 pub fn redact_sign_request(request: &SignRequest, secret_values: &[&str]) -> SignRequest {
     let scrub = |text: &str| -> String {
         let mut out = text.to_owned();
         for secret in secret_values {
             out = scrub_secret(&out, secret);
         }
-        out
+        redact_token_patterns(&out)
     };
     let named_credential = |name: &str| {
         request
@@ -653,12 +656,15 @@ pub fn redact_sign_request(request: &SignRequest, secret_values: &[&str]) -> Sig
 /// every occurrence of a known secret value (any encoding, via
 /// [`scrub_secret`]), credential-named fields in JSON-ish
 /// (`"password": "..."`, `'api_key': '...'`), form pairs
-/// (`password=...&...`), credential `key: value` lines, and
-/// inline `Bearer`/`Basic` tokens are replaced by [`REDACTED`].
-/// A literal secret typed into the body — never in the
-/// environment, so no caller can name its value — is therefore
-/// still masked by its field name before a `transform`,
-/// `codegen` or `protocol` guest sees it. Over-redaction of a
+/// (`password=...&...`), credential `key: value` lines, inline
+/// `Bearer`/`Basic` tokens, and credential-shaped literals nobody
+/// named ([`redact_token_patterns`]: JWTs, well-known token
+/// prefixes, private-key blocks, long high-entropy values) are
+/// replaced by [`REDACTED`]. A literal secret typed into the
+/// body — never in the environment, so no caller can name its
+/// value, and under a field name that looks like nothing — is
+/// therefore still masked before a `transform`, `codegen`,
+/// `protocol` or `exporter` guest sees it. Over-redaction of a
 /// field merely *named* like a credential is acceptable;
 /// under-redaction is the failure this avoids.
 pub fn redact_body(text: &str, secret_values: &[&str]) -> String {
@@ -669,7 +675,8 @@ pub fn redact_body(text: &str, secret_values: &[&str]) -> String {
     out = redact_quoted_credential_fields(&out);
     out = redact_form_credential_fields(&out);
     out = redact_credential_lines(&out);
-    redact_inline_auth_tokens(&out)
+    out = redact_inline_auth_tokens(&out);
+    redact_token_patterns(&out)
 }
 
 /// The collection JSON as an `exporter` (or v0.3 scoped-collection)
@@ -1063,6 +1070,316 @@ fn redact_inline_auth_tokens(text: &str) -> String {
         }
     }
     out
+}
+
+/// Credential-shaped literals masked by shape alone, for the
+/// secret nobody named: not in the environment (so no caller can
+/// scrub its value) and not under a credential-looking field name
+/// (so the name heuristics above miss it) — `{"catatan": "ghp_…"}`,
+/// `X-Custom: eyJ…`, `?data=AKIA…`. Four conservative passes:
+///
+/// - a PEM private-key block, whole (`BEGIN … PRIVATE KEY` to its
+///   `END`, or to the end of the text when the block is truncated:
+///   half a private key is still a private key);
+/// - well-known token prefixes (`ghp_`, `github_pat_`, `glpat-`,
+///   `xoxb-`, `sk-ant-`, `sk_live_`, `AKIA`, `AIza`, `ya29.`,
+///   `npm_`, `hf_`, …) followed by a long enough token body;
+/// - a JWT: three base64url segments, the header segment starting
+///   `eyJ` (`{"`), as every real JWT header does;
+/// - a long (≥40 chars) high-entropy value mixing lower case,
+///   upper case and digits (Shannon entropy ≥ 4.7 bits/char) —
+///   the shape of a random base64/base64url secret.
+///
+/// Ordinary data is deliberately spared: names, cities, numbers,
+/// dates, e-mail addresses, URLs, UUIDs and pure-hex values
+/// (hashes, git SHAs, etags) never match, and neither does a
+/// merely long identifier. A short or low-entropy literal secret
+/// under an innocuous name (a human password, a 32-char hex key)
+/// still cannot be told apart from ordinary data by shape; that
+/// residue is what caller-supplied `secret_values` and the
+/// field-name heuristics are for.
+pub fn redact_token_patterns(text: &str) -> String {
+    let out = redact_private_key_blocks(text);
+    let out = redact_prefixed_tokens(&out);
+    let out = redact_jwts(&out);
+    redact_high_entropy_values(&out)
+}
+
+/// Whether `byte` can be part of a token body.
+fn is_token_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'+' | b'/' | b'=')
+}
+
+/// Replace `text[start..end]` spans (ascending, non-overlapping)
+/// with [`REDACTED`].
+fn replace_spans(text: &str, spans: &[(usize, usize)]) -> String {
+    if spans.is_empty() {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for &(start, end) in spans {
+        out.push_str(&text[copied..start]);
+        out.push_str(REDACTED);
+        copied = end;
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+/// PEM private-key blocks, whole. The label between `BEGIN`/`END`
+/// and `PRIVATE KEY` varies (`RSA`, `EC`, `OPENSSH`, none), and in
+/// a JSON string the newlines arrive escaped — the markers
+/// themselves are what is matched, so both forms are caught.
+fn redact_private_key_blocks(text: &str) -> String {
+    let mut spans = Vec::new();
+    let mut search_from = 0;
+    while let Some(rel) = text[search_from..].find("-----BEGIN ") {
+        let start = search_from + rel;
+        let label_end = (start + 64).min(text.len());
+        let Some(marker) = text[start..label_end].find("PRIVATE KEY-----") else {
+            search_from = start + "-----BEGIN ".len();
+            continue;
+        };
+        let body_start = start + marker + "PRIVATE KEY-----".len();
+        let end = match text[body_start..].find("-----END ") {
+            Some(rel) => {
+                let end_start = body_start + rel;
+                let label_end = (end_start + 64).min(text.len());
+                match text[end_start..label_end].find("PRIVATE KEY-----") {
+                    Some(marker) => end_start + marker + "PRIVATE KEY-----".len(),
+                    // An END marker for something else: the block
+                    // is malformed, so fail closed to the text end.
+                    None => text.len(),
+                }
+            }
+            None => text.len(),
+        };
+        spans.push((start, end));
+        search_from = end;
+    }
+    replace_spans(text, &spans)
+}
+
+/// Token prefixes whose presence is itself the credential signal,
+/// with the shortest body that still counts (short bodies are
+/// ordinary words that happen to start alike: `sk-` in prose,
+/// `hf_` in an identifier).
+const TOKEN_PREFIXES: &[(&str, usize)] = &[
+    ("github_pat_", 30),
+    ("ghp_", 30),
+    ("gho_", 30),
+    ("ghu_", 30),
+    ("ghs_", 30),
+    ("ghr_", 30),
+    ("glpat-", 20),
+    ("xoxb-", 10),
+    ("xoxp-", 10),
+    ("xoxa-", 10),
+    ("xoxr-", 10),
+    ("xoxs-", 10),
+    ("xapp-", 10),
+    ("sk-ant-", 20),
+    ("sk-proj-", 20),
+    ("sk_live_", 20),
+    ("rk_live_", 20),
+    ("whsec_", 20),
+    ("sk-", 32),
+    ("AIza", 30),
+    ("ya29.", 20),
+    ("SG.", 50),
+    ("npm_", 30),
+    ("hf_", 30),
+    ("dop_v1_", 32),
+    ("shpat_", 30),
+    ("gsk_", 30),
+    ("pplx-", 30),
+    ("xai-", 30),
+    ("sq0atp-", 20),
+    ("sq0csp-", 20),
+];
+
+/// AWS access-key id prefixes: exactly 16 more upper-case/digit
+/// characters follow, and the whole id is the credential.
+const AWS_KEY_PREFIXES: &[&str] = &["AKIA", "ASIA", "ABIA", "ACCA"];
+
+fn redact_prefixed_tokens(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for &(prefix, min_body) in TOKEN_PREFIXES {
+        let mut search_from = 0;
+        while let Some(rel) = text[search_from..].find(prefix) {
+            let start = search_from + rel;
+            search_from = start + prefix.len();
+            // Mid-word occurrences are identifiers, not tokens
+            // (`myghp_…`, the `sk-` inside `task-force…`). A
+            // separator before the prefix — `/` in a URL path,
+            // `=` in a query value, `-`/`_` gluing it to a label —
+            // still counts: that is exactly where a pasted token
+            // sits.
+            if start > 0 && bytes[start - 1].is_ascii_alphanumeric() {
+                continue;
+            }
+            let mut end = start + prefix.len();
+            while end < bytes.len() && is_token_byte(bytes[end]) {
+                end += 1;
+            }
+            // A sentence full stop or a trailing separator is not
+            // part of the token.
+            while end > start + prefix.len() && matches!(bytes[end - 1], b'.' | b'-') {
+                end -= 1;
+            }
+            if end - (start + prefix.len()) >= min_body {
+                spans.push((start, end));
+            }
+        }
+    }
+    for prefix in AWS_KEY_PREFIXES {
+        let mut search_from = 0;
+        while let Some(rel) = text[search_from..].find(prefix) {
+            let start = search_from + rel;
+            search_from = start + prefix.len();
+            if start > 0 && bytes[start - 1].is_ascii_alphanumeric() {
+                continue;
+            }
+            let body = &bytes[start + prefix.len()..];
+            if body.len() >= 16
+                && body[..16]
+                    .iter()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            {
+                // Consume a longer upper-case/digit run whole: a
+                // 20-char id with more glued on is still the id.
+                let mut end = start + prefix.len() + 16;
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_uppercase() || bytes[end].is_ascii_digit())
+                {
+                    end += 1;
+                }
+                spans.push((start, end));
+            }
+        }
+    }
+    spans.sort_unstable();
+    spans.dedup();
+    // Overlapping spans (a `sk-ant-…` also matching `sk-`) merge.
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for span in spans {
+        match merged.last_mut() {
+            Some(last) if span.0 < last.1 => last.1 = last.1.max(span.1),
+            _ => merged.push(span),
+        }
+    }
+    replace_spans(text, &merged)
+}
+
+/// JWTs: `eyJ<header>.<payload>.<signature>` in base64url. The
+/// `eyJ` start (`{"` encoded) plus three segments is distinctive
+/// enough that ordinary dotted values (host names, versions,
+/// file names) never match.
+fn redact_jwts(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut search_from = 0;
+    while let Some(rel) = text[search_from..].find("eyJ") {
+        let start = search_from + rel;
+        search_from = start + 3;
+        // Mid-word `eyJ` is an identifier; after a separator
+        // (`/`, `=`, …) it is a JWT pasted into a path or value.
+        if start > 0 && bytes[start - 1].is_ascii_alphanumeric() {
+            continue;
+        }
+        let mut segments: Vec<(usize, usize)> = Vec::new();
+        let mut at = start;
+        loop {
+            let seg_start = at;
+            while at < bytes.len()
+                && (bytes[at].is_ascii_alphanumeric() || matches!(bytes[at], b'-' | b'_'))
+            {
+                at += 1;
+            }
+            segments.push((seg_start, at));
+            if at < bytes.len() && bytes[at] == b'.' && segments.len() < 3 {
+                at += 1;
+            } else {
+                break;
+            }
+        }
+        let lengths: Vec<usize> = segments.iter().map(|(s, e)| e - s).collect();
+        // Header and payload carry JSON, so neither is tiny; the
+        // signature may be empty (`alg: none`) but a present one
+        // is never a couple of characters.
+        if lengths.len() == 3
+            && lengths[0] >= 10
+            && lengths[1] >= 8
+            && (lengths[2] == 0 || lengths[2] >= 8)
+        {
+            spans.push((start, segments[2].1));
+            search_from = segments[2].1;
+        }
+    }
+    replace_spans(text, &spans)
+}
+
+/// Long high-entropy values: the shape of a random base64 or
+/// base64url secret pasted under an innocuous name. The bar is
+/// set so ordinary data stays: at least 40 characters, lower
+/// case, upper case and a digit all present, Shannon entropy at
+/// least 4.7 bits/char, and not pure hex (hashes, git SHAs and
+/// UUIDs are identifiers people legitimately share).
+fn redact_high_entropy_values(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if !is_token_byte(bytes[at]) || bytes[at] == b'.' {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while at < bytes.len() && is_token_byte(bytes[at]) && bytes[at] != b'.' {
+            at += 1;
+        }
+        if looks_like_random_secret(&text[start..at]) {
+            spans.push((start, at));
+        }
+    }
+    replace_spans(text, &spans)
+}
+
+fn looks_like_random_secret(token: &str) -> bool {
+    if token.len() < 40 {
+        return false;
+    }
+    let (mut lower, mut upper, mut digit) = (false, false, false);
+    let mut counts = [0u32; 128];
+    for byte in token.bytes() {
+        lower |= byte.is_ascii_lowercase();
+        upper |= byte.is_ascii_uppercase();
+        digit |= byte.is_ascii_digit();
+        counts[byte as usize] += 1;
+    }
+    if !(lower && upper && digit) {
+        return false;
+    }
+    // Pure hex (with `-`/`_` separators: a UUID) is an identifier
+    // shape, not a secret shape.
+    if token
+        .bytes()
+        .all(|b| b.is_ascii_hexdigit() || matches!(b, b'-' | b'_'))
+    {
+        return false;
+    }
+    let len = token.len() as f64;
+    let entropy: f64 = counts
+        .iter()
+        .filter(|&&count| count > 0)
+        .map(|&count| {
+            let p = count as f64 / len;
+            -p * p.log2()
+        })
+        .sum();
+    entropy >= 4.7
 }
 
 /// Redact the userinfo and token-like query/fragment values of

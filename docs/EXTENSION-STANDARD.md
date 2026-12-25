@@ -157,8 +157,14 @@ Aturan:
   `theme`/`icons`/`snippets`/`codegen` tanpa izin; `dynamic-variable` hanya
   `variables.read`; `auth` wajib `auth.sign` plus boleh `variables.read`;
   `transform`/`exporter` `collections.read` (+`variables.read`); `importer`
-  `collections.write` (+`variables.read`); `integration` wajib `network`
-  (+`collections.read`/`variables.read`); `ui` wajib `ui.panel`
+  `collections.read`/`collections.write` (+`variables.read`, agar bisa
+  menggabung ke collection tujuan); `integration` wajib `network`
+  (+`collections.read`/`collections.write`/`variables.read` — kombinasi
+  ketiganya sah dalam satu kind karena command `run-action` sinkronisasi
+  memang mengambil dari layanan luar, membaca collection ter-scope, lalu
+  menulis hasilnya kembali; izin di luar baris kind, mis. `auth.sign`
+  untuk `integration` atau `network` untuk `importer`, tetap ditolak, dan
+  setiap izin yang dinyatakan tetap wajib persetujuan user); `ui` wajib `ui.panel`
   (+`variables.read`); `protocol` wajib `network` (+`variables.read`);
   `component` wajib `ui.component`.
 - Nama dan deskripsi tidak boleh meniru ekstensi/aplikasi lain secara
@@ -242,7 +248,18 @@ Aturan sandbox, tanpa kecuali:
   field kredensial body ikut), jadi hasil transform yang ditampilkan
   bisa memuat `{{redacted}}`. Variabel non-secret yang nilainya
   mengandung nilai secret ditandai secret (taint) dan tidak diberikan
-  ke guest. Tidak ada izin yang membuka secret polos ke guest.
+  ke guest. Literal berbentuk kredensial yang tidak dikenal siapa pun —
+  tidak di environment dan tidak di field bernama kredensial, mis.
+  `{"catatan": "ghp_…"}`, header `X-Custom: eyJ…`, `?data=AKIA…` — juga
+  ter-redaksi berdasarkan bentuknya (blok private key PEM, prefiks token
+  umum seperti `ghp_`/`github_pat_`/`glpat-`/`xoxb-`/`sk-ant-`/
+  `sk_live_`/`AKIA`/`AIza`/`ya29.`/`npm_`/`hf_`, JWT tiga segmen, dan
+  nilai acak ≥40 karakter berentropi tinggi yang mencampur huruf
+  kecil/besar/angka); data biasa (nama, kota, angka, tanggal, email, URL,
+  UUID, hash hex) tidak ikut ter-redaksi. Secret literal pendek atau
+  berentropi rendah di nama tak mencurigakan (kata sandi manusia, kunci
+  hex 32 karakter) tetap tidak bisa dibedakan dari data biasa hanya dari
+  bentuknya. Tidak ada izin yang membuka secret polos ke guest.
 - `exporter` menerima collection JSON yang **sudah ter-redaksi host**
   dengan aturan yang sama (`redact_collection_json`): field bernama
   kredensial, variabel bertanda secret (`secret: true`,

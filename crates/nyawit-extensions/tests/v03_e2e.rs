@@ -196,23 +196,31 @@ fn v03_manifest_loader_and_scoped_collection_redaction() {
     std::fs::create_dir_all(&dir).expect("extension dir");
     std::fs::write(
         dir.join("extension.toml"),
-        "id = \"dev.v03.scoped\"\nname = \"Scoped\"\nversion = \"0.1.0\"\napi-version = \"0.3.0\"\nkind = \"integration\"\ndescription = \"Scoped collection reader.\"\nauthor = \"Nyawit Dev\"\nlicense = \"MIT\"\npermissions = [\"network\", \"collections.read\"]\nentry = \"guest.wasm\"\n",
+        "id = \"dev.v03.scoped\"\nname = \"Scoped\"\nversion = \"0.1.0\"\napi-version = \"0.3.0\"\nkind = \"integration\"\ndescription = \"Scoped collection reader.\"\nauthor = \"Nyawit Dev\"\nlicense = \"MIT\"\npermissions = [\"network\", \"collections.read\", \"collections.write\"]\nentry = \"guest.wasm\"\n",
     )
     .expect("manifest");
     std::fs::write(dir.join("guest.wasm"), &bytes).expect("wasm");
-    let granted = [Permission::Network, Permission::CollectionsRead];
+    // One integration kind declaring network + collections.read +
+    // collections.write together (the run-action sync round trip)
+    // is a valid manifest; consent still gates every permission.
+    let granted = [
+        Permission::Network,
+        Permission::CollectionsRead,
+        Permission::CollectionsWrite,
+    ];
     let ext = nyawit_extensions::load_v03_from_dir(&root.join("extensions"), "dev.v03.scoped", &granted)
         .expect("loads v0.3 extension from disk");
     assert_eq!(
         ext.manifest().map(|m| m.api_version.as_str()),
         Some("0.3.0")
     );
-    // A missing grant refuses the load.
+    // A missing grant refuses the load — here collections.write,
+    // declared but not consented to, even with the rest granted.
     assert!(
         nyawit_extensions::load_v03_from_dir(
             &root.join("extensions"),
             "dev.v03.scoped",
-            &[Permission::Network],
+            &[Permission::Network, Permission::CollectionsRead],
         )
         .is_err()
     );
@@ -234,7 +242,7 @@ fn v03_manifest_loader_and_scoped_collection_redaction() {
     let wrong_id = V03HostContext::new("dev.v03.other", granted.to_vec());
     assert!(ext.run_action("read", "", wrong_id).is_err());
     let mut widened = V03HostContext::new("dev.v03.scoped", granted.to_vec());
-    widened.granted_permissions.push(Permission::CollectionsWrite);
+    widened.granted_permissions.push(Permission::AuthSign);
     assert!(ext.run_action("read", "", widened).is_err());
 
     let _ = std::fs::remove_dir_all(&root);

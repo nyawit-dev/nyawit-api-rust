@@ -174,6 +174,22 @@ impl ExtensionKind {
     /// variables): a manifest declaring a permission outside its kind's
     /// row is rejected, so a theme can never ask for `network` and an
     /// auth guest can never ask for `collections.write`.
+    ///
+    /// `integration` is the synchronisation kind, and its commands run
+    /// on the v0.3 `run-action` world, whose whole point is the
+    /// round trip: fetch from an outside service (`network`), read
+    /// the scoped collection (`collections.read`), write the merged
+    /// result back (`collections.write`). All three together are
+    /// therefore one kind's row — no multi-capability detour through
+    /// `importer` is needed to declare them. `importer` likewise
+    /// reads as well as writes, so it can merge into (and de-duplicate
+    /// against) the collection it imports into. Allowing a permission
+    /// in the matrix grants nothing by itself: the user still consents
+    /// to every declared permission before install/load
+    /// (`MissingGrant`), the run-action host still scopes collections
+    /// and domains per call, and permissions irrelevant to a kind
+    /// (`auth.sign` for an integration, `network` for an importer)
+    /// stay rejected.
     pub fn allowed_permissions(self) -> &'static [Permission] {
         match self {
             ExtensionKind::Theme
@@ -185,10 +201,15 @@ impl ExtensionKind {
             ExtensionKind::Transform | ExtensionKind::Exporter => {
                 &[Permission::CollectionsRead, Permission::VariablesRead]
             }
-            ExtensionKind::Importer => &[Permission::CollectionsWrite, Permission::VariablesRead],
+            ExtensionKind::Importer => &[
+                Permission::CollectionsRead,
+                Permission::CollectionsWrite,
+                Permission::VariablesRead,
+            ],
             ExtensionKind::Integration => &[
                 Permission::Network,
                 Permission::CollectionsRead,
+                Permission::CollectionsWrite,
                 Permission::VariablesRead,
             ],
             ExtensionKind::Ui => &[Permission::UiPanel, Permission::VariablesRead],
