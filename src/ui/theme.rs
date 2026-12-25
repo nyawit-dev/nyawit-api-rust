@@ -464,8 +464,6 @@ pub struct Tokens {
     pub on_raised: RaisedTokens,
     /// Dims the window behind a dialog.
     pub scrim: Color,
-    /// Shadow under floating surfaces. Nothing else casts one.
-    pub shadow: Color,
     /// Code colors, shared by the code viewer and the theme previews.
     pub syntax: SyntaxColors,
 }
@@ -502,8 +500,8 @@ impl Tokens {
 
     fn from_spec(spec: &ThemeSpec) -> Tokens {
         let canvas = spec.surface;
-        // In a light theme elevation reads through the shadow, so floating
-        // things are plain white rather than a darker grey than the canvas.
+        // In a light theme floating things are plain white rather than
+        // a darker grey than the canvas.
         let raised = if spec.dark {
             spec.surface_raised
         } else {
@@ -546,11 +544,6 @@ impl Tokens {
                 Color::from_rgba(0.0, 0.0, 0.0, 0.5)
             } else {
                 Color::from_rgba(0.059, 0.090, 0.165, 0.28)
-            },
-            shadow: if spec.dark {
-                Color::from_rgba(0.0, 0.0, 0.0, 0.45)
-            } else {
-                Color::from_rgba(0.059, 0.090, 0.165, 0.16)
             },
             syntax: syntax_colors(spec, accent_text),
         }

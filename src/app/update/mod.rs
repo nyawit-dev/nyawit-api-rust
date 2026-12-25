@@ -175,6 +175,24 @@ fn affects_tree(message: &Message) -> bool {
                     | crate::message::SidebarMsg::ItemDragHover { .. }
                     | crate::message::SidebarMsg::ItemDragLeave(_)
                     | crate::message::SidebarMsg::TreeScrolled(_)
+                    // Switching the sidebar panel (or the Extensions
+                    // tab/query) does not change tree rows; the
+                    // follow-up work it schedules (Git refresh,
+                    // catalog fetch) arrives as its own message and
+                    // bumps then. Without this, first opening
+                    // Extensions/Git/Settings rebuilt and re-measured
+                    // every tree row on the same frame.
+                    | crate::message::SidebarMsg::PanelSelected(_)
+                    | crate::message::SidebarMsg::ExtensionTabChanged(_)
+                    | crate::message::SidebarMsg::ExtensionQueryChanged(_)
+                    | crate::message::SidebarMsg::ExtensionLocalPathChanged(_)
+            )
+            // Opening/closing Settings does not change tree rows.
+            // Theme and icon-theme changes are separate messages and
+            // still bump, so row icons stay fresh.
+            | Message::Settings(
+                crate::message::SettingsMsg::PageSelected(_)
+                    | crate::message::SettingsMsg::Closed
             )
     )
 }
@@ -484,6 +502,32 @@ fn handle_layout(state: &mut AppState, msg: LayoutMsg) -> Task<Message> {
 mod dirty_tests {
     use super::*;
     use crate::message::RequestMsg;
+
+    #[test]
+    fn opening_a_panel_or_settings_does_not_rebuild_the_tree() {
+        use crate::message::{SettingsMsg, SidebarMsg, SidebarPanel};
+        for panel in [
+            SidebarPanel::Collections,
+            SidebarPanel::History,
+            SidebarPanel::Environments,
+            SidebarPanel::Git,
+            SidebarPanel::Extensions,
+        ] {
+            assert!(
+                !affects_tree(&Message::Sidebar(SidebarMsg::PanelSelected(panel))),
+                "panel switch must not rebuild tree rows"
+            );
+        }
+        assert!(!affects_tree(&Message::Settings(SettingsMsg::PageSelected(
+            crate::ui::settings::Page::General
+        ))));
+        assert!(!affects_tree(&Message::Settings(SettingsMsg::Closed)));
+        // Theme/icon changes can change row icons: still rebuild.
+        assert!(affects_tree(&Message::Settings(SettingsMsg::ThemeChanged(1))));
+        assert!(affects_tree(&Message::Settings(
+            SettingsMsg::ExtensionIconsSelected(None)
+        )));
+    }
 
     #[test]
     fn viewer_navigation_never_dirties_but_edits_do() {

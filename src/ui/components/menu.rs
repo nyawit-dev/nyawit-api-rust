@@ -1052,11 +1052,13 @@ pub fn panel_style(t: &Tokens) -> container::Style {
             width: 1.0,
             radius: RADIUS_LG.into(),
         },
-        shadow: Shadow {
-            color: t.shadow,
-            offset: Vector::new(0.0, 8.0),
-            blur_radius: 24.0,
-        },
+        // No blurred shadow: the tiny-skia fallback renderer
+        // draws a quad's shadow pixmap without the damage clip
+        // mask, so every partial redraw darkens the panel
+        // interior that was not repainted (the env-menu
+        // footer and palette list turned black over time).
+        // Elevation reads from the border and raised surface.
+        shadow: Shadow::default(),
         ..Default::default()
     }
 }
@@ -1493,5 +1495,217 @@ mod tests {
         assert!(oversized.y >= EDGE_MARGIN);
         assert!(oversized.y + 900.0 > 800.0, "taller than the window itself");
         assert_eq!(oversized.y, EDGE_MARGIN, "pinned to the top margin");
+    }
+
+    /// The environment menu after scrolling to the bottom: the pinned
+    /// footer's strip must render the same panel surface as the list
+    /// body above it, not a dim/black band. Rendered through the real
+    /// popover overlay + scrollable + pinned-footer path on the
+    /// software renderer, wheel-scrolled to the end first.
+    #[test]
+    fn the_pinned_footer_renders_as_bright_as_the_scrolled_body() {
+        use iced::advanced::renderer::{Headless, Style};
+        use iced::widget::{Space, column, row};
+        use iced::{Pixels, mouse};
+        use iced_runtime::user_interface::{Cache, UserInterface};
+
+        let t = Tokens::for_theme(0);
+        let view = || -> Element<'static, String> {
+            let entries: Vec<Entry<'static, String>> = (0..60)
+                .map(|i| Item::new(format!("Global Env {i:02}"), format!("env-{i}")).into())
+                .collect();
+            let footer: Vec<Entry<'static, String>> = vec![
+                Entry::Separator,
+                Item::new("Manage environments...", "manage".to_owned()).into(),
+            ];
+            let panel = scrollable_panel_with_footer(t, entries, footer, 280.0);
+            let trigger = button(text("Col01 Env 1"))
+                .width(280.0)
+                .height(36.0)
+                .on_press("toggle".to_owned());
+            column![
+                Space::new().height(76.0),
+                row![
+                    Space::new().width(Length::Fill),
+                    popover(trigger, Some(panel), Align::End, "dismiss".to_owned()),
+                ],
+            ]
+            .into()
+        };
+        // The floating surfaces must not cast a blurred shadow: the
+        // tiny-skia fallback draws a quad's shadow pixmap without the
+        // damage clip mask, darkening panel interiors that a partial
+        // redraw did not repaint, present after present.
+        assert_eq!(panel_style(t).shadow.color.a, 0.0);
+        assert_eq!(
+            crate::ui::components::tooltip::bubble(t).shadow.color.a,
+            0.0
+        );
+        assert_eq!(
+            crate::ui::styles::tooltip_bubble(&crate::ui::theme::Palette::iced_theme_for(0))
+                .shadow
+                .color
+                .a,
+            0.0
+        );
+        let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            crate::ui::theme::UI_FONT,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let theme = crate::ui::theme::Palette::iced_theme_for(0);
+        let style = Style { text_color: t.text };
+        let size = Size::new(1280.0, 800.0);
+        let mut cache = Cache::default();
+        let mut messages: Vec<String> = Vec::new();
+        // Open, then wheel the list to its bottom over several frames.
+        for frame in 0..8 {
+            let mut ui = UserInterface::build(view(), size, cache, &mut renderer);
+            // The overlay is collected during update; draw after it,
+            // as the runtime does.
+            let events: &[Event] = if frame < 7 {
+                &[Event::Mouse(mouse::Event::WheelScrolled {
+                    delta: mouse::ScrollDelta::Lines { x: 0.0, y: -20.0 },
+                })]
+            } else {
+                &[]
+            };
+            let _ = ui.update(
+                events,
+                mouse::Cursor::Available(Point::new(1150.0, 400.0)),
+                &mut renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut messages,
+            );
+            ui.draw(
+                &mut renderer,
+                &theme,
+                &style,
+                mouse::Cursor::Available(Point::new(1150.0, 400.0)),
+            );
+            cache = ui.into_cache();
+        }
+        let pixels = renderer.screenshot(Size::new(1280, 800), 1.0, Color::BLACK);
+        if let Ok(dir) = std::env::var("NYAWIT_MENU_SHOT_DIR") {
+            let _ = image::save_buffer(
+                std::path::Path::new(&dir).join("env-menu.png"),
+                &pixels,
+                1280,
+                800,
+                image::ColorType::Rgba8,
+            );
+        }
+        let at = |x: usize, y: usize| {
+            let i = (y * 1280 + x) * 4;
+            (pixels[i], pixels[i + 1], pixels[i + 2])
+        };
+        let body = at(1150, 400);
+        // The footer strip sits just above the panel's bottom edge,
+        // which keeps EDGE_MARGIN from the window bottom.
+        let footer = at(1150, 800 - EDGE_MARGIN as usize - 20);
+        eprintln!(
+            "env menu pixels: body {body:?} footer {footer:?} raised {:?}",
+            t.raised
+        );
+        assert_eq!(
+            footer, body,
+            "the pinned footer strip must render the panel surface, \
+             as bright as the scrolled body (body {body:?}, footer {footer:?})"
+        );
+    }
+
+    /// The New menu sequence from the GUI test: open the menu with
+    /// the pointer still on the trigger, press Down once, then
+    /// Enter. The first item must be picked — in the GUI screenshot
+    /// the Export row only looked highlighted because it was the
+    /// one row repainted bright while the panel shadow darkened
+    /// the rest (see panel_style).
+    #[test]
+    fn first_down_then_enter_picks_the_first_menu_item() {
+        use iced::advanced::renderer::{Headless, Style};
+        use iced::keyboard::key::Named;
+        use iced::widget::{Space, column, row};
+        use iced::{Pixels, mouse};
+        use iced_runtime::user_interface::{Cache, UserInterface};
+
+        let t = Tokens::for_theme(0);
+        let view = || -> Element<'static, String> {
+            let entries: Vec<Entry<'static, String>> = vec![
+                Item::new("Create Collection", "create".to_owned()).into(),
+                Item::new("Open Collection", "open".to_owned()).into(),
+                Entry::Separator,
+                Item::new("New Request", "request".to_owned()).into(),
+                Entry::Separator,
+                Item::new("Export...", "export".to_owned()).into(),
+                Entry::Section("Collection Folders".to_owned()),
+                Item::new("Open collection folder", "folder".to_owned()).into(),
+            ];
+            let panel = scrollable_panel(t, entries, 280.0);
+            let trigger = button(text("New"))
+                .width(80.0)
+                .height(36.0)
+                .on_press("toggle".to_owned());
+            column![
+                Space::new().height(40.0),
+                row![
+                    Space::new().width(230.0),
+                    popover(trigger, Some(panel), Align::Start, "dismiss".to_owned()),
+                ],
+            ]
+            .into()
+        };
+        let mut renderer = iced::futures::executor::block_on(
+            <iced::Renderer as Headless>::new(
+                crate::ui::theme::UI_FONT,
+                Pixels(16.0),
+                Some("tiny-skia"),
+            ),
+        )
+        .expect("software renderer");
+        let theme = crate::ui::theme::Palette::iced_theme_for(0);
+        let style = Style { text_color: t.text };
+        let size = Size::new(1280.0, 800.0);
+        let mut cache = Cache::default();
+        // Pointer stays on the trigger, as after clicking New.
+        let cursor = mouse::Cursor::Available(Point::new(263.0, 53.0));
+        let key = |named: Named| {
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(named),
+                modified_key: keyboard::Key::Unidentified,
+                physical_key: keyboard::key::Physical::Unidentified(
+                    keyboard::key::NativeCode::Unidentified,
+                ),
+                location: keyboard::Location::Standard,
+                modifiers: keyboard::Modifiers::empty(),
+                text: None,
+                repeat: false,
+            })
+        };
+        let frames: Vec<Vec<Event>> = vec![
+            vec![Event::Mouse(mouse::Event::CursorMoved {
+                position: Point::new(263.0, 53.0),
+            })],
+            vec![key(Named::ArrowDown)],
+            vec![key(Named::Enter)],
+        ];
+        let mut picked: Vec<String> = Vec::new();
+        for events in frames {
+            let mut messages: Vec<String> = Vec::new();
+            {
+                let mut ui = UserInterface::build(view(), size, cache, &mut renderer);
+                let _ = ui.update(
+                    &events,
+                    cursor,
+                    &mut renderer,
+                    &mut iced::advanced::clipboard::Null,
+                    &mut messages,
+                );
+                ui.draw(&mut renderer, &theme, &style, cursor);
+                cache = ui.into_cache();
+            }
+            picked.extend(messages);
+        }
+        assert_eq!(picked, vec!["create".to_owned(), "dismiss".to_owned()]);
     }
 }

@@ -2,7 +2,7 @@
 //! shortcut in muted text ("New request  Ctrl T").
 
 use iced::widget::{container, row, text, tooltip::Position};
-use iced::{Alignment, Background, Border, Element, Shadow, Vector};
+use iced::{Alignment, Background, Border, Element, Shadow};
 
 use crate::ui::theme::{RADIUS_SM, SPACE_MD, SPACE_XS, TEXT_SM, TOOLTIP_DELAY, Tokens};
 
@@ -64,11 +64,13 @@ pub fn bubble(t: &Tokens) -> container::Style {
             width: 1.0,
             radius: RADIUS_SM.into(),
         },
-        shadow: Shadow {
-            color: t.shadow,
-            offset: Vector::new(0.0, 2.0),
-            blur_radius: 8.0,
-        },
+        // No blurred shadow: the tiny-skia fallback renderer
+        // draws a quad's shadow pixmap without the damage clip
+        // mask, so every partial redraw darkens the panel
+        // interior that was not repainted (the env-menu
+        // footer and palette list turned black over time).
+        // Elevation reads from the border and raised surface.
+        shadow: Shadow::default(),
         ..Default::default()
     }
 }

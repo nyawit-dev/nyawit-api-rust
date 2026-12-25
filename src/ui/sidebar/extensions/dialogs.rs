@@ -254,11 +254,13 @@ fn modal_shell<'a>(
                 width: HAIRLINE,
                 radius: MODAL_RADIUS.into(),
             },
-            shadow: iced::Shadow {
-                color: t.shadow,
-                offset: iced::Vector::new(0.0, 16.0),
-                blur_radius: 40.0,
-            },
+            // No blurred shadow: the tiny-skia fallback renderer
+            // draws a quad's shadow pixmap without the damage clip
+            // mask, so every partial redraw darkens the panel
+            // interior that was not repainted (the env-menu
+            // footer and palette list turned black over time).
+            // Elevation reads from the border and raised surface.
+            shadow: iced::Shadow::default(),
             ..Default::default()
         })
         .into()
