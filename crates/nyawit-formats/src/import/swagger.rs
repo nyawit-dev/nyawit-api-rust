@@ -3,11 +3,10 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use nyawit_core::domain::{
-    collection::{Collection, SavedRequest},
+    collection::{Collection, ExampleRequest, ExampleResponse, RequestExample, SavedRequest},
     group::ImportedCollection,
     request::{ApiKeyLocation, AuthType, BodyType, HttpMethod, KeyValue, RawBodyType},
 };
-use nyawit_core::url::percent_encode;
 
 use super::{ImportOutcome, yaml};
 
@@ -16,7 +15,12 @@ type BodyOf = fn(&Value) -> (String, BodyType);
 /// An OpenAPI 3.x or Swagger 2.0 spec (JSON or YAML) as one collection with
 /// a request per operation.
 pub fn import(input: &str) -> Result<ImportOutcome, String> {
-    let v = parse_spec(input).map_err(|e| format!("Not a valid OpenAPI/Swagger file: {e}"))?;
+    let parsed = parse_spec(input).map_err(|e| format!("Not a valid OpenAPI/Swagger file: {e}"))?;
+    // Local `$ref`s are expanded once, up front, so every reader
+    // below sees the schema/parameter/response itself instead of a
+    // placeholder. External refs cannot be fetched during an
+    // import; they stay and are named in a warning.
+    let (v, ref_warnings) = dereference(parsed);
 
     let obj = v.as_object().ok_or("spec must be a JSON object")?;
     let (base_url, body_of): (String, BodyOf) = if obj.contains_key("openapi") {
@@ -43,6 +47,7 @@ pub fn import(input: &str) -> Result<ImportOutcome, String> {
 
     let collection = Collection::new(name);
     let mut outcome = ImportOutcome::default();
+    outcome.warnings.extend(ref_warnings);
     let security = SecuritySchemes::from_spec(&v);
     let requests = walk_paths(
         &collection.id,
@@ -185,9 +190,15 @@ fn walk_paths(
                 ));
                 HttpMethod::Get
             });
-            req.url = operation_url(base_url, path, op);
-            req.headers = extract_headers(op);
+            let parameters = merged_parameters(path_item, op);
+            req.url = operation_url(base_url, path, &parameters);
+            req.params = extract_kv_params(Some(&parameters), "query");
+            req.headers = extract_headers(&parameters);
             (req.body, req.body_type) = body_of(op);
+            if let Some(description) = op.get("description").and_then(Value::as_str) {
+                req.docs = description.to_owned();
+            }
+            req.examples = extract_examples(op, &req);
             apply_security(&mut req, op, security, &label, outcome);
             if let Some(operation_id) = op.get("operationId").and_then(Value::as_str) {
                 outcome
@@ -480,19 +491,306 @@ fn scope_names(scopes: Option<&Value>) -> Vec<String> {
     }
 }
 
-fn operation_url(base_url: &str, path: &str, op: &Value) -> String {
+/// The request URL: `{id}` path parameters become `{{id}}`
+/// variables (the form the rest of the app resolves), and query
+/// parameters live in the params table rather than baked into the
+/// URL, so they stay editable rows.
+fn operation_url(base_url: &str, path: &str, _parameters: &[Value]) -> String {
     let mut url = format!("{base_url}{path}");
-    let raw_params = op.get("parameters").and_then(Value::as_array);
-    let query: Vec<String> = extract_kv_params(raw_params, "query")
-        .iter()
-        .filter(|p| p.enabled)
-        .map(|p| format!("{}={}", percent_encode(&p.key), percent_encode(&p.value)))
-        .collect();
-    if !query.is_empty() {
-        url.push(if url.contains('?') { '&' } else { '?' });
-        url.push_str(&query.join("&"));
+    let mut converted = String::with_capacity(url.len());
+    let mut chars = url.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '{' && chars.peek() != Some(&'{') {
+            let mut name = String::new();
+            let mut closed = false;
+            for inner in chars.by_ref() {
+                if inner == '}' {
+                    closed = true;
+                    break;
+                }
+                name.push(inner);
+            }
+            if closed && !name.is_empty() {
+                converted.push_str("{{");
+                converted.push_str(&name);
+                converted.push_str("}}");
+            } else {
+                converted.push('{');
+                converted.push_str(&name);
+            }
+        } else {
+            converted.push(ch);
+        }
     }
+    url = converted;
     url
+}
+
+/// Path-item parameters with the operation's own winning on the
+/// same name+location, as the spec defines.
+fn merged_parameters(path_item: &Value, op: &Value) -> Vec<Value> {
+    let mut merged: Vec<Value> = Vec::new();
+    for source in [path_item, op] {
+        if let Some(parameters) = source.get("parameters").and_then(Value::as_array) {
+            for parameter in parameters {
+                let key = (
+                    parameter
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                    parameter
+                        .get("in")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                );
+                merged.retain(|existing| {
+                    (
+                        existing
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                        existing
+                            .get("in")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                    ) != key
+                });
+                merged.push(parameter.clone());
+            }
+        }
+    }
+    merged
+}
+
+/// The operation's `responses` as saved examples, so the imported
+/// request carries the response shapes a frontend is typed from:
+/// status, description, body example (the spec's own example, or
+/// one built from the schema) and response headers.
+fn extract_examples(op: &Value, req: &SavedRequest) -> Vec<RequestExample> {
+    let Some(responses) = op.get("responses").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut examples = Vec::new();
+    for (status_key, response) in responses {
+        let status: u16 = match status_key.as_str() {
+            "default" => 200,
+            key => match key.parse() {
+                Ok(status) => status,
+                Err(_) => continue,
+            },
+        };
+        let description = response
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let mut body = String::new();
+        let mut body_type = String::new();
+        // OpenAPI 3 content map, Swagger 2 schema on the response.
+        if let Some(content) = response.get("content").and_then(Value::as_object) {
+            let preferred = content
+                .get("application/json")
+                .map(|media| ("application/json", media))
+                .or_else(|| {
+                    content
+                        .iter()
+                        .next()
+                        .map(|(mime, media)| (mime.as_str(), media))
+                });
+            if let Some((mime, media)) = preferred {
+                body_type = if mime.contains("json") {
+                    "json".to_owned()
+                } else if mime.contains("xml") {
+                    "xml".to_owned()
+                } else {
+                    "text".to_owned()
+                };
+                if let Some(example) = media.get("example") {
+                    body = example_text(example);
+                } else if let Some(examples_map) = media.get("examples").and_then(Value::as_object)
+                    && let Some(first) = examples_map.values().next()
+                    && let Some(example) = first.get("value")
+                {
+                    body = example_text(example);
+                } else if media.get("schema").is_some() {
+                    body = build_example_from_schema(media.get("schema"));
+                }
+            }
+        } else if response.get("schema").is_some() {
+            body_type = "json".to_owned();
+            body = build_example_from_schema(response.get("schema"));
+        }
+        let headers: Vec<KeyValue> = response
+            .get("headers")
+            .and_then(Value::as_object)
+            .map_or_else(Vec::new, |headers| {
+                headers
+                    .iter()
+                    .map(|(name, definition)| KeyValue {
+                        id: uuid::Uuid::new_v4().to_string(),
+                        key: name.clone(),
+                        value: definition
+                            .get("example")
+                            .or_else(|| definition.get("schema").and_then(|s| s.get("example")))
+                            .and_then(value_to_string)
+                            .unwrap_or_default(),
+                        enabled: true,
+                    })
+                    .collect()
+            });
+        examples.push(RequestExample {
+            name: if description.is_empty() {
+                format!("{status}")
+            } else {
+                format!("{status} {description}")
+            },
+            description,
+            request: ExampleRequest {
+                method: req.method.clone(),
+                url: req.url.clone(),
+                headers: req.headers.clone(),
+                params: req.params.clone(),
+                body_type: req.body_type,
+                body: req.body.clone(),
+            },
+            response: ExampleResponse {
+                status,
+                status_text: String::new(),
+                headers,
+                body_type,
+                body,
+            },
+        });
+    }
+    examples.sort_by_key(|example| example.response.status);
+    examples
+}
+
+fn example_text(example: &Value) -> String {
+    match example {
+        Value::String(text) => text.clone(),
+        other => serde_json::to_string_pretty(other).unwrap_or_default(),
+    }
+}
+
+/// Expand local `$ref`s (`#/components/...`, `#/definitions/...`,
+/// any JSON pointer) into the value they name, merging sibling
+/// keys over the target. Cycles (a schema containing itself) stop
+/// at the repeated ref and become a plain object schema, and a
+/// node budget keeps a pathological spec from exploding; external
+/// refs are left in place and reported.
+fn dereference(spec: Value) -> (Value, Vec<String>) {
+    fn lookup<'a>(root: &'a Value, reference: &str) -> Option<&'a Value> {
+        let pointer = reference.strip_prefix('#')?;
+        if pointer.is_empty() {
+            return Some(root);
+        }
+        let mut current = root;
+        for raw in pointer.strip_prefix('/')?.split('/') {
+            let key = raw.replace("~1", "/").replace("~0", "~");
+            let key = percent_decode(&key);
+            current = match current {
+                Value::Object(map) => map.get(&key)?,
+                Value::Array(items) => items.get(key.parse::<usize>().ok()?)?,
+                _ => return None,
+            };
+        }
+        Some(current)
+    }
+    fn percent_decode(text: &str) -> String {
+        let bytes = text.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%'
+                && i + 2 < bytes.len()
+                && let Ok(byte) = u8::from_str_radix(&text[i + 1..i + 3], 16)
+            {
+                out.push(byte);
+                i += 3;
+            } else {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+    fn expand(
+        value: &Value,
+        root: &Value,
+        stack: &mut Vec<String>,
+        budget: &mut usize,
+        warnings: &mut Vec<String>,
+    ) -> Value {
+        if *budget == 0 {
+            return value.clone();
+        }
+        *budget -= 1;
+        match value {
+            Value::Object(map) => {
+                if let Some(reference) = map.get("$ref").and_then(Value::as_str) {
+                    if !reference.starts_with('#') {
+                        if !warnings.iter().any(|w| w.contains(reference)) {
+                            warnings.push(format!(
+                                "external $ref \"{reference}\" was not fetched during import, so what it names is missing; inline it or import the referenced file separately"
+                            ));
+                        }
+                        return value.clone();
+                    }
+                    if stack.iter().any(|seen| seen == reference) {
+                        // A recursive schema: one level is expanded,
+                        // the repeat becomes a plain object so the
+                        // example builder terminates.
+                        return serde_json::json!({"type": "object"});
+                    }
+                    match lookup(root, reference) {
+                        Some(target) => {
+                            stack.push(reference.to_owned());
+                            let mut expanded = expand(target, root, stack, budget, warnings);
+                            stack.pop();
+                            if let Value::Object(expanded_map) = &mut expanded {
+                                for (key, sibling) in map {
+                                    if key != "$ref" {
+                                        expanded_map.insert(
+                                            key.clone(),
+                                            expand(sibling, root, stack, budget, warnings),
+                                        );
+                                    }
+                                }
+                            }
+                            return expanded;
+                        }
+                        None => {
+                            if !warnings.iter().any(|w| w.contains(reference)) {
+                                warnings.push(format!(
+                                    "$ref \"{reference}\" does not resolve inside this spec, so what it names is missing"
+                                ));
+                            }
+                            return serde_json::json!({"type": "object"});
+                        }
+                    }
+                }
+                Value::Object(
+                    map.iter()
+                        .map(|(key, item)| {
+                            (key.clone(), expand(item, root, stack, budget, warnings))
+                        })
+                        .collect(),
+                )
+            }
+            Value::Array(items) => Value::Array(
+                items
+                    .iter()
+                    .map(|item| expand(item, root, stack, budget, warnings))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+    let mut warnings = Vec::new();
+    let mut budget = 200_000usize;
+    let expanded = expand(&spec, &spec, &mut Vec::new(), &mut budget, &mut warnings);
+    (expanded, warnings)
 }
 
 fn extract_kv_params(raw: Option<&Vec<Value>>, in_type: &str) -> Vec<KeyValue> {
@@ -520,10 +818,9 @@ fn extract_kv_params(raw: Option<&Vec<Value>>, in_type: &str) -> Vec<KeyValue> {
         .collect()
 }
 
-fn extract_headers(op: &Value) -> Vec<KeyValue> {
-    let raw = op.get("parameters").and_then(|p| p.as_array());
-    let Some(arr) = raw else { return vec![] };
-    arr.iter()
+fn extract_headers(parameters: &[Value]) -> Vec<KeyValue> {
+    parameters
+        .iter()
         .filter(|p| p.get("in").and_then(|i| i.as_str()) == Some("header"))
         .map(|p| {
             let name = p.get("name").and_then(|n| n.as_str()).unwrap_or("");
@@ -550,64 +847,56 @@ fn build_example_from_schema(schema: Option<&Value>) -> String {
     let Some(s) = schema else {
         return String::new();
     };
-    let example = match s.get("type").and_then(|t| t.as_str()) {
-        Some("object") => {
-            let mut map = serde_json::Map::new();
-            if let Some(props) = s.get("properties").and_then(|p| p.as_object()) {
-                for (k, v) in props {
-                    let val = schema_to_example(v);
-                    map.insert(k.clone(), val);
-                }
-            }
-            serde_json::Value::Object(map)
-        }
-        Some("array") => {
-            let items = s.get("items");
-            let item = items.and_then(|i| {
-                let ex = build_example_from_schema(Some(i));
-                if ex.is_empty() {
-                    None
-                } else {
-                    serde_json::from_str(&ex).ok()
-                }
-            });
-            serde_json::Value::Array(item.into_iter().collect())
-        }
-        Some("string") => serde_json::Value::String(
-            s.get("example")
-                .and_then(|e| e.as_str())
-                .unwrap_or("string")
-                .to_owned(),
-        ),
-        Some("number" | "integer") => s
-            .get("example")
-            .cloned()
-            .unwrap_or(serde_json::Value::Number(serde_json::Number::from(0))),
-        Some("boolean") => s
-            .get("example")
-            .and_then(serde_json::Value::as_bool)
-            .map_or(serde_json::Value::Bool(false), serde_json::Value::Bool),
-        _ => s
-            .get("example")
-            .or_else(|| s.get("default"))
-            .cloned()
-            .unwrap_or(serde_json::Value::Null),
-    };
+    let example = schema_to_example(s);
+    if example.is_null() {
+        return String::new();
+    }
     serde_json::to_string_pretty(&example).expect("a JSON value always serializes")
 }
 
 fn schema_to_example(s: &Value) -> Value {
-    // References aren't resolved; a placeholder keeps the example valid.
-    if s.get("$ref").is_some() {
-        return Value::String("string".to_owned());
+    if let Some(example) = s.get("example").or_else(|| s.get("default")) {
+        return example.clone();
     }
-    match s.get("type").and_then(|t| t.as_str()) {
-        Some("object") => {
+    if let Some(values) = s.get("enum").and_then(Value::as_array)
+        && let Some(first) = values.first()
+    {
+        return first.clone();
+    }
+    if let Some(all_of) = s.get("allOf").and_then(Value::as_array) {
+        // Merge every part's object example; the schema's own
+        // properties win last.
+        let mut merged = serde_json::Map::new();
+        for part in all_of {
+            if let Value::Object(map) = schema_to_example(part) {
+                merged.extend(map);
+            }
+        }
+        if let Some(props) = s.get("properties").and_then(Value::as_object) {
+            for (key, value) in props {
+                merged.insert(key.clone(), schema_to_example(value));
+            }
+        }
+        return Value::Object(merged);
+    }
+    for key in ["oneOf", "anyOf"] {
+        if let Some(options) = s.get(key).and_then(Value::as_array)
+            && let Some(first) = options.first()
+        {
+            return schema_to_example(first);
+        }
+    }
+    match s.get("type").and_then(Value::as_str) {
+        Some("object") | None if s.get("properties").is_some() => {
             let mut map = serde_json::Map::new();
-            if let Some(props) = s.get("properties").and_then(|p| p.as_object()) {
+            if let Some(props) = s.get("properties").and_then(Value::as_object) {
                 for (k, v) in props {
                     map.insert(k.clone(), schema_to_example(v));
                 }
+            } else if let Some(additional) = s.get("additionalProperties")
+                && additional.is_object()
+            {
+                map.insert("key".to_owned(), schema_to_example(additional));
             }
             Value::Object(map)
         }
@@ -616,24 +905,22 @@ fn schema_to_example(s: &Value) -> Value {
             Value::Array(item.into_iter().collect())
         }
         Some("string") => Value::String(
-            s.get("example")
-                .and_then(|e| e.as_str())
-                .unwrap_or("string")
-                .to_owned(),
+            match s.get("format").and_then(Value::as_str) {
+                Some("date-time") => "2026-01-01T00:00:00Z",
+                Some("date") => "2026-01-01",
+                Some("uuid") => "00000000-0000-4000-8000-000000000000",
+                Some("email") => "user@example.com",
+                Some("uri" | "url") => "https://example.com",
+                _ => "string",
+            }
+            .to_owned(),
         ),
-        Some("number" | "integer") => s
-            .get("example")
-            .cloned()
-            .unwrap_or(Value::Number(serde_json::Number::from(0))),
-        Some("boolean") => s
-            .get("example")
-            .and_then(serde_json::Value::as_bool)
-            .map_or(Value::Bool(false), Value::Bool),
-        _ => s
-            .get("example")
-            .or_else(|| s.get("default"))
-            .cloned()
-            .unwrap_or(Value::Null),
+        Some("number") => Value::Number(
+            serde_json::Number::from_f64(0.0).unwrap_or_else(|| serde_json::Number::from(0)),
+        ),
+        Some("integer") => Value::Number(serde_json::Number::from(0)),
+        Some("boolean") => Value::Bool(false),
+        _ => Value::Null,
     }
 }
 
@@ -1065,5 +1352,86 @@ paths:
     fn rejects_invalid_json() {
         let err = import("not json").unwrap_err();
         assert!(err.contains("JSON") || err.contains("YAML"));
+    }
+
+    #[test]
+    fn refs_responses_and_path_params_survive_import() {
+        let spec = r##"{
+            "openapi": "3.0.0",
+            "info": {"title": "Shop"},
+            "servers": [{"url": "http://localhost:3000"}],
+            "paths": {
+                "/users/{id}": {
+                    "parameters": [
+                        {"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}},
+                        {"$ref": "#/components/parameters/Trace"}
+                    ],
+                    "get": {
+                        "summary": "Get user",
+                        "description": "One user by id.",
+                        "responses": {
+                            "200": {
+                                "description": "The user",
+                                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/User"}}}
+                            },
+                            "404": {
+                                "description": "Missing",
+                                "content": {"application/json": {"example": {"error": "not found"}}}
+                            }
+                        }
+                    }
+                }
+            },
+            "components": {
+                "parameters": {
+                    "Trace": {"name": "X-Trace", "in": "header", "required": true, "schema": {"type": "string"}}
+                },
+                "schemas": {
+                    "User": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "integer"},
+                            "email": {"type": "string", "format": "email"},
+                            "role": {"enum": ["admin", "member"]},
+                            "friend": {"$ref": "#/components/schemas/User"}
+                        }
+                    }
+                }
+            }
+        }"##;
+        let outcome = super::import(spec).unwrap();
+        let request = &outcome.collections[0].requests[0];
+        assert_eq!(request.url, "http://localhost:3000/users/{{id}}");
+        assert_eq!(request.docs, "One user by id.");
+        assert!(
+            request.headers.iter().any(|h| h.key == "X-Trace"),
+            "path-item $ref parameter: {:?}",
+            request.headers
+        );
+        assert_eq!(request.examples.len(), 2);
+        let ok = &request.examples[0];
+        assert_eq!(ok.response.status, 200);
+        let body: Value = serde_json::from_str(&ok.response.body).unwrap();
+        assert_eq!(body["email"], "user@example.com");
+        assert_eq!(body["role"], "admin");
+        assert!(
+            body["friend"].is_object(),
+            "recursive ref terminates: {body}"
+        );
+        assert_eq!(request.examples[1].response.status, 404);
+        assert!(request.examples[1].response.body.contains("not found"));
+    }
+
+    #[test]
+    fn external_refs_warn_instead_of_vanishing() {
+        let spec = r##"{"openapi": "3.0.0", "info": {"title": "T"}, "paths": {
+            "/x": {"get": {"responses": {"200": {"description": "ok",
+                "content": {"application/json": {"schema": {"$ref": "other.yaml#/Thing"}}}}}}}}}"##;
+        let outcome = super::import(spec).unwrap();
+        assert!(
+            outcome.warnings.iter().any(|w| w.contains("other.yaml")),
+            "{:?}",
+            outcome.warnings
+        );
     }
 }

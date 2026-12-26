@@ -18,7 +18,9 @@ nyawit-store.workspace = true
 dirs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+reqwest.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tokio-util.workspace = true
 uuid.workspace = true
 
 [lints]

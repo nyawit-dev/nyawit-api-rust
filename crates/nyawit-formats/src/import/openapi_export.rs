@@ -9,7 +9,11 @@
 //!
 //! What OpenAPI has no place for — folders, scripts, cookies — is flattened
 //! rather than dropped: folders become `tags`, and operation ids come from
-//! the collection's source when it was imported from a spec.
+//! the collection's source when it was imported from a spec. Saved response
+//! examples become `responses` with inferred schemas, and `{{id}}`/`:id`
+//! path segments become `{id}` path parameters — the shapes a frontend
+//! generator needs, and the importer reads them back as examples and
+//! `{{id}}` variables.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -176,8 +180,10 @@ fn paths_of(
     for (req, path) in requests.iter().zip(paths) {
         let path = path.split(['?', '#']).next().unwrap_or("");
         let path = if path.is_empty() { "/" } else { path };
+        let (path, path_params) = normalize_path_params(path);
         let operation = operation_of(
             req,
+            &path_params,
             tags.get(&req.id).map(String::as_str),
             security.get(&req.id).map(String::as_str),
             operations.get(&req.id).map(String::as_str),
@@ -205,6 +211,7 @@ fn collect_tags(groups: &[ImportedGroup], tags: &mut HashMap<String, String>) {
 
 fn operation_of(
     req: &SavedRequest,
+    path_params: &[String],
     tag: Option<&str>,
     security: Option<&str>,
     operation_id: Option<&str>,
@@ -223,6 +230,14 @@ fn operation_of(
     // The URL owns the enabled query rows; rebuild them from the table so a
     // disabled row survives as `required: false` instead of being sent.
     let mut parameters = Vec::new();
+    for name in path_params {
+        parameters.push(json!({
+            "name": name,
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" },
+        }));
+    }
     for param in sync_params_from_url(&req.url, &req.params) {
         parameters.push(json!({
             "name": param.key,
@@ -250,7 +265,265 @@ fn operation_of(
     if let Some(body) = request_body(req) {
         op["requestBody"] = body;
     }
+    if !req.docs.trim().is_empty() {
+        op["description"] = Value::String(req.docs.clone());
+    }
+    op["responses"] = responses_of(req);
     op
+}
+
+/// `{{id}}`, `:id` and `{id}` path segments as OpenAPI `{id}`, with
+/// the parameter names in order. A `{{baseUrl}}`-style variable that
+/// is the whole first segment is a server template, not a parameter,
+/// and is left alone.
+fn normalize_path_params(path: &str) -> (String, Vec<String>) {
+    let mut names = Vec::new();
+    let segments: Vec<String> = path
+        .split('/')
+        .enumerate()
+        .map(|(index, segment)| {
+            let name = if let Some(inner) = segment
+                .strip_prefix("{{")
+                .and_then(|rest| rest.strip_suffix("}}"))
+                .filter(|inner| index > 0 && !inner.is_empty())
+            {
+                Some(inner)
+            } else if let Some(inner) = segment
+                .strip_prefix(':')
+                .filter(|inner| !inner.is_empty() && !inner.contains(':'))
+            {
+                Some(inner)
+            } else if let Some(inner) = segment
+                .strip_prefix('{')
+                .and_then(|rest| rest.strip_suffix('}'))
+                .filter(|inner| !inner.is_empty())
+            {
+                Some(inner)
+            } else {
+                None
+            };
+            match name {
+                Some(name) => {
+                    if !names.iter().any(|seen| seen == name) {
+                        names.push(name.to_owned());
+                    }
+                    format!("{{{name}}}")
+                }
+                None => segment.to_owned(),
+            }
+        })
+        .collect();
+    (segments.join("/"), names)
+}
+
+/// The operation's `responses` from its saved examples: one entry
+/// per status, schema inferred and merged across examples of that
+/// status, the first example body kept as the media example.
+/// Without examples a bare `200 OK` keeps the document valid and
+/// says, by omission, that the shape is undocumented.
+fn responses_of(req: &SavedRequest) -> Value {
+    let mut by_status: BTreeMap<u16, Vec<&nyawit_core::domain::collection::RequestExample>> =
+        BTreeMap::new();
+    for example in &req.examples {
+        by_status
+            .entry(example.response.status)
+            .or_default()
+            .push(example);
+    }
+    if by_status.is_empty() {
+        return json!({ "200": { "description": "OK" } });
+    }
+    let mut responses = Map::new();
+    for (status, examples) in by_status {
+        let first = examples[0];
+        let description = if !first.description.trim().is_empty() {
+            first.description.clone()
+        } else if !first.response.status_text.trim().is_empty() {
+            first.response.status_text.clone()
+        } else {
+            reason_phrase(status).to_owned()
+        };
+        let mut response = json!({ "description": description });
+        let mut schema: Option<Value> = None;
+        let mut example_body: Option<Value> = None;
+        let mut mime = "application/json".to_owned();
+        for example in &examples {
+            if let Some(content_type) = example
+                .response
+                .headers
+                .iter()
+                .find(|header| header.key.eq_ignore_ascii_case("content-type"))
+            {
+                mime = content_type
+                    .value
+                    .split(';')
+                    .next()
+                    .unwrap_or("application/json")
+                    .trim()
+                    .to_owned();
+            } else if example.response.body_type == "xml" {
+                mime = "application/xml".to_owned();
+            } else if example.response.body_type == "text" {
+                mime = "text/plain".to_owned();
+            }
+            if example.response.body.trim().is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<Value>(&example.response.body) {
+                Ok(value) => {
+                    let inferred = value_to_schema(&value);
+                    schema = Some(match schema {
+                        Some(existing) => merge_schemas(existing, inferred),
+                        None => inferred,
+                    });
+                    example_body.get_or_insert(value);
+                }
+                Err(_) => {
+                    schema.get_or_insert_with(
+                        || json!({ "type": "string", "example": example.response.body }),
+                    );
+                }
+            }
+        }
+        if let Some(schema) = schema {
+            let mut media = json!({ "schema": schema });
+            if let Some(example) = example_body {
+                media["example"] = example;
+            }
+            response["content"] = json!({ mime: media });
+        }
+        let headers: Map<String, Value> = first
+            .response
+            .headers
+            .iter()
+            .filter(|header| {
+                !header.key.trim().is_empty()
+                    && !header.key.eq_ignore_ascii_case("content-type")
+                    && !nyawit_core::secrets::is_credential_name(&header.key)
+            })
+            .map(|header| {
+                (
+                    header.key.clone(),
+                    json!({
+                        "schema": { "type": "string" },
+                        "example": header.value,
+                    }),
+                )
+            })
+            .collect();
+        if !headers.is_empty() {
+            response["headers"] = Value::Object(headers);
+        }
+        responses.insert(status.to_string(), response);
+    }
+    Value::Object(responses)
+}
+
+fn reason_phrase(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        304 => "Not Modified",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        409 => "Conflict",
+        422 => "Unprocessable Entity",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        _ => "Response",
+    }
+}
+
+/// Two inferred schemas as one: object properties union with
+/// `required` intersected, arrays merge items, integer widens to
+/// number, anything else conflicting becomes `anyOf`.
+fn merge_schemas(a: Value, b: Value) -> Value {
+    if a == b {
+        return a;
+    }
+    let (Some(a_obj), Some(b_obj)) = (a.as_object(), b.as_object()) else {
+        return json!({ "anyOf": [a, b] });
+    };
+    let a_type = a_obj.get("type").and_then(Value::as_str);
+    let b_type = b_obj.get("type").and_then(Value::as_str);
+    match (a_type, b_type) {
+        (Some("object"), Some("object")) => {
+            let mut properties = Map::new();
+            let a_props = a_obj.get("properties").and_then(Value::as_object);
+            let b_props = b_obj.get("properties").and_then(Value::as_object);
+            for (key, schema) in a_props.into_iter().flatten() {
+                properties.insert(key.clone(), schema.clone());
+            }
+            for (key, schema) in b_props.into_iter().flatten() {
+                match properties.remove(key) {
+                    Some(existing) => {
+                        properties.insert(key.clone(), merge_schemas(existing, schema.clone()));
+                    }
+                    None => {
+                        properties.insert(key.clone(), schema.clone());
+                    }
+                }
+            }
+            let required_of = |obj: &Map<String, Value>| -> Vec<String> {
+                obj.get("required")
+                    .and_then(Value::as_array)
+                    .map_or_else(Vec::new, |items| {
+                        items
+                            .iter()
+                            .filter_map(|item| item.as_str().map(str::to_owned))
+                            .collect()
+                    })
+            };
+            let a_required = required_of(a_obj);
+            let b_required = required_of(b_obj);
+            let required: Vec<String> = a_required
+                .into_iter()
+                .filter(|key| b_required.contains(key))
+                .collect();
+            let mut merged = json!({ "type": "object", "properties": properties });
+            if !required.is_empty() {
+                merged["required"] = json!(required);
+            }
+            merged
+        }
+        (Some("array"), Some("array")) => {
+            let items = match (a_obj.get("items"), b_obj.get("items")) {
+                (Some(a_items), Some(b_items)) => merge_schemas(a_items.clone(), b_items.clone()),
+                (Some(items), None) | (None, Some(items)) => items.clone(),
+                (None, None) => json!({}),
+            };
+            json!({ "type": "array", "items": items })
+        }
+        (Some("integer"), Some("number")) | (Some("number"), Some("integer")) => {
+            json!({ "type": "number" })
+        }
+        (Some(x), Some(y)) if x == y => {
+            let mut merged = a.clone();
+            if let Some(obj) = merged.as_object_mut() {
+                obj.remove("example");
+            }
+            merged
+        }
+        _ => {
+            let mut options = Vec::new();
+            for schema in [a, b] {
+                if let Some(any_of) = schema.get("anyOf").and_then(Value::as_array) {
+                    options.extend(any_of.iter().cloned());
+                } else if !options.contains(&schema) {
+                    options.push(schema);
+                }
+            }
+            json!({ "anyOf": options })
+        }
+    }
 }
 
 fn request_body(req: &SavedRequest) -> Option<Value> {
@@ -315,16 +588,31 @@ fn value_to_schema(value: &Value) -> Value {
             "example": n,
         }),
         Value::String(text) => json!({ "type": "string", "example": text }),
-        Value::Array(items) => json!({
-            "type": "array",
-            "items": items.first().map(value_to_schema).unwrap_or(json!({})),
-        }),
+        Value::Array(items) => {
+            let mut merged: Option<Value> = None;
+            for item in items {
+                let schema = value_to_schema(item);
+                merged = Some(match merged {
+                    Some(existing) => merge_schemas(existing, schema),
+                    None => schema,
+                });
+            }
+            json!({
+                "type": "array",
+                "items": merged.unwrap_or(json!({})),
+            })
+        }
         Value::Object(object) => {
             let properties: Map<String, Value> = object
                 .iter()
                 .map(|(key, value)| (key.clone(), value_to_schema(value)))
                 .collect();
-            json!({ "type": "object", "properties": properties })
+            let required: Vec<&String> = object.keys().collect();
+            let mut schema = json!({ "type": "object", "properties": properties });
+            if !required.is_empty() {
+                schema["required"] = json!(required);
+            }
+            schema
         }
     }
 }
@@ -631,5 +919,84 @@ mod tests {
         assert_eq!(value["openapi"], "3.0.3");
         assert_eq!(value["paths"], json!({}));
         assert!(swagger::import(&text).is_ok());
+    }
+    #[test]
+    fn examples_become_responses_and_path_params_are_declared() {
+        use nyawit_core::domain::collection::{ExampleRequest, ExampleResponse, RequestExample};
+        let mut collection = ImportedCollection {
+            collection: Collection::new("Shop".to_owned()),
+            requests: Vec::new(),
+            groups: Vec::new(),
+        };
+        let mut req = SavedRequest::new_in(collection.collection.id.clone(), "Get user".to_owned());
+        req.url = "{{baseUrl}}/users/{{id}}".to_owned();
+        req.examples = vec![
+            RequestExample {
+                name: "200".to_owned(),
+                description: String::new(),
+                request: ExampleRequest::default(),
+                response: ExampleResponse {
+                    status: 200,
+                    status_text: "OK".to_owned(),
+                    headers: vec![KeyValue {
+                        id: "h1".to_owned(),
+                        key: "Content-Type".to_owned(),
+                        value: "application/json".to_owned(),
+                        enabled: true,
+                    }],
+                    body_type: "json".to_owned(),
+                    body: r#"{"id": 1, "email": "a@example.com"}"#.to_owned(),
+                },
+            },
+            RequestExample {
+                name: "404".to_owned(),
+                description: "Missing".to_owned(),
+                request: ExampleRequest::default(),
+                response: ExampleResponse {
+                    status: 404,
+                    status_text: String::new(),
+                    headers: Vec::new(),
+                    body_type: "json".to_owned(),
+                    body: r#"{"error": "not found"}"#.to_owned(),
+                },
+            },
+        ];
+        collection.requests.push(req);
+        let doc: Value = serde_json::from_str(&export(&collection, WITH_SECRETS)).unwrap();
+        let path = doc["paths"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .next()
+            .unwrap()
+            .clone();
+        assert!(path.ends_with("/users/{id}"), "{path}");
+        let operation = &doc["paths"][&path]["get"];
+        let parameters = operation["parameters"].as_array().unwrap();
+        assert!(
+            parameters
+                .iter()
+                .any(|p| p["name"] == "id" && p["in"] == "path" && p["required"] == true),
+            "{parameters:?}"
+        );
+        let ok = &operation["responses"]["200"]["content"]["application/json"];
+        assert_eq!(ok["schema"]["properties"]["id"]["type"], "integer");
+        let required: Vec<&str> = ok["schema"]["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(
+            required.contains(&"id") && required.contains(&"email"),
+            "{required:?}"
+        );
+        assert_eq!(ok["example"]["email"], "a@example.com");
+        assert_eq!(operation["responses"]["404"]["description"], "Missing");
+        // And the importer reads it back as examples + {{id}}.
+        let back = swagger::import(&export(&collection, WITH_SECRETS)).unwrap();
+        let request = &back.collections[0].requests[0];
+        assert!(request.url.contains("/users/{{id}}"), "{}", request.url);
+        assert_eq!(request.examples.len(), 2);
     }
 }

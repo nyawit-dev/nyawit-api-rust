@@ -214,6 +214,13 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
                         McpPermission::Send => p.send = !p.send,
                         McpPermission::Ui => p.ui = !p.ui,
                         McpPermission::ReadOnly => p.read_only = !p.read_only,
+                        McpPermission::GetOnly => p.send_get_only = !p.send_get_only,
+                        McpPermission::LocalhostAnyPort => {
+                            p.send_localhost_any_port = !p.send_localhost_any_port;
+                        }
+                        McpPermission::PrivateHosts => {
+                            p.allow_private_hosts = !p.allow_private_hosts;
+                        }
                     }
                 }
             });
@@ -232,6 +239,23 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
         }
         SettingsMsg::McpCopyConfig => return mcp_copy_config(state, false),
         SettingsMsg::McpCopyStdioConfig => return mcp_copy_config(state, true),
+        SettingsMsg::McpCopyAgentConfig(agent, stdio) => {
+            return mcp_copy_agent_config(state, &agent, stdio);
+        }
+        SettingsMsg::McpFrontendPreset(handle) => {
+            mcp_update(state, |config| {
+                if let Some(allowed) = config.collections.iter_mut().find(|c| c.handle == handle) {
+                    let hosts = allowed.permissions.allowed_hosts.clone();
+                    allowed.permissions = nyawit_commands::frontend_preset();
+                    allowed.permissions.allowed_hosts = hosts;
+                }
+            });
+            state.status_message = Some(
+                "Preset applied: AI may read, write and send to localhost for this collection (no delete, no UI)"
+                    .to_owned(),
+            );
+        }
+        SettingsMsg::McpTestConnection => mcp_test_connection(state),
         SettingsMsg::McpWhenClosedChanged(choice) => {
             mcp_update(state, |config| config.when_closed = choice);
         }
@@ -530,6 +554,99 @@ fn mcp_copy_config(state: &mut AppState, stdio: bool) -> Task<Message> {
     state.status_message =
         Some("MCP configuration copied; paste it into your AI agent's MCP settings".to_owned());
     iced::clipboard::write::<Message>(serde_json::to_string_pretty(&text).unwrap_or_default())
+}
+
+/// The stdio bridge executable path, beside this app.
+fn mcp_stdio_exe() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| {
+            path.parent().map(|dir| {
+                dir.join(if cfg!(windows) {
+                    "nyawit-cli.exe"
+                } else {
+                    "nyawit-cli"
+                })
+            })
+        })
+        .map_or_else(
+            || "nyawit-cli".to_owned(),
+            |path| path.to_string_lossy().into_owned(),
+        )
+}
+
+fn mcp_copy_agent_config(state: &mut AppState, agent: &str, stdio: bool) -> Task<Message> {
+    mcp_update(state, |_| {});
+    let config = match nyawit_commands::load_config(&mcp_dir(state)) {
+        Ok(config) => config,
+        Err(e) => {
+            state.status_message = Some(e);
+            return Task::none();
+        }
+    };
+    let url = state
+        .mcp_server_url
+        .clone()
+        .unwrap_or_else(|| format!("http://127.0.0.1:{}/mcp", config.control_port));
+    let exe = mcp_stdio_exe();
+    let text =
+        nyawit_commands::agent_config(agent, &url, &config.token, stdio.then_some(exe.as_str()));
+    state.status_message = Some(format!(
+        "MCP configuration for {agent} copied; paste it into its MCP settings"
+    ));
+    iced::clipboard::write::<Message>(text)
+}
+
+/// An honest readiness check: it verifies this side (switch,
+/// checked collections, token, server address, last agent call).
+/// It cannot dial the agent; the agent connects to us.
+fn mcp_test_connection(state: &mut AppState) {
+    let dir = mcp_dir(state);
+    let config = match nyawit_commands::load_config(&dir) {
+        Ok(config) => config,
+        Err(e) => {
+            state.status_message = Some(format!("MCP check failed: {e}"));
+            return;
+        }
+    };
+    if !config.enabled {
+        state.status_message =
+            Some("MCP check: AI access is off — turn it on above first".to_owned());
+        return;
+    }
+    if config.collections.is_empty() {
+        state.status_message = Some(
+            "MCP check: on, but no collection is checked — an agent would see nothing".to_owned(),
+        );
+        return;
+    }
+    let server = state
+        .mcp_server_url
+        .clone()
+        .unwrap_or_else(|| format!("http://127.0.0.1:{}/mcp", config.control_port));
+    let audit = nyawit_commands::audit_tail(&dir, 1);
+    let last = audit.last().map_or_else(
+        || "no agent has called yet".to_owned(),
+        |entry| {
+            format!(
+                "last agent call: {} ({})",
+                entry["tool"].as_str().unwrap_or("?"),
+                if entry["ok"] == serde_json::json!(true) {
+                    "ok"
+                } else {
+                    "refused"
+                }
+            )
+        },
+    );
+    let agent = state.mcp_agent.as_ref().map_or_else(
+        || "no agent connected yet".to_owned(),
+        |(name, tool)| format!("{name} connected (last tool: {tool})"),
+    );
+    state.status_message = Some(format!(
+        "MCP ready: {} collection(s) allowed at {server}; {agent}; {last}",
+        config.collections.len()
+    ));
 }
 
 #[cfg(test)]
