@@ -1536,6 +1536,8 @@ fn transactional_bru_replace_expected(
         let _ = fs::remove_dir_all(root.join(&staging_rel));
         let _ = fs::remove_dir_all(root.join(&rollback_rel));
         let _ = fs::remove_file(root.join(MIGRATION_JOURNAL));
+        // Drop the state dir too when nothing (a backup) remains in it.
+        let _ = fs::remove_dir(root.join(".nyawit"));
     };
     // Stage and verify the whole tree before touching the folder.
     let stage = (|| -> Result<()> {
@@ -1892,6 +1894,8 @@ fn resume_migration_journal(
         let _ = fs::remove_dir_all(&staging);
         let _ = fs::remove_dir_all(&rollback_dir);
         let _ = fs::remove_file(root.join(MIGRATION_JOURNAL));
+        // Drop the state dir too when nothing (a backup) remains in it.
+        let _ = fs::remove_dir(root.join(".nyawit"));
     };
     if state == "staged" {
         // The swap never finished: restore overwritten files,

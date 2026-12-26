@@ -146,10 +146,10 @@ fn windows_available_space(dir: &Path) -> Option<u64> {
     #[allow(unsafe_code)]
     let ok = unsafe {
         windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
-            windows_sys::core::PCWSTR(wide.as_ptr()),
-            Some(&mut free_for_caller),
-            None,
-            None,
+            wide.as_ptr(),
+            &mut free_for_caller,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
         )
     };
     (ok != 0).then_some(free_for_caller)

@@ -1635,7 +1635,11 @@ pub(super) fn reload_workspace_data(state: &mut AppState) -> bool {
     // Persist the live session (tabs, including modified ones)
     // before replacing data from disk, so a reload can never lose
     // an unsaved tab edit that only existed in memory.
+    let owed = (state.session_dirty, state.session_autosave_pending);
     crate::app::session::persist_session(state);
+    // The snapshot above is not the user's manual save: a save owed
+    // before the reload is still owed after it.
+    (state.session_dirty, state.session_autosave_pending) = owed;
     if let Some(store) = &state.store
         && let Err(e) = store.flush()
     {

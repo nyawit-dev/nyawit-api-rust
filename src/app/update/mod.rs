@@ -1080,7 +1080,7 @@ mod modal_focus_tests {
         );
 
         // The same presses without the scope walk out of the dialog.
-        for _ in 0..4 * fields {
+        for _ in 0..400 {
             apply(
                 &mut ui,
                 &renderer,

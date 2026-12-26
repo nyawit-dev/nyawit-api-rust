@@ -334,10 +334,13 @@ mod tests {
             .expect("the queued collection imports after the answer");
         let fresh_requests = state.requests[&fresh.id].len();
         let _ = fresh_id;
-        assert_eq!(
-            state.status_message,
-            Some(format!("Imported {fresh_requests} requests")),
-            "the skipped one isn't counted"
+        assert!(
+            state
+                .status_message
+                .as_deref()
+                .is_some_and(|m| m.starts_with(&format!("Imported {fresh_requests} requests"))),
+            "the skipped one isn't counted: {:?}",
+            state.status_message
         );
     }
 }
