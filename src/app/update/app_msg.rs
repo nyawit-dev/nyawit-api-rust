@@ -629,6 +629,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             state.bru_migration_dialog = Some(crate::state::workspaces::BruMigrationDialog::Ask {
                 folders,
                 pending: crate::state::workspaces::BruOpenAction::Boot,
+                backup: true,
             });
             return Task::none();
         }

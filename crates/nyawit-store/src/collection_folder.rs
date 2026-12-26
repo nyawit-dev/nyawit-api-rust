@@ -1096,6 +1096,8 @@ pub enum BruMigrationStage {
     Scanning,
     /// Reading and parsing the whole collection.
     Reading,
+    /// Copying the `.bru` files to the backup folder the user asked for.
+    BackingUp,
     /// Writing the YAML tree, one file at a time.
     WritingYaml,
     /// Removing the `.bru` files the YAML tree replaces.
@@ -1134,6 +1136,11 @@ pub struct BruMigrationReport {
     /// removes a file it did not load — and the caller surfaces
     /// these instead of reporting a clean migration.
     pub warnings: Vec<String>,
+    /// Where the `.bru` files were backed up before migration, when
+    /// the user chose to keep a backup; `None` when they declined.
+    pub backup_path: Option<PathBuf>,
+    /// Files copied into the backup folder.
+    pub backup_files: usize,
 }
 
 /// Migrates the legacy `.bru` folder at `root` to `OpenCollection`
@@ -1162,6 +1169,20 @@ pub fn migrate_legacy_bru_cancellable(
     cancel: &std::sync::atomic::AtomicBool,
     progress: &mut dyn FnMut(BruMigrationProgress),
 ) -> Result<BruMigrationReport> {
+    migrate_legacy_bru_with_backup(root, false, cancel, progress)
+}
+
+/// Same as [`migrate_legacy_bru_cancellable`], with the user's backup
+/// choice: when `backup` is true the `.bru` files (and `bruno.json`)
+/// are copied to a timestamped backup folder inside `.nyawit/` before anything is
+/// written, and the report names that folder. A backup that cannot
+/// be made fails the migration before the folder is touched.
+pub fn migrate_legacy_bru_with_backup(
+    root: &Path,
+    backup: bool,
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &mut dyn FnMut(BruMigrationProgress),
+) -> Result<BruMigrationReport> {
     let cancelled = || CollectionFolderError::Unreadable {
         path: root.display().to_string(),
         why: "migration cancelled".to_owned(),
@@ -1178,6 +1199,8 @@ pub fn migrate_legacy_bru_cancellable(
             bru_files_removed: 0,
             environments_read: Vec::new(),
             warnings: Vec::new(),
+            backup_path: None,
+            backup_files: 0,
         });
     };
     progress(BruMigrationProgress {
@@ -1211,6 +1234,15 @@ pub fn migrate_legacy_bru_cancellable(
         total: requests.len(),
         current: String::new(),
     });
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(cancelled());
+    }
+    let (backup_path, backup_files) = if backup {
+        let (path, files) = backup_bru_files(root, info.bru_files, cancel, progress)?;
+        (Some(path), files)
+    } else {
+        (None, 0)
+    };
     // The YAML tree the write produces: the marker, one `folder.yml`
     // per group, one file per request and per environment.
     let yaml_total = 1 + groups.len() + requests.len() + outcome.environments.len();
@@ -1271,7 +1303,138 @@ pub fn migrate_legacy_bru_cancellable(
         bru_files_removed: removed,
         environments_read: outcome.environments,
         warnings,
+        backup_path,
+        backup_files,
     })
+}
+
+/// Copies every `.bru` file under `root` (plus the root `bruno.json`)
+/// into a timestamped sibling folder, preserving relative paths, so
+/// the pre-migration folder can be restored by copying it back.
+/// Returns the backup folder and how many files it holds.
+fn backup_bru_files(
+    root: &Path,
+    bru_total: usize,
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &mut dyn FnMut(BruMigrationProgress),
+) -> Result<(PathBuf, usize)> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    collect_bru_files(root, root, &mut files);
+    files.sort();
+    let marker = root.join(BRUNO_JSON);
+    let total = files.len() + usize::from(marker.is_file());
+    let dest = backup_destination(root);
+    let io_err =
+        |action: &'static str, path: &Path, source: std::io::Error| CollectionFolderError::Io {
+            action,
+            path: path.display().to_string(),
+            source,
+        };
+    fs::create_dir_all(&dest).map_err(|e| io_err("create the backup folder", &dest, e))?;
+    let mut copied = 0usize;
+    let mut copy_one = |from: &Path, relative: &Path| -> Result<()> {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(CollectionFolderError::Unreadable {
+                path: root.display().to_string(),
+                why: "migration cancelled".to_owned(),
+            });
+        }
+        let to = dest.join(relative);
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| io_err("create a backup subfolder", parent, e))?;
+        }
+        fs::copy(from, &to).map_err(|e| io_err("back up", from, e))?;
+        copied += 1;
+        progress(BruMigrationProgress {
+            stage: BruMigrationStage::BackingUp,
+            done: copied,
+            total: total.max(bru_total),
+            current: relative.display().to_string(),
+        });
+        Ok(())
+    };
+    let result = (|| -> Result<()> {
+        if marker.is_file() {
+            copy_one(&marker, Path::new(BRUNO_JSON))?;
+        }
+        for file in &files {
+            let relative = file.strip_prefix(root).unwrap_or(file);
+            copy_one(file, relative)?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        // A half-made backup must not masquerade as a complete one.
+        let _ = fs::remove_dir_all(&dest);
+        return Err(e);
+    }
+    Ok((dest, copied))
+}
+
+fn collect_bru_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            let name = entry.file_name();
+            if !SKIP_DIRS.iter().any(|skip| name == *skip) {
+                collect_bru_files(root, &path, out);
+            }
+        } else if kind.is_file()
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("bru"))
+        {
+            out.push(path);
+        }
+    }
+}
+
+/// `<root>/.nyawit/bru-backup-YYYYMMDD-HHMMSS`: inside the folder's
+/// own local-state directory, which scanning always skips, so the
+/// backup itself is never detected as a legacy collection. A numeric
+/// suffix is added when that name is already taken.
+fn backup_destination(root: &Path) -> PathBuf {
+    let stamp = backup_stamp();
+    let parent = root.join(".nyawit");
+    let mut dest = parent.join(format!("bru-backup-{stamp}"));
+    let mut suffix = 2;
+    while dest.exists() {
+        dest = parent.join(format!("bru-backup-{stamp}-{suffix}"));
+        suffix += 1;
+    }
+    dest
+}
+
+fn backup_stamp() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let days = (secs / 86_400) as i64;
+    let day_secs = secs % 86_400;
+    // Civil-from-days (Howard Hinnant's algorithm), UTC.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!(
+        "{y:04}{m:02}{d:02}-{:02}{:02}{:02}",
+        day_secs / 3600,
+        (day_secs % 3600) / 60,
+        day_secs % 60
+    )
 }
 
 /// A chain segment the app may hand back: one directory name, never a
@@ -3442,6 +3605,59 @@ mod tests {
         assert!(err.to_string().contains("cancelled"), "{err}");
         assert!(root.join("ping.bru").is_file());
         assert!(!root.join("ping.yml").exists());
+    }
+
+    #[test]
+    fn migrate_with_backup_copies_bru_files_and_without_backup_keeps_none() {
+        let write_legacy = |root: &Path| {
+            fs::create_dir_all(root.join("environments")).unwrap();
+            fs::write(
+                root.join("bruno.json"),
+                r#"{"version":"1","name":"Legacy","type":"collection"}"#,
+            )
+            .unwrap();
+            fs::write(
+                root.join("ping.bru"),
+                "meta {\n  name: Ping\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://x.io/ping\n}\n",
+            )
+            .unwrap();
+            fs::write(
+                root.join("environments/dev.bru"),
+                "vars {\n  baseUrl: https://dev.example\n}\n",
+            )
+            .unwrap();
+        };
+
+        // Backup chosen: originals copied under .nyawit before YAML.
+        let dir = TempDir::new("collection-folder-bru-backup");
+        let root = dir.path().join("legacy");
+        write_legacy(&root);
+        let never = std::sync::atomic::AtomicBool::new(false);
+        let mut stages = Vec::new();
+        let report =
+            migrate_legacy_bru_with_backup(&root, true, &never, &mut |p| stages.push(p.stage))
+                .unwrap();
+        let backup = report.backup_path.clone().expect("a backup folder");
+        assert!(backup.starts_with(root.join(".nyawit")), "{backup:?}");
+        assert_eq!(report.backup_files, 3);
+        assert!(backup.join("bruno.json").is_file());
+        assert!(backup.join("ping.bru").is_file());
+        assert!(backup.join("environments/dev.bru").is_file());
+        assert!(stages.contains(&BruMigrationStage::BackingUp));
+        assert!(root.join("ping.yml").is_file());
+        assert!(!root.join("ping.bru").exists());
+        // The backup itself is never detected as a legacy folder.
+        assert!(legacy_bru_info(&root).is_none());
+
+        // Backup declined: no backup folder at all.
+        let dir = TempDir::new("collection-folder-bru-no-backup");
+        let root = dir.path().join("legacy");
+        write_legacy(&root);
+        let report = migrate_legacy_bru_with_backup(&root, false, &never, &mut |_| {}).unwrap();
+        assert!(report.backup_path.is_none());
+        assert_eq!(report.backup_files, 0);
+        assert!(!root.join(".nyawit").exists());
+        assert!(root.join("ping.yml").is_file());
     }
 
     /// A nested YAML collection: root requests, two first-level folders

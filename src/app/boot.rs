@@ -1277,6 +1277,7 @@ pub(crate) fn bru_write_blocked(
             pending: crate::state::workspaces::BruOpenAction::SaveCollection(
                 collection_id.to_owned(),
             ),
+            backup: true,
         });
     }
     true

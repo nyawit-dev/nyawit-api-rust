@@ -210,6 +210,7 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
         let stage_text = match stage {
             nyawit_store::collection_folder::BruMigrationStage::Scanning => "Scanning .bru",
             nyawit_store::collection_folder::BruMigrationStage::Reading => "Reading .bru",
+            nyawit_store::collection_folder::BruMigrationStage::BackingUp => "Backing up .bru",
             nyawit_store::collection_folder::BruMigrationStage::WritingYaml => "Writing YAML",
             nyawit_store::collection_folder::BruMigrationStage::RemovingBru => "Removing .bru",
             nyawit_store::collection_folder::BruMigrationStage::Verifying => "Verifying",

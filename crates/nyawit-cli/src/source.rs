@@ -88,6 +88,18 @@ pub(crate) fn load(options: &RunOptions) -> Result<Loaded, String> {
 /// the folder's own collection) run in order, `--env` picks a folder or
 /// global environment by name, and `process.env.*` comes from the
 /// folder's `.env`.
+/// Legacy `.bru` folders are never opened as-is, in the CLI exactly
+/// as in the app and MCP: the user migrates them to YAML first.
+fn refuse_legacy_bru(path: &Path) -> Result<(), String> {
+    if nyawit_store::collection_folder::legacy_bru_info(path).is_some() {
+        return Err(format!(
+            "{} still uses the legacy .bru format; open it in Nyawit API and migrate it to YAML first",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 fn load_folder(dir: &Path, options: &RunOptions) -> Result<Loaded, String> {
     // A legacy native workspace migrates to the Bruno layout first,
     // with its backup, exactly as opening it in the app does.
@@ -104,6 +116,7 @@ fn load_folder(dir: &Path, options: &RunOptions) -> Result<Loaded, String> {
             } else {
                 dir.join(&reference.path)
             };
+            refuse_legacy_bru(&path)?;
             let read = nyawit_store::collection_folder::read(&path).map_err(|e| e.to_string())?;
             outcome.collections.extend(read.collections);
             outcome.environments.extend(read.environments);
@@ -113,6 +126,7 @@ fn load_folder(dir: &Path, options: &RunOptions) -> Result<Loaded, String> {
             .environments
             .extend(nyawit_store::bruno_workspace::global_environments(dir));
     } else if nyawit_store::collection_folder::is_collection_folder(dir) {
+        refuse_legacy_bru(dir)?;
         outcome = nyawit_store::collection_folder::read(dir).map_err(|e| e.to_string())?;
     } else {
         return Err(format!(
@@ -220,6 +234,7 @@ fn saved_data(data_dir: &Path) -> Result<(Workspace, Scripts), String> {
             } else {
                 workspace_dir.join(&reference.path)
             };
+            refuse_legacy_bru(&path)?;
             let read = nyawit_store::collection_folder::read(&path).map_err(|e| e.to_string())?;
             for imported in read.collections {
                 flatten(imported, &mut workspace);

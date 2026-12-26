@@ -1537,7 +1537,10 @@ fn opening_a_bru_collection_from_the_git_panel_asks_about_migration() {
         Message::Workspace(crate::message::WorkspaceMsg::BruMigrationAgreed),
     );
     crate::app::settle(&mut state, task);
-    assert!(state.bru_migration_dialog.is_none());
+    assert!(matches!(
+        state.bru_migration_dialog,
+        Some(crate::state::workspaces::BruMigrationDialog::Report { .. })
+    ));
     assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
     assert!(legacy.join("ping.yml").is_file());
     assert!(!legacy.join("ping.bru").exists());
@@ -1590,7 +1593,10 @@ fn a_cloned_bru_workspace_asks_about_migration_instead_of_an_empty_repo() {
         Message::Workspace(crate::message::WorkspaceMsg::BruMigrationAgreed),
     );
     crate::app::settle(&mut state, task);
-    assert!(state.bru_migration_dialog.is_none());
+    assert!(matches!(
+        state.bru_migration_dialog,
+        Some(crate::state::workspaces::BruMigrationDialog::Report { .. })
+    ));
     assert_eq!(state.workspaces.active().name, "Team");
     assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
     assert!(legacy.join("ping.yml").is_file());

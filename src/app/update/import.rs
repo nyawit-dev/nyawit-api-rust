@@ -1428,7 +1428,10 @@ mod tests {
                 crate::message::ClashChoice::Replace,
             )),
         );
-        assert!(state.bru_migration_dialog.is_none());
+        assert!(matches!(
+        state.bru_migration_dialog,
+        Some(crate::state::workspaces::BruMigrationDialog::Report { .. })
+    ));
         assert!(legacy.join("opencollection.yml").is_file());
         assert!(!legacy.join("ping.bru").exists());
     }

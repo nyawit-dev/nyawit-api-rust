@@ -70,17 +70,23 @@ file permissions only.
 
 ## Legacy formats
 
-- A Bruno `.bru` folder (with `bruno.json`) asks before opening.
-  Opening it (a collection folder, a workspace containing it,
-  switching to that workspace, or starting with that workspace active)
-  shows the migration dialog first. Agreeing means migrating with
-  detailed progress — the YAML tree above is written, the `.bru` files
-  it replaces are deleted, `bruno.json` is left alone — then the
-  project opens. Refusing migration opens the project as-is, fully
-  working from its `.bru` files, unchanged. Saving in that mode asks
-  again before migrating — there is no silent migration; refusing
-  there keeps edits in memory only. Cancel does not open the project
-  and leaves the folder exactly as it was.
+- A Bruno `.bru` folder (with `bruno.json`) must migrate to YAML
+  before it opens, on every path in: opening a collection folder or a
+  workspace containing it, switching to that workspace, starting with
+  that workspace active, cloning or pulling it with Git, importing it
+  in place, reloading after an external change, and saving into it.
+  The migration dialog/banner offers a backup choice (on by default):
+  the `.bru` files and `bruno.json` are first copied to
+  `.nyawit/bru-backup-<timestamp>/` inside the folder, secrets
+  included as they are. Agreeing migrates with detailed progress —
+  the YAML tree above is written, the `.bru` files it replaces are
+  deleted, `bruno.json` is left alone — then the project opens and a
+  result report shows the counts per folder, any files that could not
+  be imported, and where the backup was kept. Cancel does not open
+  the project and leaves the folder exactly as it was; there is no
+  opening without migrating, and no silent migration. The CLI and
+  MCP refuse legacy `.bru` folders the same way. Importing a `.bru`
+  file or folder as a copy is separate: the source is never touched.
 - A legacy native Nyawit workspace (`workspace.nyawit.yaml` plus
   UUID-bearing `*.nyawit.yaml` files, a Rustman inheritance) is
   migrated once, automatically, when opened: the Bruno layout is

@@ -69,17 +69,23 @@ atau git. Berbeda dengan penyimpanan Bruno, file ini tidak terenkripsi
 
 ## Format lama
 
-- Folder `.bru` Bruno (dengan `bruno.json`) bertanya sebelum dibuka.
-  Membukanya (folder collection, workspace yang memuatnya, beralih ke
-  workspace itu, atau mulai dengan workspace itu aktif) menampilkan
-  dialog migrasi lebih dulu. Setuju berarti migrasi dengan progress
-  rinci — pohon YAML di atas ditulis, file `.bru` yang digantikannya
-  dihapus, `bruno.json` dibiarkan — lalu project terbuka. Menolak
-  migrasi membuka project apa adanya, berfungsi penuh dari file
-  `.bru`-nya, tanpa diubah. Menyimpan dalam mode itu bertanya lagi
-  sebelum migrasi — tidak ada migrasi diam-diam; menolak di sana
-  membuat suntingan hanya di memori. Batal tidak membuka project dan
-  membiarkan folder persis seperti semula.
+- Folder `.bru` Bruno (dengan `bruno.json`) wajib dimigrasi ke YAML
+  sebelum dibuka, di semua jalur masuk: membuka folder collection
+  atau workspace yang memuatnya, beralih ke workspace itu, mulai
+  dengan workspace itu aktif, clone/pull Git, import in-place, reload
+  sesudah perubahan eksternal, dan menyimpan ke dalamnya. Dialog/
+  banner migrasi memberi pilihan cadangan (menyala secara default):
+  file `.bru` dan `bruno.json` disalin dulu ke
+  `.nyawit/bru-backup-<timestamp>/` di dalam folder, termasuk secret
+  apa adanya. Setuju berarti migrasi dengan progress rinci — pohon
+  YAML di atas ditulis, file `.bru` yang digantikannya dihapus,
+  `bruno.json` dibiarkan — lalu project terbuka dan laporan hasil
+  menampilkan hitungan per folder, file yang tidak bisa diimpor, dan
+  lokasi cadangan. Batal tidak membuka project dan membiarkan folder
+  persis seperti semula; tidak ada membuka tanpa migrasi, dan tidak
+  ada migrasi diam-diam. CLI dan MCP menolak folder `.bru` lama
+  dengan cara yang sama. Import file/folder `.bru` sebagai salinan
+  terpisah: sumbernya tidak pernah disentuh.
 - Workspace native Nyawit lama (`workspace.nyawit.yaml` plus file
   `*.nyawit.yaml` ber-UUID, warisan Rustman) dimigrasikan sekali,
   otomatis, saat dibuka: tata letak Bruno ditulis, file native
