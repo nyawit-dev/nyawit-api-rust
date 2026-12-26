@@ -163,17 +163,10 @@ pub(crate) fn workspace_ui_view<'a>(
         Space::new().width(Length::Fill),
         // Fold the whole dock away (host chrome, not the guest's):
         // the layout leaves a slim reopen bar/rail behind.
-        btn::button(t, "Collapse", btn::Variant::Ghost, btn::Size::Compact).on_press_maybe(
-            match panel.placement {
-                nyawit_extensions::ViewPlacement::Sidebar => Some(Message::Layout(
-                    crate::message::LayoutMsg::ToggleExtDock(true),
-                )),
-                nyawit_extensions::ViewPlacement::Panel => Some(Message::Layout(
-                    crate::message::LayoutMsg::ToggleExtDock(false),
-                )),
-                _ => None,
-            },
-        ),
+        // This view is the workspace (tab) placement; docked panels
+        // carry their own collapse in the layout rail.
+        btn::button(t, "Collapse", btn::Variant::Ghost, btn::Size::Compact)
+            .on_press_maybe(None::<Message>),
         btn::button(t, "Refresh", btn::Variant::Secondary, btn::Size::Compact).on_press(
             Message::Sidebar(SidebarMsg::ExtensionUiOpen {
                 extension_id: ext_id.clone(),

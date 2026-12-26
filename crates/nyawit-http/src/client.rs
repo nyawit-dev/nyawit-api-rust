@@ -47,9 +47,13 @@ pub enum TlsPin {
 }
 
 /// The app's cookie jar, shared by every client it builds and persisted
-/// to `path` (JSON) whenever a response changes it, so cookies survive
+/// to `path` whenever a response changes it, so cookies survive
 /// restarts and Settings → Cookies shows the same jar requests use.
-/// Cloning shares the one jar.
+/// At rest it is AES-256-GCM encrypted under a random local key
+/// (`cookies.key` beside the jar, owner-only) — the same scheme and
+/// honest limit as the secret stores: the jar file alone reveals no
+/// session cookie. Plain jars written before encryption still load;
+/// the next persist rewrites them encrypted. Cloning shares the jar.
 #[derive(Debug, Clone)]
 pub struct SharedCookieJar {
     inner: Arc<Mutex<CookieJar>>,
@@ -63,7 +67,7 @@ impl SharedCookieJar {
     pub fn load(path: PathBuf) -> Self {
         let jar = std::fs::read_to_string(&path)
             .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
+            .and_then(|text| decode_jar(&path, &text))
             .unwrap_or_default();
         Self {
             inner: Arc::new(Mutex::new(jar)),
@@ -107,7 +111,7 @@ impl SharedCookieJar {
 
     fn persist(&self) {
         let Some(path) = &self.path else { return };
-        let Ok(text) = serde_json::to_string_pretty(&*self.lock()) else {
+        let Some(text) = encode_jar(path, &self.lock()) else {
             return;
         };
         if let Some(parent) = path.parent() {
@@ -119,6 +123,106 @@ impl SharedCookieJar {
             let _ = std::fs::rename(&tmp, path);
         }
     }
+}
+
+const JAR_AAD: &[u8] = b"nyawit cookie-jar v2";
+
+fn jar_key_path(path: &Path) -> PathBuf {
+    path.with_file_name("cookies.key")
+}
+
+fn jar_key(path: &Path, create: bool) -> Option<aes_gcm::Key<aes_gcm::Aes256Gcm>> {
+    use aes_gcm::aead::{KeyInit, OsRng};
+    use base64::Engine as _;
+    let key_path = jar_key_path(path);
+    if let Ok(text) = std::fs::read_to_string(&key_path) {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(text.trim())
+            .ok()?;
+        let bytes: [u8; 32] = bytes.try_into().ok()?;
+        return Some(*aes_gcm::Key::<aes_gcm::Aes256Gcm>::from_slice(&bytes));
+    }
+    if !create {
+        return None;
+    }
+    if let Some(parent) = key_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let key = aes_gcm::Aes256Gcm::generate_key(OsRng);
+    let text = base64::engine::general_purpose::STANDARD.encode(key.as_slice());
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    use std::io::Write as _;
+    match options
+        .open(&key_path)
+        .and_then(|mut file| file.write_all(format!("{text}\n").as_bytes()))
+    {
+        Ok(()) => Some(key),
+        // Lost the race: use the winner's key.
+        Err(_) => jar_key(path, false),
+    }
+}
+
+/// The jar as written since encryption: version-2 envelope JSON.
+/// `None` when it cannot be encrypted — the caller then keeps the
+/// previous file rather than writing session cookies in cleartext.
+fn encode_jar(path: &Path, jar: &CookieJar) -> Option<String> {
+    use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
+    use base64::Engine as _;
+    let plaintext = serde_json::to_vec(jar).ok()?;
+    let key = jar_key(path, true)?;
+    let nonce = aes_gcm::Aes256Gcm::generate_nonce(&mut OsRng);
+    let ciphertext = aes_gcm::Aes256Gcm::new(&key)
+        .encrypt(
+            &nonce,
+            Payload {
+                msg: &plaintext,
+                aad: JAR_AAD,
+            },
+        )
+        .ok()?;
+    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    serde_json::to_string_pretty(&serde_json::json!({
+        "version": 2,
+        "cipher": "aes-256-gcm",
+        "nonce": encode(&nonce),
+        "ciphertext": encode(&ciphertext),
+    }))
+    .ok()
+}
+
+/// A stored jar: the encrypted envelope, or a plain jar from before
+/// encryption (migrated on the next persist).
+fn decode_jar(path: &Path, text: &str) -> Option<CookieJar> {
+    use aes_gcm::aead::{Aead, KeyInit, Payload};
+    use base64::Engine as _;
+    let probe: serde_json::Value = serde_json::from_str(text).ok()?;
+    if probe.get("version").and_then(serde_json::Value::as_u64) != Some(2) {
+        return serde_json::from_value(probe).ok();
+    }
+    if probe.get("cipher").and_then(serde_json::Value::as_str) != Some("aes-256-gcm") {
+        return None;
+    }
+    let key = jar_key(path, false)?;
+    let decode = |field: &str| {
+        base64::engine::general_purpose::STANDARD
+            .decode(probe.get(field)?.as_str()?)
+            .ok()
+    };
+    let nonce: [u8; 12] = decode("nonce")?.try_into().ok()?;
+    let ciphertext = decode("ciphertext")?;
+    let plaintext = aes_gcm::Aes256Gcm::new(&key)
+        .decrypt(
+            aes_gcm::Nonce::from_slice(&nonce),
+            Payload {
+                msg: &ciphertext,
+                aad: JAR_AAD,
+            },
+        )
+        .ok()?;
+    serde_json::from_slice(&plaintext).ok()
 }
 
 fn now_secs() -> i64 {

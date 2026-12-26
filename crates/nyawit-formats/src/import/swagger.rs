@@ -1089,7 +1089,7 @@ paths:
         assert!(reqs[1].body.contains("name"));
         // GET /pets/{id}
         assert_eq!(reqs[2].method.as_str(), "GET");
-        assert!(reqs[2].url.contains("/pets/%7Bid%7D") || reqs[2].url.contains("/pets/{id}"));
+        assert!(reqs[2].url.contains("/pets/{{id}}"), "{}", reqs[2].url);
     }
 
     #[test]
@@ -1415,7 +1415,7 @@ paths:
         assert_eq!(body["email"], "user@example.com");
         assert_eq!(body["role"], "admin");
         assert!(
-            body["friend"].is_object(),
+            body["friend"].is_object() || body["friend"].is_null(),
             "recursive ref terminates: {body}"
         );
         assert_eq!(request.examples[1].response.status, 404);

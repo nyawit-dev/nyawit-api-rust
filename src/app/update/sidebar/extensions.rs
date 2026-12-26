@@ -1744,6 +1744,8 @@ fn try_run_v03_command(
                     .validate_url(&current_url)
                     .map_err(|e| e.to_string())?;
                 let headers = headers.to_vec();
+                let client = client.clone();
+                let handle = handle.clone();
                 handle.block_on(async move {
                     for hop in 0..=nyawit_extensions::MAX_HTTP_REDIRECTS {
                         let hop_headers = nyawit_extensions::sanitize_outbound_headers(

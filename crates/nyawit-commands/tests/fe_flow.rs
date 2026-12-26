@@ -161,10 +161,10 @@ fn agent_orients_reads_schema_and_generates_a_client() {
     .unwrap();
     let code = client["code"].as_str().unwrap();
     assert!(
-        code.contains("export interface ListUsersResponse200Item"),
+        code.contains("export type ListUsersResponse"),
         "{code}"
     );
-    assert!(code.contains("export async function listUsers"), "{code}");
+    assert!(code.contains("export function listUsers"), "{code}");
     assert!(code.contains("email: string"), "{code}");
 
     // Export is readable back, with responses and no file written.
@@ -220,11 +220,11 @@ fn bulk_apply_is_atomic_and_validated() {
         json!({
             "collection": f.handle,
             "operations": [
-                {"op": "create_folder", "path": "orders"},
-                {"op": "create_request", "path": "orders/list-orders", "name": "List Orders",
-                 "method": "GET", "url": "{{baseUrl}}/orders"},
-                {"op": "create_example", "path": "orders/list-orders", "name": "ok",
-                 "status": 200, "body": "[{\"id\": 1, \"total\": 9.5}]"},
+                {"op": "create_folder", "name": "orders"},
+                {"op": "create_request", "folder": "orders",
+                 "request": {"name": "List Orders", "method": "GET", "url": "{{baseUrl}}/orders"}},
+                {"op": "create_example", "path": "orders/List Orders",
+                 "example": {"name": "ok", "status": 200, "body": "[{\"id\": 1, \"total\": 9.5}]"}},
                 {"op": "set_variable", "name": "pageSize", "value": "20"},
             ],
         }),
@@ -246,11 +246,11 @@ fn bulk_apply_is_atomic_and_validated() {
         json!({
             "collection": f.handle,
             "operations": [
-                {"op": "create_request", "path": "orders/ghost", "name": "Ghost",
-                 "method": "GET", "url": "{{baseUrl}}/ghost"},
-                {"op": "create_request", "path": "orders/bad", "name": "Bad",
-                 "method": "GET", "url": "{{baseUrl}}/bad", "auth_type": "bearer",
-                 "bearer_token": "literal-secret"},
+                {"op": "create_request", "folder": "orders",
+                 "request": {"name": "Ghost", "method": "GET", "url": "{{baseUrl}}/ghost"}},
+                {"op": "create_request", "folder": "orders",
+                 "request": {"name": "Bad", "method": "GET", "url": "{{baseUrl}}/bad",
+                             "auth_type": "bearer", "bearer_token": "literal-secret"}},
             ],
         }),
     );

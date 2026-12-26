@@ -185,7 +185,56 @@ pub(super) fn handle(state: &mut AppState, msg: ImportMsg) -> Task<Message> {
     }
 }
 
-fn add(state: &mut AppState, outcome: ImportOutcome) {
+fn add(state: &mut AppState, mut outcome: ImportOutcome) {
+    // Trust warning: an imported collection is code, not just data.
+    // Scripts run on send, and per-request network settings can
+    // weaken TLS or reroute traffic — say so in the import summary
+    // instead of letting the first send discover it.
+    let mut scripted = 0usize;
+    let mut weakened_tls = 0usize;
+    let mut proxied = 0usize;
+    for collection in &outcome.collections {
+        if !collection.collection.defaults.pre_request_script.trim().is_empty()
+            || !collection.collection.defaults.test_script.trim().is_empty()
+        {
+            scripted += 1;
+        }
+        for request in collection.all_requests() {
+            if !request.pre_request_script.trim().is_empty()
+                || !request.test_script.trim().is_empty()
+            {
+                scripted += 1;
+            }
+            if request.network.verify_tls == Some(false) {
+                weakened_tls += 1;
+            }
+            if request.network.proxy.is_some() {
+                proxied += 1;
+            }
+        }
+    }
+    if scripted > 0 {
+        outcome.warnings.insert(
+            0,
+            format!(
+                "TRUST: this import carries scripts ({scripted} place(s)) that will run when requests are sent — review them before sending"
+            ),
+        );
+    }
+    if weakened_tls > 0 {
+        outcome.warnings.insert(
+            0,
+            format!(
+                "TRUST: {weakened_tls} imported request(s) disable TLS verification (verifyTls: false)"
+            ),
+        );
+    }
+    if proxied > 0 {
+        outcome.warnings.insert(
+            0,
+            format!("TRUST: {proxied} imported request(s) carry their own proxy setting"),
+        );
+    }
     outcome.log_warnings();
     let bruno = crate::app::boot::bruno_workspace_writable(state);
     let mut added_global_env = false;
@@ -869,12 +918,12 @@ fn collect_project_files_reported(
     let mut files = Vec::new();
     let mut skipped: Vec<String> = Vec::new();
     let mut skipped_total = 0usize;
-    let mut note = |skipped: &mut Vec<String>, total: &mut usize, what: String| {
+    fn note(skipped: &mut Vec<String>, total: &mut usize, what: String) {
         *total += 1;
         if skipped.len() < 20 {
             skipped.push(what);
         }
-    };
+    }
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let entries = match std::fs::read_dir(&dir) {

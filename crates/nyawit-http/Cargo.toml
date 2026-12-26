@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 nyawit-core.workspace = true
 
+aes-gcm.workspace = true
 async-compression.workspace = true
 base64.workspace = true
 bytes.workspace = true

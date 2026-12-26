@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -31,6 +31,11 @@ use crate::{
 };
 
 const MAX_BODY: usize = 16 * 1024 * 1024;
+/// Bounds so a runaway or hostile local client cannot spawn threads
+/// or sessions without limit: excess connections are dropped and
+/// excess `initialize` calls are refused with 429.
+const MAX_CONNECTIONS: usize = 32;
+const MAX_SESSIONS: usize = 64;
 /// Longest request/header/chunk-size/trailer line accepted.
 const MAX_LINE: usize = 8 * 1024;
 
@@ -65,6 +70,7 @@ struct Shared {
     /// HTTP MCP sessions: id -> config generation at initialize.
     /// Disconnect bumps the generation and every session dies.
     sessions: Mutex<HashMap<String, u64>>,
+    active: AtomicUsize,
     shutdown: Arc<AtomicBool>,
 }
 
@@ -131,6 +137,7 @@ pub fn start_gui_server_on(
         ui,
         on_activity,
         sessions: Mutex::new(HashMap::new()),
+        active: AtomicUsize::new(0),
         shutdown: Arc::clone(&shutdown),
     });
     std::thread::Builder::new()
@@ -141,8 +148,16 @@ pub fn start_gui_server_on(
                     break;
                 }
                 let Ok(stream) = stream else { continue };
+                if shared.active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    shared.active.fetch_sub(1, Ordering::SeqCst);
+                    drop(stream);
+                    continue;
+                }
                 let shared = Arc::clone(&shared);
-                std::thread::spawn(move || handle_connection(&shared, stream));
+                std::thread::spawn(move || {
+                    handle_connection(&shared, stream);
+                    shared.active.fetch_sub(1, Ordering::SeqCst);
+                });
             }
         })?;
     Ok(GuiServer {
@@ -270,8 +285,28 @@ fn http(shared: &Shared, stream: TcpStream) {
     let mut new_session = None;
     if method == "initialize" {
         let session = uuid::Uuid::new_v4().simple().to_string();
-        if let Ok(mut sessions) = shared.sessions.lock() {
-            sessions.insert(session.clone(), executor.generation());
+        let admitted = shared.sessions.lock().is_ok_and(|mut sessions| {
+            // Sessions from a dead generation never count again.
+            sessions.retain(|_, generation| *generation == executor.generation());
+            if sessions.len() >= MAX_SESSIONS {
+                false
+            } else {
+                sessions.insert(session.clone(), executor.generation());
+                true
+            }
+        });
+        if !admitted {
+            respond_http(
+                &mut stream,
+                429,
+                &rpc_error(
+                    &message.get("id").cloned().unwrap_or(Value::Null),
+                    -32000,
+                    "too many MCP sessions; close one (DELETE /mcp) and initialize again",
+                ),
+                None,
+            );
+            return;
         }
         new_session = Some(session);
     } else if let Some(session) = request.header("mcp-session-id") {

@@ -331,6 +331,43 @@ pub(crate) fn all_paths(imported: &ImportedCollection) -> Vec<(String, &SavedReq
 
 /// The request as the agent may see it: credentials stripped, credential
 /// header values masked, `{{variable}}` references kept.
+/// Literal credential fields a save is about to persist into the
+/// collection YAML (the agent may not set them — `check_credential`
+/// refuses — but a pre-existing GUI-entered secret rides along on
+/// every MCP save, and the response must say so instead of letting
+/// it reach git unnoticed).
+fn literal_secret_warning(request: &SavedRequest) -> Option<String> {
+    let fields: [(&str, &str); 8] = [
+        ("bearer_token", &request.bearer_token),
+        ("basic_pass", &request.basic_pass),
+        ("api_key_value", &request.api_key_value),
+        ("oauth_client_secret", &request.oauth_client_secret),
+        ("oauth_access_token", &request.oauth_access_token),
+        ("oauth_refresh_token", &request.oauth_refresh_token),
+        ("cookie_string", &request.cookie_string),
+        ("jwt_secret", &request.jwt_secret),
+    ];
+    let names: Vec<&str> = fields
+        .iter()
+        .filter(|(_, value)| nyawit_core::secrets::is_secret_value(value))
+        .map(|(name, _)| *name)
+        .collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "warning: this request holds literal secret(s) in {} and the save wrote them to the collection YAML in plain text; move them to a secret environment variable before committing or sharing",
+            names.join(", ")
+        )
+    })
+}
+
+fn request_json_with_warning(request: &SavedRequest, path: &str) -> Value {
+    let mut value = request_json(request, path);
+    if let Some(warning) = literal_secret_warning(request) {
+        value["warnings"] = json!([warning]);
+    }
+    value
+}
+
 fn request_json(request: &SavedRequest, path: &str) -> Value {
     let mut clean = request.clone();
     strip_secrets(&mut clean);
@@ -1376,7 +1413,10 @@ pub(crate) fn run(
             let mut path = folder;
             path.push(name);
             let path = path.join("/");
-            Ok(request_json(find_request(&loaded.imported, &path)?, &path))
+            Ok(request_json_with_warning(
+                find_request(&loaded.imported, &path)?,
+                &path,
+            ))
         }
         "request.update" => {
             let path = req_s(args, "path")?.to_owned();
@@ -1388,7 +1428,7 @@ pub(crate) fn run(
             let mut new_path = chain;
             new_path.push(new_name);
             let new_path = new_path.join("/");
-            Ok(request_json(
+            Ok(request_json_with_warning(
                 find_request(&loaded.imported, &new_path)?,
                 &new_path,
             ))

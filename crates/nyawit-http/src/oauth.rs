@@ -83,6 +83,39 @@ impl std::fmt::Display for OAuthError {
 
 impl std::error::Error for OAuthError {}
 
+/// OAuth endpoints carry client secrets, codes and tokens, so they
+/// must be HTTPS — plain HTTP is accepted only on loopback, where a
+/// local development identity provider legitimately lives. An
+/// imported collection naming `http://evil.example/token` therefore
+/// cannot exfiltrate credentials in cleartext on first send.
+pub fn require_secure_oauth_url(url: &str) -> Result<(), String> {
+    let url = url.trim();
+    if url.to_ascii_lowercase().starts_with("https://") {
+        return Ok(());
+    }
+    if let Some(rest) = url
+        .get(..7)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("http://"))
+        .map(|_| &url[7..])
+    {
+        let host = rest
+            .split(['/', ':', '?', '#'])
+            .next()
+            .unwrap_or_default()
+            .trim_matches(['[', ']']);
+        // `http://127.0.0.1@evil/` names evil, not loopback.
+        if !rest.split('/').next().unwrap_or_default().contains('@')
+            && matches!(host, "127.0.0.1" | "localhost" | "::1")
+        {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "OAuth2 endpoint must use HTTPS (plain HTTP only on loopback): {}",
+        nyawit_core::secrets::redact_url(url)
+    ))
+}
+
 /// How long the browser flow waits for the redirect back before giving
 /// up, so a forgotten tab cannot park the flow (and its loopback
 /// listener) forever.
@@ -253,6 +286,8 @@ pub async fn revoke(
             "OAuth2 revoke: revocation URL is required".to_owned(),
         ));
     }
+    require_secure_oauth_url(revocation_url)
+        .map_err(|message| OAuthError::new(OAuthErrorKind::Protocol, message))?;
     if token.is_empty() {
         return Ok(());
     }
@@ -358,6 +393,8 @@ async fn fetch_grant_token_once(
             format!("OAuth2 {grant}: Access Token URL is required"),
         ));
     }
+    require_secure_oauth_url(token_url)
+        .map_err(|message| OAuthError::new(OAuthErrorKind::Protocol, message))?;
     if client_id.trim().is_empty() {
         return Err(OAuthError::new(
             OAuthErrorKind::Protocol,
@@ -450,6 +487,8 @@ async fn send_token_form_classified(
             "OAuth2: Access Token URL is required".to_owned(),
         ));
     }
+    require_secure_oauth_url(token_url)
+        .map_err(|message| OAuthError::new(OAuthErrorKind::Protocol, message))?;
     let response = client
         .post(token_url)
         .timeout(Duration::from_secs(30))
@@ -577,6 +616,7 @@ pub async fn request_device_code(
     if client_id.trim().is_empty() {
         return Err("OAuth2 device_code: Client ID is required".to_owned());
     }
+    require_secure_oauth_url(device_url)?;
     let form = device_form(client_id, client_secret, scopes);
     let response = client
         .post(device_url)
@@ -664,6 +704,7 @@ async fn poll_device_token_timed(
     start_interval: Duration,
     slow_down_by: Duration,
 ) -> Result<TokenResponse, String> {
+    require_secure_oauth_url(token_url)?;
     let mut interval = start_interval;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(device.expires_in.max(1));
     loop {
@@ -749,6 +790,7 @@ pub async fn revoke_token(
     if revoke_url.trim().is_empty() {
         return Err("OAuth2 revoke: Revocation URL is required".to_owned());
     }
+    require_secure_oauth_url(revoke_url)?;
     if token.is_empty() {
         return Err("OAuth2 revoke: no token to revoke".to_owned());
     }
@@ -788,6 +830,8 @@ pub async fn run_browser_flow(
     scopes: &str,
     cancel: Arc<AtomicBool>,
 ) -> Result<TokenResponse, String> {
+    require_secure_oauth_url(auth_url)?;
+    require_secure_oauth_url(token_url)?;
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|err| format!("bind loopback listener: {err}"))?;
@@ -1355,5 +1399,15 @@ mod tests {
             "{body}"
         );
         assert!(!body.contains("client_secret"), "{body}");
+    }
+
+    #[test]
+    fn oauth_endpoints_must_be_https_or_loopback() {
+        assert!(require_secure_oauth_url("https://idp.example/token").is_ok());
+        assert!(require_secure_oauth_url("http://127.0.0.1:8080/token").is_ok());
+        assert!(require_secure_oauth_url("http://localhost/token").is_ok());
+        assert!(require_secure_oauth_url("http://idp.example/token").is_err());
+        assert!(require_secure_oauth_url("http://127.0.0.1@evil.example/token").is_err());
+        assert!(require_secure_oauth_url("ftp://idp.example/token").is_err());
     }
 }

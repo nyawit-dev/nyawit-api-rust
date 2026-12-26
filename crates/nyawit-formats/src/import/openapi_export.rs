@@ -127,6 +127,11 @@ fn split_base(urls: &[&str]) -> (String, Vec<String>) {
     } else {
         prefix.find('/').unwrap_or(prefix.len())
     };
+    // One URL shares its whole path with itself; that is not a
+    // server base, only the authority (or `{{baseUrl}}`) is.
+    if urls.len() == 1 {
+        prefix.truncate(authority_end);
+    }
     while prefix.len() > authority_end
         && urls.iter().any(|url| {
             !url.get(prefix.len()..)
@@ -238,7 +243,18 @@ fn operation_of(
             "schema": { "type": "string" },
         }));
     }
-    for param in sync_params_from_url(&req.url, &req.params) {
+    // Enabled table rows the URL does not spell out (an imported
+    // spec's query parameters live only in the table) export too.
+    let mut query_params = sync_params_from_url(&req.url, &req.params);
+    for param in &req.params {
+        if param.enabled
+            && !param.key.trim().is_empty()
+            && !query_params.iter().any(|held| held.key == param.key)
+        {
+            query_params.push(param.clone());
+        }
+    }
+    for param in query_params {
         parameters.push(json!({
             "name": param.key,
             "in": "query",
@@ -967,8 +983,8 @@ mod tests {
             .as_object()
             .unwrap()
             .keys()
-            .next()
-            .unwrap()
+            .find(|key| key.ends_with("/users/{id}"))
+            .unwrap_or_else(|| panic!("no /users/{{id}} path in {}", doc["paths"]))
             .clone();
         assert!(path.ends_with("/users/{id}"), "{path}");
         let operation = &doc["paths"][&path]["get"];

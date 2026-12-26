@@ -1502,8 +1502,8 @@ fn protocol_probe(
                         break;
                     }
                     match tokio::time::timeout(remaining, rx.recv()).await {
-                        Ok(Some(nyawit_http::websocket::WsEvent::Connected { attempt })) => {
-                            events.push(json!({"type": "connected", "attempt": attempt}));
+                        Ok(Some(nyawit_http::websocket::WsEvent::Connected { attempt, protocol })) => {
+                            events.push(json!({"type": "connected", "attempt": attempt, "subprotocol": protocol}));
                             if !sent {
                                 for message in &messages {
                                     handle.send_text(message.clone()).await;
@@ -1525,10 +1525,16 @@ fn protocol_probe(
                         })) => {
                             events.push(json!({"type": "reconnecting", "reason": mask(&reason)}));
                         }
-                        Ok(Some(nyawit_http::websocket::WsEvent::Disconnected { error })) => {
+                        Ok(Some(nyawit_http::websocket::WsEvent::Disconnected {
+                            error,
+                            close_code,
+                            close_reason,
+                        })) => {
                             events.push(json!({
                                 "type": "disconnected",
                                 "error": error.as_deref().map(&mask),
+                                "close_code": close_code,
+                                "close_reason": close_reason.as_deref().map(&mask),
                             }));
                             break;
                         }
@@ -1590,6 +1596,9 @@ fn protocol_probe(
                             reason, ..
                         })) => {
                             events.push(json!({"type": "reconnecting", "reason": mask(&reason)}));
+                        }
+                        Ok(Some(nyawit_http::sse::SseStreamEvent::Notice(notice))) => {
+                            events.push(json!({"type": "notice", "message": mask(&notice)}));
                         }
                         Ok(Some(nyawit_http::sse::SseStreamEvent::Ended { error })) => {
                             events.push(json!({

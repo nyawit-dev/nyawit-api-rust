@@ -1267,7 +1267,10 @@ mod tests {
             "vars {\n  baseUrl: https://legacy.example\n}\n",
         )
         .unwrap();
-        assert_eq!(global_bru_environments(&root), ["legacy.bru"]);
+        assert_eq!(
+            global_bru_environments(&root),
+            [root.join("environments/legacy.bru")]
+        );
         write_global_environments(&root, &[]).unwrap();
         assert!(root.join("environments/legacy.bru").is_file());
     }

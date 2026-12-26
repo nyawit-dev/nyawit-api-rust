@@ -399,6 +399,9 @@ variables:
                 ui: false,
                 read_only: false,
                 allowed_hosts: Vec::new(),
+                allow_private_hosts: false,
+                send_get_only: false,
+                send_localhost_any_port: false,
             },
         }],
     };

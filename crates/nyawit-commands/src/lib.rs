@@ -11,6 +11,7 @@
 //! values and request credentials are masked in every result, and an
 //! agent may only write credentials as `{{variable}}` references.
 
+#![recursion_limit = "256"]
 mod extra;
 mod fe;
 mod gui_server;

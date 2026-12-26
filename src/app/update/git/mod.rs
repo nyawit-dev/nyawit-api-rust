@@ -1233,6 +1233,27 @@ fn commit(state: &mut AppState, push_after: bool) -> Task<Message> {
         let Some(path) = jobs::repo_path(state, &repo) else {
             return Task::none();
         };
+        // Preview gate: an unstaged commit stages everything, so show
+        // the secret findings commit_preview sees before enqueueing —
+        // the message stays typed, nothing is staged or committed.
+        crate::app::boot::persist_workspace_folders(state);
+        if let Ok(preview) = vcs::commit_preview(&path)
+            && !preview.secret_findings.is_empty()
+        {
+            let listed: Vec<String> = preview
+                .secret_findings
+                .iter()
+                .take(3)
+                .map(|finding| format!("{} ({})", finding.path, finding.what))
+                .collect();
+            state.status_message = Some(format!(
+                "Commit refused: {} secret finding(s) in the {} file(s) this commit would include — {}. Move secrets to a secret environment variable, then commit again.",
+                preview.secret_findings.len(),
+                preview.files.len(),
+                listed.join("; ")
+            ));
+            return Task::none();
+        }
         if vcs::has_conflicts(&path) {
             state.status_message =
                 Some("Resolve the merge conflicts before committing.".to_owned());

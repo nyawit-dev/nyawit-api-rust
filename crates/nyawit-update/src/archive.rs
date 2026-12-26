@@ -36,18 +36,22 @@ fn fresh_temp_path(dir: &Path, stem: &str) -> PathBuf {
 /// or truncating an existing file) and copy at most
 /// [`MAX_EXTRACTED_BYTES`] from `reader` into it.
 fn copy_capped(reader: &mut impl Read, out: &Path) -> Result<(), UpdateError> {
+    copy_capped_limit(reader, out, MAX_EXTRACTED_BYTES)
+}
+
+fn copy_capped_limit(reader: &mut impl Read, out: &Path, limit: u64) -> Result<(), UpdateError> {
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(out)?;
     let copied = std::io::copy(
-        &mut Read::take(&mut *reader, MAX_EXTRACTED_BYTES + 1),
+        &mut Read::take(&mut *reader, limit + 1),
         &mut file,
     )?;
-    if copied > MAX_EXTRACTED_BYTES {
+    if copied > limit {
         drop(file);
         let _ = std::fs::remove_file(out);
-        return Err(UpdateError::ExtractedTooLarge(MAX_EXTRACTED_BYTES));
+        return Err(UpdateError::ExtractedTooLarge(limit));
     }
     Ok(())
 }
@@ -231,7 +235,10 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Self {
-            Self(std::env::temp_dir().join(format!("nyawit-update-{name}-{}", std::process::id())))
+            let path =
+                std::env::temp_dir().join(format!("nyawit-update-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_file(&path);
+            Self(path)
         }
     }
 
@@ -378,9 +385,9 @@ mod tests {
 
         // copy_capped stops at the cap instead of filling the disk.
         let capped = Scratch::new("capped");
-        let mut big = std::io::repeat(b'x').take(MAX_EXTRACTED_BYTES + 10);
+        let mut big = std::io::repeat(b'x').take(1_010);
         assert!(matches!(
-            copy_capped(&mut big, &capped.0),
+            copy_capped_limit(&mut big, &capped.0, 1_000),
             Err(UpdateError::ExtractedTooLarge(_))
         ));
         assert!(!capped.0.exists(), "oversized extraction is removed");

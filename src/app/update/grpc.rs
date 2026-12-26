@@ -100,10 +100,12 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
         }
         GrpcMsg::MaxMessageMbChanged(value) => {
             state.tabs.active_tab_mut().grpc.max_message_mb = value;
+            Task::none()
         }
         GrpcMsg::GzipToggled => {
             let tab = state.tabs.active_tab_mut();
             tab.grpc.gzip = !tab.grpc.gzip;
+            Task::none()
         }
         GrpcMsg::BrowseSchema => Task::perform(
             async {

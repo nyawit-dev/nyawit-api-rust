@@ -126,7 +126,7 @@ fn load_folder(dir: &Path, options: &RunOptions) -> Result<Loaded, String> {
         if !bru_globals.is_empty() {
             return Err(format!(
                 "global environments {} still use the legacy .bru format; open the workspace in Nyawit API and migrate them to YAML first",
-                bru_globals.join(", ")
+                bru_globals.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ")
             ));
         }
         outcome

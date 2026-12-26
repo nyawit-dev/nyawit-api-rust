@@ -479,10 +479,14 @@ fn send_request_inner(
         .and_then(Value::as_str)
         .unwrap_or("GET")
         .to_ascii_uppercase();
+    // A script may ask for less, never for unbounded: the GUI thread
+    // pool and the user's machine are not the script's to park.
     let timeout = options
         .get("timeout")
         .and_then(Value::as_u64)
-        .map_or(Duration::from_secs(30), Duration::from_millis);
+        .map_or(Duration::from_secs(30), |ms| {
+            Duration::from_millis(ms.clamp(1, 120_000))
+        });
     // Satu stack crypto: provider aws-lc yang sama dengan reqwest/tonic,
     // bukan ring bawaan feature "rustls" ureq.
     let mut config = ureq::Agent::config_builder()
@@ -517,6 +521,13 @@ fn send_request_inner(
         Value::String(text) => text.clone(),
         other => other.to_string(),
     };
+    const MAX_SEND_BODY: usize = 10 * 1024 * 1024;
+    if body.len() > MAX_SEND_BODY {
+        return Err(format!(
+            "sendRequest: body is {} bytes, over the {MAX_SEND_BODY}-byte cap",
+            body.len()
+        ));
+    }
     let mut builder = ureq::http::Request::builder()
         .method(
             method
@@ -554,6 +565,8 @@ fn send_request_inner(
     }
     let body = response
         .body_mut()
+        .with_config()
+        .limit(10 * 1024 * 1024)
         .read_to_string()
         .map_err(|e| format!("sendRequest: {e}"))?;
     Ok(json!({

@@ -5466,7 +5466,17 @@ mod tests {
         let report = migrate_legacy_bru_with_backup(&root, false, &never, &mut |_| {}).unwrap();
         assert!(report.backup_path.is_none());
         assert_eq!(report.backup_files, 0);
-        assert!(!root.join(".nyawit").exists());
+        // `.nyawit/` may hold the migration status journal, but no
+        // backup copy of the .bru originals was kept.
+        let kept_backup = fs::read_dir(root.join(".nyawit")).is_ok_and(|entries| {
+            entries.flatten().any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("bru-backup-")
+            })
+        });
+        assert!(!kept_backup);
         assert!(root.join("ping.yml").is_file());
     }
 
@@ -6380,6 +6390,28 @@ mod tests {
         fs::write(root.join("broken.yml"), "info: [unclosed\n").unwrap();
         fs::write(root.join("broken.bru"), "this is not a bru file {{{").unwrap();
         fs::write(root.join("environments/broken.yml"), "name: [unclosed\n").unwrap();
+        // A stray .bru beside YAML quarantines the folder: the save
+        // refuses instead of deleting or overwriting anything.
+        let refused = write(
+            &root,
+            &collection,
+            &[],
+            &[sample_request()],
+            Some(&[sample_env()]),
+            ExportOptions::default(),
+        );
+        assert!(refused.is_err(), "mixed YAML+.bru folder is quarantined");
+        for kept in [
+            "docker-compose.yml",
+            "broken.yml",
+            "broken.bru",
+            "environments/broken.yml",
+        ] {
+            assert!(root.join(kept).is_file(), "{kept} survives the refused save");
+        }
+        // Without the .bru, the save proceeds and still deletes none
+        // of the foreign or broken files it never loaded.
+        fs::remove_file(root.join("broken.bru")).unwrap();
         write(
             &root,
             &collection,
@@ -6392,7 +6424,6 @@ mod tests {
         for kept in [
             "docker-compose.yml",
             "broken.yml",
-            "broken.bru",
             "environments/broken.yml",
         ] {
             assert!(root.join(kept).is_file(), "{kept} survives the save");
