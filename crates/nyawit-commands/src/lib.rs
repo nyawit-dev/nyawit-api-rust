@@ -1118,8 +1118,15 @@ fn collection_lock(dir: &Path, handle: &str) -> Result<fs::File, String> {
             }
         })
         .collect();
-    let file = open_private_append(&locks.join(format!("{safe}.lock")))
-        .ok_or_else(|| "cannot open the MCP collection lock".to_owned())?;
+    // Read+write, not append: Windows LockFileEx refuses a handle
+    // opened with only FILE_APPEND_DATA (access denied).
+    let mut options = fs::OpenOptions::new();
+    options.create(true).read(true).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options
+        .open(locks.join(format!("{safe}.lock")))
+        .map_err(|e| format!("cannot open the MCP collection lock: {e}"))?;
     file.lock()
         .map_err(|e| format!("cannot lock the collection for this edit: {e}"))?;
     Ok(file)
