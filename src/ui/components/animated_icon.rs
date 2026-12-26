@@ -50,7 +50,7 @@ const HOVER_SCALE: f32 = 1.09;
 /// Hover lift in px at full progress.
 const HOVER_LIFT: f32 = -0.75;
 /// Pressed scale multiplier, applied on top of the hover scale.
-const PRESS_SCALE: f32 = 0.92;
+const PRESS_SCALE: f32 = 0.90;
 
 /// How far beyond its own bounds the pointer still counts as hovering
 /// the icon. `row` widens the area to the right so hovering a menu or
@@ -168,6 +168,12 @@ impl State {
 /// Mild overshoot past 1.0 before settling, the "pop".
 fn ease_out_back(p: f32) -> f32 {
     const S: f32 = 1.4;
+    if p <= 0.0 {
+        return 0.0;
+    }
+    if p >= 1.0 {
+        return 1.0;
+    }
     let q = p - 1.0;
     1.0 + (S + 1.0) * q * q * q + S * q * q
 }
@@ -475,8 +481,11 @@ mod tests {
         assert_eq!(shell.redraw_request(), window::RedrawRequest::NextFrame);
 
         let mut at = now;
+        let mut settled = false;
         for _ in 0..40 {
             at += FRAME;
+            // The runtime hands each event a fresh shell.
+            let mut shell = Shell::new(&mut messages);
             let frame = Event::Window(window::Event::RedrawRequested(at));
             icon.as_widget_mut().update(
                 &mut tree,
@@ -489,15 +498,14 @@ mod tests {
                 &Rectangle::default(),
             );
             if shell.redraw_request() == window::RedrawRequest::Wait {
+                settled = true;
                 break;
             }
         }
-        assert_eq!(
-            shell.redraw_request(),
-            window::RedrawRequest::Wait,
+        assert!(
+            settled,
             "hover animation settles and stops requesting frames"
         );
-        drop(shell);
         assert!(messages.is_empty(), "publishes nothing");
     }
 }

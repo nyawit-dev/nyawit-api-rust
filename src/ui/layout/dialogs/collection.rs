@@ -125,18 +125,17 @@ pub(super) fn create_collection_dialog(state: &AppState) -> Element<'_, Message>
             body = body
                 .push(Space::new().height(SPACE_LG))
                 .push(label(t, "File Format"));
-            for format in [nyawit_store::collection_folder::CollectionFileFormat::OpenCollection] {
-                let mark = if dialog.format == format {
-                    "● "
-                } else {
-                    "○ "
-                };
-                body = body.push(link_button(
-                    t,
-                    &format!("{mark}{}", format.label()),
-                    side(SidebarMsg::CreateCollectionFormatChanged(format)),
-                ));
-            }
+            let format = nyawit_store::collection_folder::CollectionFileFormat::OpenCollection;
+            let mark = if dialog.format == format {
+                "● "
+            } else {
+                "○ "
+            };
+            body = body.push(link_button(
+                t,
+                &format!("{mark}{}", format.label()),
+                side(SidebarMsg::CreateCollectionFormatChanged(format)),
+            ));
         }
         footer.push(link_button(
             t,

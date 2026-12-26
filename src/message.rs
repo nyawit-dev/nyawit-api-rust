@@ -671,6 +671,8 @@ pub enum WorkspaceMsg {
 /// The environments ride along with their secret values, which the
 /// YAML write blanked out of the folder: the handler stores them in
 /// local app data so nothing is lost.
+pub type BruFolderOutcome = (std::path::PathBuf, Result<(usize, usize, usize), String>);
+
 #[derive(Clone)]
 pub struct BruMigrationSummary {
     pub requests: usize,
@@ -687,7 +689,7 @@ pub struct BruMigrationSummary {
     /// Per-folder outcome in migration order: (requests, YAML files,
     /// .bru removed) or the error that stopped that folder. Folders
     /// after a failure were not attempted and are absent.
-    pub folder_outcomes: Vec<(std::path::PathBuf, Result<(usize, usize, usize), String>)>,
+    pub folder_outcomes: Vec<BruFolderOutcome>,
 }
 
 impl std::fmt::Debug for BruMigrationSummary {
