@@ -81,12 +81,7 @@ fn check_tag_name(name: &str) -> Result<&str, GitError> {
 }
 
 fn check_url(url: &str) -> Result<&str, GitError> {
-    let url = url.trim();
-    if url.is_empty() || url.starts_with('-') {
-        Err(GitError::Command("Enter the remote's URL first".to_owned()))
-    } else {
-        Ok(url)
-    }
+    super::guard::validate_remote_url(url)
 }
 
 fn signature(identity: &GitIdentity) -> Result<Signature<'static>, GitError> {
@@ -158,9 +153,13 @@ pub fn remove_remote(path: &Path, name: &str) -> Result<(), GitError> {
 /// `git fetch <name>`, for one remote of several.
 pub fn fetch_remote(path: &Path, name: &str) -> Result<String, GitError> {
     let name = check_remote_name(name)?;
-    open(path)?
+    let repo = open(path)?;
+    let found = repo
         .find_remote(name)
         .map_err(|_| GitError::Command(format!("There is no remote named {name:?}")))?;
+    if let Ok(url) = found.url() {
+        super::guard::validate_remote_url(url)?;
+    }
     remote::run_in(path, &["fetch", name])
 }
 
@@ -168,9 +167,16 @@ pub fn fetch_remote(path: &Path, name: &str) -> Result<String, GitError> {
 /// from then on.
 pub fn push_remote(path: &Path, name: &str) -> Result<String, GitError> {
     let name = check_remote_name(name)?;
-    open(path)?
+    let repo = open(path)?;
+    let found = repo
         .find_remote(name)
         .map_err(|_| GitError::Command(format!("There is no remote named {name:?}")))?;
+    if let Ok(url) = found.url() {
+        super::guard::validate_remote_url(url)?;
+    }
+    if let Ok(Some(url)) = found.pushurl() {
+        super::guard::validate_remote_url(url)?;
+    }
     remote::run_in(path, &["push", "-u", name, "HEAD"])
 }
 

@@ -31,6 +31,7 @@ pub fn remote_url(data_dir: &Path) -> Option<String> {
 
 /// Points `origin` at `url`, adding it if missing. Nothing is contacted.
 pub fn set_remote(data_dir: &Path, url: &str) -> Result<(), GitError> {
+    let url = super::guard::validate_remote_url(url)?;
     let repo = open(data_dir)?;
     if repo.find_remote("origin").is_ok() {
         repo.remote_set_url("origin", url)?;
@@ -42,6 +43,7 @@ pub fn set_remote(data_dir: &Path, url: &str) -> Result<(), GitError> {
 
 /// Clones `url` into `dest`, which must not exist yet or be empty.
 pub fn clone_repo(url: &str, dest: &Path) -> Result<(), GitError> {
+    let url = super::guard::validate_remote_url(url)?;
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -50,13 +52,35 @@ pub fn clone_repo(url: &str, dest: &Path) -> Result<(), GitError> {
     run(command).map(drop)
 }
 
+/// Every stored remote URL validated before git contacts any of
+/// them: a cloned folder's `.git/config` can carry an `ext::`
+/// transport planted by whoever shared it.
+fn validate_stored_remotes(data_dir: &Path) -> Result<(), GitError> {
+    let repo = open(data_dir)?;
+    if let Ok(names) = repo.remotes() {
+        for name in names.iter().filter_map(|name| name.ok().flatten()) {
+            if let Ok(remote) = repo.find_remote(name) {
+                if let Ok(url) = remote.url() {
+                    super::guard::validate_remote_url(url)?;
+                }
+                if let Ok(Some(url)) = remote.pushurl() {
+                    super::guard::validate_remote_url(url)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `git fetch --all`.
 pub fn fetch(data_dir: &Path) -> Result<(), GitError> {
+    validate_stored_remotes(data_dir)?;
     run_in(data_dir, &["fetch", "--all"]).map(drop)
 }
 
 /// `git push -u origin HEAD`.
 pub fn push(data_dir: &Path) -> Result<(), GitError> {
+    validate_stored_remotes(data_dir)?;
     run_in(data_dir, &["push", "-u", "origin", "HEAD"]).map(drop)
 }
 
@@ -71,7 +95,13 @@ pub fn push(data_dir: &Path) -> Result<(), GitError> {
 /// refuses — a dirty working tree in the way, no identity for the merge
 /// commit — comes back as git's own message.
 pub fn pull(data_dir: &Path) -> Result<String, GitError> {
+    validate_stored_remotes(data_dir)?;
     let repo = open(data_dir)?;
+    if repo.index().is_ok_and(|index| index.has_conflicts()) {
+        return Err(GitError::Command(
+            "unresolved conflicts; resolve them in the conflicts panel before pulling".to_owned(),
+        ));
+    }
     let upstream = match upstream_of(&repo) {
         Some(upstream) => {
             run_in(data_dir, &["fetch", &upstream.remote])?;
@@ -245,7 +275,11 @@ fn git() -> Command {
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never")
         .env("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
-        .env("GIT_HTTP_LOW_SPEED_TIME", "60");
+        .env("GIT_HTTP_LOW_SPEED_TIME", "60")
+        // Defence in depth beside URL validation: git itself
+        // refuses ext::/fd:: transports for anything it spawns,
+        // submodules included.
+        .env("GIT_ALLOW_PROTOCOL", "https:http:ssh:git:file");
     if uses_default_ssh() {
         command.env(
             "GIT_SSH_COMMAND",
@@ -256,7 +290,15 @@ fn git() -> Command {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Own process group, so a timeout kills git's children
+        // (ssh, credential helpers, hooks) with it.
+        command.process_group(0);
     }
     command
 }
@@ -361,7 +403,7 @@ fn wait(child: &mut Child) -> Result<Option<std::process::ExitStatus>, GitError>
             return Ok(Some(status));
         }
         if Instant::now() >= deadline {
-            child.kill()?;
+            kill_process_tree(child);
             child.wait()?;
             return Ok(None);
         }
@@ -369,17 +411,78 @@ fn wait(child: &mut Child) -> Result<Option<std::process::ExitStatus>, GitError>
     }
 }
 
+/// Kills the child and everything it spawned: the whole process
+/// group on Unix, the process tree on Windows. A plain
+/// `child.kill()` left ssh/hook grandchildren running (and
+/// holding the repository lock) after a timeout.
+fn kill_process_tree(child: &mut Child) {
+    let pid = child.id();
+    #[cfg(unix)]
+    {
+        // Negative pid = the process group `git()` created.
+        let _ = Command::new("kill")
+            .args(["-KILL", &format!("-{pid}")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+}
+
+/// Output kept per stream: a runaway hook or a huge fetch log
+/// cannot grow memory without bound. The head and the tail are
+/// kept, with the cut named.
+const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+
 /// Reads a pipe to its end on its own thread, so a chatty child can't fill
 /// one pipe and block while the other is waited on.
 fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<String> {
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
-        if let Some(mut pipe) = pipe
-            && let Err(e) = pipe.read_to_end(&mut bytes)
-        {
-            log::warn!("reading git's output failed: {e}");
+        let mut truncated = false;
+        if let Some(mut pipe) = pipe {
+            let mut chunk = [0u8; 8192];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(read) => {
+                        if bytes.len() + read <= MAX_OUTPUT_BYTES {
+                            bytes.extend_from_slice(&chunk[..read]);
+                        } else {
+                            // Keep draining so the child never
+                            // blocks on a full pipe; keep the tail.
+                            truncated = true;
+                            let keep = MAX_OUTPUT_BYTES / 2;
+                            if bytes.len() > keep {
+                                bytes.drain(..bytes.len() - keep);
+                            }
+                            let room = MAX_OUTPUT_BYTES - bytes.len();
+                            let start = read.saturating_sub(room);
+                            bytes.extend_from_slice(&chunk[start..read]);
+                        }
+                    }
+                    Err(e) => {
+                        log::warn!("reading git's output failed: {e}");
+                        break;
+                    }
+                }
+            }
         }
-        String::from_utf8_lossy(&bytes).into_owned()
+        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        if truncated {
+            text.push_str("\n… git output truncated at 1 MiB\n");
+        }
+        text
     })
 }
 

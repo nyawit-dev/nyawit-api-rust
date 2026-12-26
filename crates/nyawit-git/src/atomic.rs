@@ -5,31 +5,54 @@ use std::path::{Path, PathBuf};
 /// the old content or the new, never a truncated file: the bytes go to a
 /// sibling file first, which is then renamed over `path`.
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temp = temp_path(path);
-    let written = std::fs::File::create(&temp).and_then(|mut file| {
-        file.write_all(bytes)?;
-        file.sync_all()
-    });
-    match written.and_then(|()| std::fs::rename(&temp, path)) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            if let Err(cleanup) = std::fs::remove_file(&temp)
-                && cleanup.kind() != io::ErrorKind::NotFound
-            {
-                log::warn!("cannot remove {}: {cleanup}", temp.display());
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mut last_error = None;
+    for _ in 0..16 {
+        let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let temp = temp_path(path, nanos, unique);
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let written = file.write_all(bytes).and_then(|()| file.sync_all());
+        drop(file);
+        match written.and_then(|()| std::fs::rename(&temp, path)) {
+            Ok(()) => {
+                #[cfg(unix)]
+                if let Some(parent) = path.parent()
+                    && let Ok(dir) = std::fs::File::open(parent)
+                {
+                    let _ = dir.sync_all();
+                }
+                return Ok(());
             }
-            Err(e)
+            Err(e) => {
+                let _ = std::fs::remove_file(&temp);
+                last_error = Some(e);
+            }
         }
     }
+    Err(last_error.unwrap_or_else(|| io::Error::other("could not create a unique temp file")))
 }
 
-/// `.name.tmp` beside `path`. A name fixed per file means a temp file left
-/// by a crash is overwritten by the next write instead of piling up.
-fn temp_path(path: &Path) -> PathBuf {
+/// `.name.tmp-<pid>-<nanos>-<counter>` beside `path`: unique per
+/// write, so concurrent writers never share (and clobber) a temp.
+fn temp_path(path: &Path, nanos: u128, unique: u64) -> PathBuf {
     let name = path
         .file_name()
         .map_or_else(Default::default, |n| n.to_string_lossy());
-    path.with_file_name(format!(".{name}.tmp"))
+    path.with_file_name(format!(
+        ".{name}.tmp-{}-{nanos}-{unique}",
+        std::process::id()
+    ))
 }
 
 #[cfg(test)]
@@ -54,13 +77,12 @@ mod tests {
     fn a_failed_write_keeps_the_old_content() {
         let dir = nyawit_testkit::TempDir::new("atomic-fail");
         let path = dir.path().join("a.json");
-        write(&path, b"old").unwrap();
-        std::fs::create_dir(temp_path(&path)).unwrap();
-        std::fs::write(temp_path(&path).join("blocker"), "").unwrap();
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("blocker"), "old").unwrap();
         assert!(
             write(&path, b"new").is_err(),
-            "the temp path is a non-empty directory"
+            "renaming over a non-empty directory fails"
         );
-        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        assert_eq!(std::fs::read(path.join("blocker")).unwrap(), b"old");
     }
 }

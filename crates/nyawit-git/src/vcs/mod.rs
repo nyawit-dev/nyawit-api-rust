@@ -12,6 +12,7 @@ mod conflicts;
 mod diff_edit;
 mod error;
 mod files;
+mod guard;
 mod history;
 mod identity;
 mod manage;
@@ -33,11 +34,14 @@ pub use files::{
     FileProblem, LoadedCollections, Skipped, UnreadableFile, is_trackable, load_collections_from,
     read_commit_collections, read_commit_global_script, read_global_script, write_working_tree,
 };
+pub use guard::{
+    SecretFinding, is_forbidden_commit_path, secret_findings_in_text, validate_remote_url,
+};
 pub use history::{
-    BranchInfo, Checkout, CommitInfo, FileChange, FileCommit, RefKind, RefLabel, RepoStatus,
-    branches, checkout_branch, checkout_commit, commit, commit_files, create_branch,
-    current_branch, file_at_commit, file_diff, file_log, full_log, restore_file, status,
-    status_summary, working_diff,
+    BranchInfo, Checkout, CommitInfo, CommitPreview, FileChange, FileCommit, RefKind, RefLabel,
+    RepoContext, RepoStatus, branches, checkout_branch, checkout_commit, commit, commit_files,
+    commit_preview, create_branch, current_branch, file_at_commit, file_diff, file_log, full_log,
+    repo_context, restore_file, status, status_summary, working_diff,
 };
 pub use identity::{default_identity, resolve_identity};
 pub use manage::{

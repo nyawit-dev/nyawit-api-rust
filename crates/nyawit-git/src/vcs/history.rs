@@ -207,12 +207,122 @@ fn ahead_behind(repo: &Repository, branch: &str) -> Option<(usize, usize)> {
     repo.graph_ahead_behind(local, upstream).ok()
 }
 
-/// Stages everything and commits it as `identity`; returns the commit id.
-pub fn commit(data_dir: &Path, identity: &GitIdentity, message: &str) -> Result<String, GitError> {
+/// What a commit from `data_dir` would contain: the changed files
+/// an add-everything commit stages, and the secret findings that
+/// would refuse it. The commit dialog lists these before the user
+/// confirms, instead of staging blind.
+#[derive(Debug, Clone, Default)]
+pub struct CommitPreview {
+    pub files: Vec<FileChange>,
+    pub secret_findings: Vec<super::guard::SecretFinding>,
+}
+
+pub fn commit_preview(data_dir: &Path) -> Result<CommitPreview, GitError> {
     let repo = open(data_dir)?;
+    let status = status(data_dir)?;
+    // Findings are judged on the working tree as an add-everything
+    // commit would stage it, without touching the real index.
+    let mut findings = Vec::new();
+    for change in &status.changes {
+        if change.state == "deleted" {
+            continue;
+        }
+        if super::guard::is_forbidden_commit_path(&change.path) {
+            findings.push(super::guard::SecretFinding {
+                path: change.path.clone(),
+                what: "secret/local-state file must not be committed".to_owned(),
+            });
+            continue;
+        }
+        if let Ok(text) = std::fs::read_to_string(data_dir.join(&change.path)) {
+            findings.extend(super::guard::secret_findings_in_text(&change.path, &text));
+        }
+    }
+    findings.extend(super::guard::scan_index(&repo)?);
+    findings.sort_by(|a, b| a.path.cmp(&b.path));
+    findings.dedup();
+    Ok(CommitPreview {
+        files: status.changes,
+        secret_findings: findings,
+    })
+}
+
+/// How a folder relates to git: its own repository, tracked by an
+/// enclosing one (a collection inside a workspace repository), or
+/// no repository at all. The label matters: a tracked collection
+/// is not "not a repo", and offering to init one inside it would
+/// nest a repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepoContext {
+    Own {
+        branch: String,
+    },
+    TrackedByParent {
+        root: std::path::PathBuf,
+        branch: String,
+    },
+    None,
+    Missing,
+}
+
+pub fn repo_context(path: &Path) -> RepoContext {
+    if !path.is_dir() {
+        return RepoContext::Missing;
+    }
+    if let Ok(repo) = Repository::open(path) {
+        return RepoContext::Own {
+            branch: branch_name(&repo),
+        };
+    }
+    match Repository::discover(path) {
+        Ok(repo) => match repo.workdir() {
+            Some(workdir) => RepoContext::TrackedByParent {
+                root: workdir.to_path_buf(),
+                branch: branch_name(&repo),
+            },
+            None => RepoContext::None,
+        },
+        Err(_) => RepoContext::None,
+    }
+}
+
+/// Stages everything (except forbidden secret/local-state paths,
+/// which the secret scan then refuses if they were already
+/// tracked) and commits it as `identity`; returns the commit id.
+/// A merge in progress or unresolved conflicts refuse: finishing
+/// a merge is the conflicts panel's commit, not this one.
+pub fn commit(data_dir: &Path, identity: &GitIdentity, message: &str) -> Result<String, GitError> {
+    if message.trim().is_empty() {
+        return Err(GitError::Command("a commit message is required".to_owned()));
+    }
+    let repo = open(data_dir)?;
+    {
+        let index = repo.index()?;
+        if index.has_conflicts() {
+            return Err(GitError::Command(
+                "unresolved conflicts; resolve them in the conflicts panel first".to_owned(),
+            ));
+        }
+    }
+    if repo.find_reference("MERGE_HEAD").is_ok() {
+        return Err(GitError::Command(
+            "a merge is in progress; finish it from the conflicts panel".to_owned(),
+        ));
+    }
     let mut index = repo.index()?;
-    index.add_all(["*"], IndexAddOption::DEFAULT, None)?;
+    index.add_all(
+        ["*"],
+        IndexAddOption::DEFAULT,
+        Some(&mut |path: &Path, _matched: &[u8]| {
+            // Forbidden paths are never staged by an
+            // add-everything commit, gitignore or not.
+            i32::from(super::guard::is_forbidden_commit_path(
+                &path.to_string_lossy().replace('\\', "/"),
+            ))
+        }),
+    )?;
     index.write()?;
+    super::guard::refuse_secret_commit(&repo)?;
     let tree = repo.find_tree(index.write_tree()?)?;
     let signature = Signature::now(&identity.name, &identity.email)?;
     let parent = repo.head().ok().and_then(|h| h.peel_to_commit().ok());

@@ -155,7 +155,7 @@ pub fn has_conflicts(dir: &Path) -> bool {
 fn file_has_markers(path: &Path) -> bool {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    type MarkerCache = HashMap<PathBuf, (u64, u64, bool)>;
+    type MarkerCache = HashMap<PathBuf, (u64, u64, bool, std::time::Instant)>;
     static CACHE: Mutex<Option<MarkerCache>> = Mutex::new(None);
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
@@ -169,8 +169,12 @@ fn file_has_markers(path: &Path) -> bool {
     );
     if let Ok(cache) = CACHE.lock()
         && let Some(cache) = cache.as_ref()
-        && let Some(&(mtime, size, verdict)) = cache.get(path)
+        && let Some(&(mtime, size, verdict, checked)) = cache.get(path)
         && (mtime, size) == stamp
+        // An edit that preserves mtime+size (touch -r, a coarse
+        // filesystem clock) must not hide markers forever: the
+        // verdict is re-read after a few seconds.
+        && checked.elapsed() < std::time::Duration::from_secs(5)
     {
         return verdict;
     }
@@ -180,7 +184,10 @@ fn file_has_markers(path: &Path) -> bool {
         if cache.len() > 8192 {
             cache.clear();
         }
-        cache.insert(path.to_path_buf(), (stamp.0, stamp.1, verdict));
+        cache.insert(
+            path.to_path_buf(),
+            (stamp.0, stamp.1, verdict, std::time::Instant::now()),
+        );
     }
     verdict
 }
@@ -203,14 +210,7 @@ pub fn resolve_conflict(
         Resolution::Ours => current.ours.clone(),
         Resolution::Theirs => current.theirs.clone(),
         Resolution::Both => match (&current.ours, &current.theirs) {
-            (Some(ours), Some(theirs)) => {
-                let mut both = ours.clone();
-                if !both.ends_with('\n') {
-                    both.push('\n');
-                }
-                both.push_str(theirs);
-                Some(both)
-            }
+            (Some(ours), Some(theirs)) => Some(merge_both(path, ours, theirs)),
             (ours, theirs) => ours.clone().or_else(|| theirs.clone()),
         },
         Resolution::Merged(text) => Some(text.clone()),
@@ -235,6 +235,64 @@ pub fn resolve_conflict(
         stage(&repo, &relative, content.is_some())?;
     }
     conflicts(dir)
+}
+
+/// "Keep both" that stays valid: for YAML/JSON documents the two
+/// sides are deep-merged (mappings unioned, sequences unioned,
+/// ours winning a scalar both sides changed), instead of
+/// concatenating two documents into invalid YAML. Anything else
+/// concatenates, ours first.
+fn merge_both(path: &str, ours: &str, theirs: &str) -> String {
+    let is_yaml = path.ends_with(".yml") || path.ends_with(".yaml");
+    let is_json = path.ends_with(".json");
+    if is_yaml || is_json {
+        let parse = |text: &str| serde_yaml_bw::from_str::<serde_yaml_bw::Value>(text).ok();
+        if let (Some(ours_doc), Some(theirs_doc)) = (parse(ours), parse(theirs)) {
+            let merged = deep_merge(ours_doc, theirs_doc);
+            let rendered = if is_json {
+                serde_json::to_string_pretty(&merged).ok()
+            } else {
+                serde_yaml_bw::to_string(&merged).ok()
+            };
+            if let Some(rendered) = rendered {
+                return rendered;
+            }
+        }
+    }
+    let mut both = ours.to_owned();
+    if !both.ends_with('\n') {
+        both.push('\n');
+    }
+    both.push_str(theirs);
+    both
+}
+
+fn deep_merge(ours: serde_yaml_bw::Value, theirs: serde_yaml_bw::Value) -> serde_yaml_bw::Value {
+    use serde_yaml_bw::Value;
+    match (ours, theirs) {
+        (Value::Mapping(mut ours_map), Value::Mapping(theirs_map)) => {
+            for (key, theirs_value) in theirs_map {
+                match ours_map.remove(&key) {
+                    Some(ours_value) => {
+                        ours_map.insert(key, deep_merge(ours_value, theirs_value));
+                    }
+                    None => {
+                        ours_map.insert(key, theirs_value);
+                    }
+                }
+            }
+            Value::Mapping(ours_map)
+        }
+        (Value::Sequence(mut ours_seq), Value::Sequence(theirs_seq)) => {
+            for item in theirs_seq {
+                if !ours_seq.contains(&item) {
+                    ours_seq.push(item);
+                }
+            }
+            Value::Sequence(ours_seq)
+        }
+        (ours, _) => ours,
+    }
 }
 
 /// Stages `path` (or its deletion), which also clears its conflict stages.
@@ -349,5 +407,18 @@ mod tests {
             parse_markers("<<<<<<< HEAD\nurl: x\n").is_none(),
             "unclosed"
         );
+    }
+
+    #[test]
+    fn keep_both_merges_yaml_into_a_valid_document() {
+        let ours = "info:\n  name: Ping\nhttp:\n  method: GET\n  url: https://ours\n";
+        let theirs = "info:\n  name: Ping\n  tags: [smoke]\nhttp:\n  method: GET\n  url: https://theirs\n  headers:\n    - name: Accept\n      value: application/json\n";
+        let merged = merge_both("ping.yml", ours, theirs);
+        let doc: serde_yaml_bw::Value = serde_yaml_bw::from_str(&merged).unwrap();
+        assert_eq!(doc["http"]["url"].as_str(), Some("https://ours"));
+        assert!(doc["http"]["headers"].is_sequence(), "{merged}");
+        assert!(doc["info"]["tags"].is_sequence(), "{merged}");
+        // Non-YAML still concatenates.
+        assert_eq!(merge_both("notes.txt", "a", "b"), "a\nb");
     }
 }

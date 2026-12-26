@@ -18,6 +18,14 @@ pub fn stage_paths(dir: &Path, paths: &[String]) -> Result<(), GitError> {
     let repo = open(dir)?;
     let workdir = workdir(&repo)?;
     let relatives = validate(paths)?;
+    for relative in &relatives {
+        if super::guard::is_forbidden_commit_path(&shown(relative)) {
+            return Err(GitError::Command(format!(
+                "{} is a secret/local-state file and is never staged from this app",
+                shown(relative)
+            )));
+        }
+    }
     let mut index = repo.index()?;
     for relative in &relatives {
         match std::fs::symlink_metadata(workdir.join(relative)) {
@@ -155,6 +163,7 @@ pub fn commit_staged(
             files.join(", ")
         )));
     }
+    super::guard::refuse_secret_commit(&repo)?;
     let tree_id = index.write_tree()?;
     let head = head_commit(&repo);
     let merge_head = repo
