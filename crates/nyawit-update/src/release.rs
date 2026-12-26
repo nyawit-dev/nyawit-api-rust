@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
@@ -65,19 +66,21 @@ pub(crate) async fn check(current: &str) -> Result<Option<UpdateInfo>, UpdateErr
         return Ok(None);
     }
     let archive = pick_asset(&release.assets, &latest, target, ASSET_EXTENSION)?;
+    // Checksums are mandatory, not best-effort: a release without
+    // SHA256SUMS (half-published, tampered asset list, old pipeline)
+    // is not offered as an update at all.
     let checksums = release
         .assets
         .iter()
         .find(|a| a.name == CHECKSUMS_ASSET)
         .map(|a| trusted(&a.browser_download_url))
-        .transpose()?;
+        .transpose()?
+        .ok_or(UpdateError::MissingChecksums)?;
     Ok(Some(UpdateInfo {
         version: latest,
         current: current.to_owned(),
         size: archive.size,
-        html_url: release
-            .html_url
-            .filter(|u| u.starts_with("https://") || u.starts_with("http://")),
+        html_url: release.html_url.filter(|u| u.starts_with("https://")),
         asset: Asset {
             name: archive.name.clone(),
             url: trusted(&archive.browser_download_url)?,
@@ -88,8 +91,9 @@ pub(crate) async fn check(current: &str) -> Result<Option<UpdateInfo>, UpdateErr
 
 /// Installs exactly the release `update` describes, which [`check`] found
 /// and the user accepted, after making sure it is still newer than
-/// `current` and, when the release lists checksums, that the archive
-/// matches its own.
+/// `current` and that the archive matches the release's SHA256SUMS
+/// (a release without checksums is refused by [`check`] and can
+/// never reach here).
 pub(crate) async fn install(
     update: &UpdateInfo,
     current: &str,
@@ -112,11 +116,11 @@ pub(crate) async fn install(
         &mut on_progress,
     )
     .await?;
-    if let Some(checksums) = &asset.checksums {
-        on_progress(InstallEvent::Verifying);
-        let checksums = download(&client, checksums, MAX_CHECKSUMS_BYTES).await?;
-        verify(&archive, &asset.name, &checksums)?;
-    }
+    // Verification is unconditional: the archive is only replaced
+    // after it matches the release's SHA256SUMS.
+    on_progress(InstallEvent::Verifying);
+    let checksums = download(&client, &asset.checksums, MAX_CHECKSUMS_BYTES).await?;
+    verify(&archive, &asset.name, &checksums)?;
     on_progress(InstallEvent::Replacing);
     tokio::task::spawn_blocking(move || archive::replace_running_binary(&archive)).await??;
     Ok(update.version.clone())
@@ -175,9 +179,25 @@ fn api_client(current: &str) -> Result<Client, UpdateError> {
             Err(_) => log::warn!("ignoring a {TOKEN_VAR} that isn't a valid header"),
         }
     }
+    // The token-bearing client only ever talks to api.github.com:
+    // redirects stay on that host, so the Authorization header can
+    // never be carried to another origin by a redirect.
+    let policy = Policy::custom(|attempt| {
+        if attempt.previous().len() >= 3 {
+            attempt.error("too many redirects")
+        } else if attempt.url().scheme() == "https"
+            && attempt.url().host_str() == Some("api.github.com")
+        {
+            attempt.follow()
+        } else {
+            let to = attempt.url().to_string();
+            attempt.error(format!("refusing a redirect to {to}"))
+        }
+    });
     Ok(Client::builder()
         .user_agent(format!("nyawit/{current}"))
         .default_headers(headers)
+        .redirect(policy)
         .build()?)
 }
 
@@ -485,7 +505,7 @@ mod tests {
             asset: Asset {
                 name: "a.zip".into(),
                 url: "https://github.com/a.zip".into(),
-                checksums: None,
+                checksums: "https://github.com/SHA256SUMS".into(),
             },
         }
     }

@@ -29,8 +29,9 @@ jobs:
       release-id: ${{ steps.release.outputs.id }}
       version: ${{ steps.ver.outputs.version }}
       tag: ${{ steps.ver.outputs.tag }}
+      prerelease: ${{ steps.ver.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # Full history: the master-ancestor check below needs it.
           fetch-depth: 0
@@ -109,32 +110,73 @@ jobs:
             exit 1
           fi
 
-          echo "Version: $VERSION / Tag: $TAG"
+          # Only a pushed tag may become a full "latest" release the
+          # updater offers. A manual dispatch — even with a clean
+          # version input — is always a prerelease and stays draft
+          # (see the publish step), so a dev build can never be
+          # published as the release users auto-update to.
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            PRERELEASE=false
+          else
+            PRERELEASE=true
+          fi
+          echo "Version: $VERSION / Tag: $TAG / Prerelease: $PRERELEASE"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+
+      # The release body is per-version and mandatory for tag
+      # releases: docs/releases/<tag>.md must exist and be non-empty,
+      # so a release can never ship with a previous version's notes
+      # (the 0.12.0 body still described 0.11.0). Dispatch builds get
+      # a generated prerelease body instead.
+      - name: Require per-version release notes
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+          PRERELEASE: ${{ steps.ver.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [[ "$PRERELEASE" == "true" ]]; then
+            {
+              echo "**Nyawit API $TAG** (prerelease, manual dispatch)"
+              echo
+              echo "Build prerelease dari workflow_dispatch; bukan rilis penuh dan tidak ditawarkan updater sebagai latest."
+              echo
+              echo "Built from commit \`$GITHUB_SHA\`."
+            } > release-body.md
+          else
+            NOTES="docs/releases/$TAG.md"
+            if [[ ! -s "$NOTES" ]]; then
+              echo "::error::$NOTES tidak ada atau kosong. Tulis catatan rilis per-versi di $NOTES sebelum men-tag $TAG." >&2
+              exit 1
+            fi
+            cp "$NOTES" release-body.md
+            {
+              echo
+              echo "Lisensi: kontribusi Nyawit Dev berlisensi GPL-3.0-or-later dan aplikasi ini me-link nyawit-editor-components (GPL-3.0-or-later), jadi distribusi biner gabungan rilis ini mengikuti kewajiban GPL-3.0-or-later; kode sumbernya tersedia di repositori ini. Bagian warisan Rustman tetap MIT. Teks lisensi dan notice pihak ketiga ikut di dalam setiap paket (LICENSE, LICENSE-MIT, LICENSE-GPL-3.0-or-later, THIRD_PARTY_NOTICES.md, FONT-LICENSES)."
+              echo
+              echo "Built from commit \`$GITHUB_SHA\`."
+              echo
+              echo "Download the installer for your platform below. The app will also auto-update if you already have it installed."
+            } >> release-body.md
+          fi
+          cat release-body.md
 
       - name: Create GitHub Release
         id: release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: "Nyawit API ${{ steps.ver.outputs.tag }}"
-          body: |
-            **Nyawit API ${{ steps.ver.outputs.tag }}** (fork of Rustman)
-
-            Sorotan rilis ini: rilis pengerasan 0.11.0 — hasil tes menyeluruh semua action UI diperbaiki: folder, request di folder dan clone langsung tertulis ke disk (tidak ada lagi "Saved!" palsu), tab protokol WebSocket/SSE/gRPC yang belum disimpan dan keadaan expand tree kembali sesudah restart lewat autosave sesi; platform ekstensi fail-closed (capability tidak bisa naik tanpa persetujuan, secret ter-redaksi sebelum ke transform/codegen/exporter/protokol termasuk token literal, auth/transform rusak membatalkan kirim, Safe Mode menonaktifkan semua termasuk bawaan, kontrak WIT terbuka v0.3 sungguhan tanpa SDK dan dokumentasi detail); WebSocket punya tab Params/Headers/Auth, timestamp, copy dan clear, SSE menampilkan hitungan reconnect dan ringkasannya dengan jujur, gRPC menampilkan status, durasi dan metadata dengan validasi JSON langsung; gear Settings, command palette Ctrl+K, notifikasi, dropdown environment, navigasi menu keyboard, Escape, switch tema tepat satu ON, nama workspace/folder dari file, project .bru terbuka tanpa dialog memblokir, help CLI semua subcommand, dan panel tidak lagi menghitam sesudah dibuka. CI/CD gerbang ketat hanya di master, dan rilis dibuat draft sampai semua artefak platform plus SHA256SUMS terverifikasi lengkap, baru diterbitkan utuh.
-
-            Lisensi: kontribusi Nyawit Dev berlisensi GPL-3.0-or-later dan aplikasi ini me-link nyawit-editor-components (GPL-3.0-or-later), jadi distribusi biner gabungan rilis ini mengikuti kewajiban GPL-3.0-or-later; kode sumbernya tersedia di repositori ini. Bagian warisan Rustman tetap MIT. Teks lisensi ikut di dalam setiap paket (LICENSE, LICENSE-MIT, LICENSE-GPL-3.0-or-later).
-
-            Built from commit [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}).
-
-            Download the installer for your platform below. The app will also auto-update if you already have it installed.
+          body_path: release-body.md
           # Draft until the final job verifies every artefact and
-          # SHA256SUMS, then publishes. Never flip this back: a public
-          # release with missing platform assets is what users download
-          # and what the updater offers.
+          # SHA256SUMS, then publishes — tag releases only. A
+          # dispatch prerelease stays draft forever (never "latest",
+          # never offered by the updater). Never flip this back: a
+          # public release with missing platform assets is what users
+          # download and what the updater offers.
           draft: true
-          prerelease: false
+          prerelease: ${{ steps.ver.outputs.prerelease }}
           generate_release_notes: true
 
   # ── Nyawit API iced · Linux binary ────────────────────────────────────────────
@@ -157,7 +199,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Patch version in Cargo.toml
         env:
@@ -182,10 +224,12 @@ jobs:
             build-essential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.100.1
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        with:
+          toolchain: "1.100.1"
 
       - name: Cache build artefacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
 
       - name: Build (release)
         run: |
@@ -205,7 +249,8 @@ jobs:
           cp public/icon.png dist/nyawit/
           cp packaging/linux/io.github.nyawit-dev.nyawit.desktop dist/nyawit/
           cp packaging/linux/install-desktop-entry.sh dist/nyawit/
-          cp LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later dist/nyawit/
+          cp LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later THIRD_PARTY_NOTICES.md dist/nyawit/
+          cp assets/fonts/LICENSE dist/nyawit/FONT-LICENSES
           chmod +x dist/nyawit/install-desktop-entry.sh dist/nyawit/nyawit
           tar czf nyawit-linux-${{ matrix.arch }}.tar.gz -C dist nyawit
 
@@ -213,8 +258,9 @@ jobs:
         # Arch before OS, so the in-app updater (which matches "linux-<arch>")
         # can never pick the CLI archive instead of the app.
         run: |
-          cp LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later target/release/
-          tar czf nyawit-cli-${{ matrix.arch }}-linux.tar.gz -C target/release nyawit-cli LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later
+          cp LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later THIRD_PARTY_NOTICES.md target/release/
+          cp assets/fonts/LICENSE target/release/FONT-LICENSES
+          tar czf nyawit-cli-${{ matrix.arch }}-linux.tar.gz -C target/release nyawit-cli LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later THIRD_PARTY_NOTICES.md FONT-LICENSES
 
       - name: Build .deb package
         # The .deb owns /usr/bin/nyawit, so build a variant with the in-app
@@ -266,7 +312,7 @@ jobs:
     timeout-minutes: 90
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Patch version in Cargo.toml
         env:
@@ -276,12 +322,13 @@ jobs:
           echo "Patched Cargo.toml to $VERSION"
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.100.1
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
         with:
+          toolchain: "1.100.1"
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Cache build artefacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
 
       - name: Build arm64
         run: |
@@ -306,12 +353,14 @@ jobs:
             target/aarch64-apple-darwin/release/nyawit-cli \
             target/x86_64-apple-darwin/release/nyawit-cli \
             -output nyawit-cli
-          tar czf nyawit-cli-universal-macos.tar.gz nyawit-cli LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later
+          cp assets/fonts/LICENSE FONT-LICENSES
+          tar czf nyawit-cli-universal-macos.tar.gz nyawit-cli LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later THIRD_PARTY_NOTICES.md FONT-LICENSES
 
       - name: Package universal binary (for in-app self-update)
         run: |
           cp nyawit-universal nyawit
-          tar czf Nyawit-macos-universal.tar.gz nyawit LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later
+          cp assets/fonts/LICENSE FONT-LICENSES
+          tar czf Nyawit-macos-universal.tar.gz nyawit LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later THIRD_PARTY_NOTICES.md FONT-LICENSES
 
       - name: Build .app bundle
         # packaging/macos/build-app.sh owns the bundle layout, Info.plist
@@ -331,7 +380,8 @@ jobs:
           brew install create-dmg
           mkdir -p dmg-stage
           cp -R Nyawit.app dmg-stage/
-          cp LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later dmg-stage/
+          cp LICENSE LICENSE-MIT LICENSE-GPL-3.0-or-later THIRD_PARTY_NOTICES.md dmg-stage/
+          cp assets/fonts/LICENSE dmg-stage/FONT-LICENSES
           create-dmg \
             --volname "Nyawit API" \
             --volicon "Nyawit.app/Contents/Resources/AppIcon.icns" \
@@ -372,7 +422,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Patch version in Cargo.toml
         shell: pwsh
@@ -383,10 +433,12 @@ jobs:
           Write-Host "Patched Cargo.toml to $env:VERSION"
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.100.1
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        with:
+          toolchain: "1.100.1"
 
       - name: Cache build artefacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
 
       - name: Build (release)
         run: |
@@ -396,8 +448,9 @@ jobs:
       - name: Package binary
         shell: pwsh
         run: |
-          Compress-Archive -Path target\release\nyawit.exe, LICENSE, LICENSE-MIT, LICENSE-GPL-3.0-or-later -DestinationPath nyawit-windows-${{ matrix.arch }}.zip
-          Compress-Archive -Path target\release\nyawit-cli.exe, LICENSE, LICENSE-MIT, LICENSE-GPL-3.0-or-later -DestinationPath nyawit-cli-${{ matrix.arch }}-windows.zip
+          Copy-Item assets\fonts\LICENSE FONT-LICENSES
+          Compress-Archive -Path target\release\nyawit.exe, LICENSE, LICENSE-MIT, LICENSE-GPL-3.0-or-later, THIRD_PARTY_NOTICES.md, FONT-LICENSES -DestinationPath nyawit-windows-${{ matrix.arch }}.zip
+          Compress-Archive -Path target\release\nyawit-cli.exe, LICENSE, LICENSE-MIT, LICENSE-GPL-3.0-or-later, THIRD_PARTY_NOTICES.md, FONT-LICENSES -DestinationPath nyawit-cli-${{ matrix.arch }}-windows.zip
 
       - name: Ensure NSIS is available
         shell: pwsh
@@ -549,5 +602,9 @@ jobs:
               sys.exit(1)
           print(f"asset list verified: {len(actual)} files, draft={release['isDraft']}")
           PYEOF
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
-          echo "published $TAG with the complete artefact set"
+          if [[ "${{ needs.prepare.outputs.prerelease }}" == "true" ]]; then
+            echo "$TAG is a dispatch prerelease: artefacts verified, staying draft (never latest, never offered by the updater)"
+          else
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+            echo "published $TAG with the complete artefact set"
+          fi

@@ -36,6 +36,10 @@ pub(crate) enum UpdateError {
     Untrusted(String),
     #[error("the download is larger than {} MB; refusing it", .0 / (1024 * 1024))]
     TooLarge(usize),
+    #[error("the release has no SHA256SUMS asset; refusing to install an unverifiable update")]
+    MissingChecksums,
+    #[error("the extracted binary is larger than {0} bytes; refusing it")]
+    ExtractedTooLarge(u64),
     #[error("the release's SHA256SUMS isn't text")]
     BadChecksums,
     #[error("the release's SHA256SUMS has no entry for {0}")]

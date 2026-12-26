@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 //! Marketplace stores and their catalogs: where extensions come from,
 //! which versions a store offers, and the integrity fields (SHA-256
 //! checksum, publisher signature) every release must carry.
@@ -967,6 +968,23 @@ impl Catalog {
     pub fn revoked_keys(&self) -> &[String] {
         &self.trust.revoked_keys
     }
+
+    /// Refuse to plan any download from a catalog whose publisher
+    /// expiry has passed. Browsing a stale cached catalog offline is
+    /// fine; installing from it is not — expiry is the publisher
+    /// withdrawing trust from that snapshot, and a replayed old
+    /// catalog (with its older revocation/yank state) is exactly
+    /// what expiry exists to stop.
+    pub fn ensure_fresh_for_install(&self, now_unix: u64) -> Result<()> {
+        self.trust.validate_schema()?;
+        if self.is_stale(now_unix) {
+            return Err(ExtensionError::InvalidCatalog(
+                "this store catalog has expired; refresh the catalog before installing or updating"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
     /// Parse and validate catalog JSON fetched from `store`. The
     /// store decides the integrity bar: official-store releases must
     /// be signed, custom-store releases need a checksum and a valid
@@ -1040,7 +1058,16 @@ impl CatalogCache {
     /// Store a freshly fetched catalog, replacing the store's older
     /// one. A catalog older than the cached one (clock skew, replay)
     /// does not replace it. Returns whether it was stored.
-    pub fn put(&mut self, catalog: Catalog) -> bool {
+    ///
+    /// Revocation and yank state only ever move forward: the stored
+    /// catalog carries the union of revoked keys, and a version
+    /// yanked in the cached catalog stays yanked, even if the new
+    /// snapshot (replayed, rolled back, or from a compromised mirror)
+    /// no longer lists them. `fetched_at_unix` is stamped by this
+    /// client, so a replayed old catalog looks freshly fetched; the
+    /// monotonic merge is what stops it resurrecting a revoked key
+    /// or a yanked release.
+    pub fn put(&mut self, mut catalog: Catalog) -> bool {
         if let Some(existing) = self
             .catalogs
             .iter_mut()
@@ -1048,6 +1075,29 @@ impl CatalogCache {
         {
             if catalog.fetched_at_unix < existing.fetched_at_unix {
                 return false;
+            }
+            for key in &existing.trust.revoked_keys {
+                if !catalog.trust.revoked_keys.contains(key) {
+                    catalog.trust.revoked_keys.push(key.clone());
+                }
+            }
+            for cached_ext in &existing.extensions {
+                if let Some(ext) = catalog
+                    .extensions
+                    .iter_mut()
+                    .find(|ext| ext.id == cached_ext.id)
+                {
+                    for cached_release in &cached_ext.versions {
+                        if cached_release.yanked
+                            && let Some(release) = ext
+                                .versions
+                                .iter_mut()
+                                .find(|release| release.version == cached_release.version)
+                        {
+                            release.yanked = true;
+                        }
+                    }
+                }
             }
             *existing = catalog;
         } else {
@@ -1539,5 +1589,29 @@ pub(crate) mod tests {
         let restored =
             CatalogCache::from_json(&stores, &cache.to_json().expect("serialise")).expect("load");
         assert_eq!(restored, cache);
+    }
+    #[test]
+    fn replayed_catalog_cannot_unrevoke_or_unyank_and_expiry_blocks_install() {
+        let official = Store::official();
+        let mut current = catalog(&official);
+        current.trust.revoked_keys = vec!["old-key".to_owned()];
+        current.extensions[0].versions[0].yanked = true;
+        let mut cache = CatalogCache::new();
+        assert!(cache.put(current));
+
+        // A replayed older snapshot, freshly stamped by this client,
+        // without the revocation or the yank.
+        let mut replay = catalog(&official);
+        replay.fetched_at_unix = Some(1_800_000_000);
+        assert!(cache.put(replay));
+        let stored = cache.get(OFFICIAL_STORE_ID).expect("stored");
+        assert_eq!(stored.revoked_keys(), ["old-key".to_owned()]);
+        assert!(stored.extensions[0].versions[0].yanked);
+
+        // Expiry blocks install planning, not browsing.
+        let mut expired = catalog(&official);
+        expired.trust.expires_at_unix = Some(1_700_000_050);
+        assert!(expired.ensure_fresh_for_install(1_700_000_049).is_ok());
+        assert!(expired.ensure_fresh_for_install(1_700_000_050).is_err());
     }
 }

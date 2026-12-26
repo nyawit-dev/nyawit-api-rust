@@ -45,3 +45,15 @@ ia tetap MIT, dan catatan upstream-nya tidak dihapus.
 Dokumen ini ringkasan untuk pembaca, bukan nasihat hukum. Bila ada
 perbedaan, teks di `LICENSE-MIT` dan `LICENSE-GPL-3.0-or-later` yang
 berlaku.
+
+## Provenans dan SPDX
+
+Identifier SPDX gabungan proyek adalah `GPL-3.0-or-later AND MIT`
+(metadata Cargo dan header `SPDX-License-Identifier` pada berkas yang
+disentuh pengerasan keamanan). Bagian MIT adalah warisan Rustman oleh
+Animesh Chaudhri; kontribusi Nyawit Dev adalah GPL-3.0-or-later.
+Notice pihak ketiga (ikon Lucide/Feather, font tertanam) ada di
+[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) dan ikut di setiap
+paket rilis bersama `FONT-LICENSES`. Audit provenans per-baris penuh
+(header SPDX di seluruh berkas) belum dilakukan; jangan mengklaimnya
+sudah mekanis sampai header itu lengkap.

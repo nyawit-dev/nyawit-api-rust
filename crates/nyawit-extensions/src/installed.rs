@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 //! Installed-extension records and the install/update/rollback
 //! lifecycle, as pure model state the application persists.
 //!
@@ -43,6 +44,12 @@ use crate::manifest::{ExtensionKind, Manifest};
 use crate::permission::Permission;
 use crate::store::{Catalog, CatalogExtension, Signature, StoreKind};
 use crate::version::Version;
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
 
 /// Where an installed extension came from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -687,6 +694,7 @@ impl InstalledRegistry {
         id: &str,
         version: Option<Version>,
     ) -> Result<InstallPlan> {
+        catalog.ensure_fresh_for_install(now_unix())?;
         let extension = catalog.require(id)?;
         let release = match version {
             Some(wanted) => {
@@ -772,6 +780,7 @@ impl InstalledRegistry {
         store_kind: StoreKind,
         id: &str,
     ) -> Result<InstallPlan> {
+        catalog.ensure_fresh_for_install(now_unix())?;
         let record = self
             .get(id)
             .ok_or_else(|| ExtensionError::NotInstalled(id.to_owned()))?;

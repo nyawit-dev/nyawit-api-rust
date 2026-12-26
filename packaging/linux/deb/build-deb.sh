@@ -50,7 +50,8 @@ fi
 
 for required in "$BINARY" "$DESKTOP" "$ICON" \
     "$ROOT_DIR/LICENSE" "$ROOT_DIR/LICENSE-MIT" \
-    "$ROOT_DIR/LICENSE-GPL-3.0-or-later"; do
+    "$ROOT_DIR/LICENSE-GPL-3.0-or-later" \
+    "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$ROOT_DIR/assets/fonts/LICENSE"; do
     if [ ! -f "$required" ]; then
         echo "error: required input not found: $required" >&2
         exit 1
@@ -85,6 +86,12 @@ install -m 0644 "$ROOT_DIR/LICENSE" "$PKG/usr/share/doc/nyawit/LICENSE"
 install -m 0644 "$ROOT_DIR/LICENSE-MIT" "$PKG/usr/share/doc/nyawit/LICENSE-MIT"
 install -m 0644 "$ROOT_DIR/LICENSE-GPL-3.0-or-later" \
     "$PKG/usr/share/doc/nyawit/LICENSE-GPL-3.0-or-later"
+# Third-party notices (Lucide ISC/Feather MIT, font licences) ship
+# with the binary, as those licences require.
+install -m 0644 "$ROOT_DIR/THIRD_PARTY_NOTICES.md" \
+    "$PKG/usr/share/doc/nyawit/THIRD_PARTY_NOTICES.md"
+install -m 0644 "$ROOT_DIR/assets/fonts/LICENSE" \
+    "$PKG/usr/share/doc/nyawit/FONT-LICENSES"
 cat > "$PKG/usr/share/doc/nyawit/copyright" <<COPYRIGHT
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Nyawit API

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 //! Default extensions live in the `nyawit-extensions` registry
 //! repository, not in this application repository. The application
 //! downloads the official catalog, then only the chosen `.nyawit-ext`
@@ -29,6 +30,83 @@ pub const DEFAULT_EXTENSION_IDS: [&str; 5] = [
     "dev.nyawit.snippets-dasar",
     "nyawit.example-auth",
 ];
+
+/// Pinned kind and maximum permissions for each default extension.
+///
+/// Defaults install and enable *without* a consent dialog, so the
+/// catalog alone must never be able to widen what they are: a default
+/// that changes kind (say `theme` -> `integration`), grows extra
+/// capabilities, or asks for permissions beyond this pin is refused
+/// on every automatic path and can only be installed manually through
+/// the consent dialog, where the user sees and approves the change.
+/// This is deliberately not signature enforcement (that decision is
+/// Tuan's and still deferred); it is the cheap pin that holds even
+/// while catalog signatures are not yet mandatory.
+pub const DEFAULT_EXTENSION_PINS: [(&str, ExtensionKind, &[Permission]); 5] = [
+    ("dev.nyawit.theme-hutan", ExtensionKind::Theme, &[]),
+    ("dev.nyawit.theme-siang", ExtensionKind::Theme, &[]),
+    ("dev.nyawit.icons-dasar", ExtensionKind::Icons, &[]),
+    ("dev.nyawit.snippets-dasar", ExtensionKind::Snippets, &[]),
+    (
+        "nyawit.example-auth",
+        ExtensionKind::Auth,
+        &[Permission::AuthSign, Permission::VariablesRead],
+    ),
+];
+
+/// The pin for a default extension id, if it is one.
+pub fn default_extension_pin(id: &str) -> Option<(ExtensionKind, &'static [Permission])> {
+    DEFAULT_EXTENSION_PINS
+        .iter()
+        .find(|(pin_id, _, _)| *pin_id == id)
+        .map(|(_, kind, permissions)| (*kind, *permissions))
+}
+
+/// Refuse a default extension whose kind, capability set, or
+/// permissions exceed its pin. Non-default ids pass (their install
+/// goes through consent). `capabilities` is the full capability set
+/// including the primary kind.
+pub fn check_default_pin(
+    id: &str,
+    kind: ExtensionKind,
+    capabilities: &[ExtensionKind],
+    permissions: &[Permission],
+) -> Result<()> {
+    let Some((pinned_kind, max_permissions)) = default_extension_pin(id) else {
+        return Ok(());
+    };
+    let refuse = |why: String| {
+        Err(ExtensionError::InvalidCatalog(format!(
+            "default extension {id:?} {why}; refusing to auto-install or auto-enable it without approval — install it manually from Extensions so the change is shown and approved"
+        )))
+    };
+    if kind != pinned_kind {
+        return refuse(format!(
+            "changed kind from {} to {}",
+            pinned_kind.as_str(),
+            kind.as_str()
+        ));
+    }
+    if capabilities.iter().any(|cap| *cap != pinned_kind) {
+        return refuse(format!(
+            "now declares additional capabilities {:?}",
+            capabilities
+                .iter()
+                .filter(|cap| **cap != pinned_kind)
+                .map(|cap| cap.as_str())
+                .collect::<Vec<_>>()
+        ));
+    }
+    if let Some(extra) = permissions
+        .iter()
+        .find(|permission| !max_permissions.contains(permission))
+    {
+        return refuse(format!(
+            "now asks for permission {extra} beyond its pinned maximum"
+        ));
+    }
+    Ok(())
+}
 
 /// The catalog URL fetched for `store`: the official registry
 /// index for the official store; for a custom store, its URL
@@ -122,6 +200,37 @@ pub fn parse_store_catalog(store: &Store, bytes: &[u8]) -> Result<Catalog> {
             versions,
         });
     }
+    // Trust metadata is parsed strictly: a mistyped expiry or
+    // revocation list must refuse the catalog, never silently read
+    // as "no expiry / nothing revoked" (that is how a replayed or
+    // tampered catalog would resurrect a revoked key).
+    let expires_at_unix = match root
+        .get("expires-at-unix")
+        .or_else(|| root.get("expires_at_unix"))
+    {
+        None => None,
+        Some(value) => Some(value.as_u64().ok_or_else(|| {
+            ExtensionError::InvalidCatalog("catalog expires-at-unix must be a number".into())
+        })?),
+    };
+    let revoked_keys = match root
+        .get("revoked-keys")
+        .or_else(|| root.get("revoked_keys"))
+    {
+        None => Vec::new(),
+        Some(value) => value
+            .as_array()
+            .and_then(|arr| {
+                arr.iter()
+                    .map(|item| item.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .ok_or_else(|| {
+                ExtensionError::InvalidCatalog(
+                    "catalog revoked-keys must be an array of strings".into(),
+                )
+            })?,
+    };
     let trust = crate::trust::CatalogTrustMetadata {
         schema_version: root
             .get("schema-version")
@@ -130,22 +239,21 @@ pub fn parse_store_catalog(store: &Store, bytes: &[u8]) -> Result<Catalog> {
             .map_or(crate::trust::CATALOG_SCHEMA_VERSION, |v| {
                 u32::try_from(v).unwrap_or(u32::MAX)
             }),
-        expires_at_unix: root
-            .get("expires-at-unix")
-            .or_else(|| root.get("expires_at_unix"))
-            .and_then(serde_json::Value::as_u64),
-        revoked_keys: root
-            .get("revoked-keys")
-            .or_else(|| root.get("revoked_keys"))
-            .and_then(serde_json::Value::as_array)
-            .map_or_default(|arr| {
-                arr.iter()
-                    .filter_map(serde_json::Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            }),
+        expires_at_unix,
+        revoked_keys,
     };
     trust.validate_schema()?;
+    // A freshly fetched catalog that is already expired is refused
+    // outright: expiry is the publisher saying "do not trust this
+    // snapshot any more", and installs from it must not proceed.
+    // (A cached catalog that expires while offline stays browsable
+    // but install plans from it are refused; see
+    // `Catalog::ensure_fresh_for_install`.)
+    if trust.is_stale(now_unix()) {
+        return Err(ExtensionError::InvalidCatalog(
+            "catalog has expired (expires-at-unix has passed); refusing it".into(),
+        ));
+    }
     let catalog = Catalog {
         store_id: store.id.clone(),
         fetched_at_unix: Some(now_unix()),
@@ -341,7 +449,7 @@ pub fn fetch_store_catalog(store: &Store) -> Result<Catalog> {
     store.validate()?;
     let url = catalog_url_for_store(store);
     crate::store::normalise_url(&url)?;
-    parse_store_catalog(store, &fetch(&url)?)
+    parse_store_catalog(store, &fetch_limited(&url, MAX_CATALOG_BYTES)?)
 }
 
 /// Download, signature- and checksum-verify and install one
@@ -505,12 +613,33 @@ pub fn installed_default_manifests(extensions_dir: &Path) -> Vec<Manifest> {
             let text =
                 std::fs::read_to_string(extensions_dir.join(id).join("extension.toml")).ok()?;
             let manifest = Manifest::from_toml(&text).ok()?;
-            (manifest.id == *id).then_some(manifest)
+            // A default on disk that no longer matches its pin (kind
+            // changed, capabilities grew, permissions widened) is not
+            // restored as an enabled grant; the user installs it
+            // manually through consent instead.
+            (manifest.id == *id
+                && check_default_pin(
+                    id,
+                    manifest.kind,
+                    &manifest.all_capabilities(),
+                    &manifest.permissions,
+                )
+                .is_ok())
+            .then_some(manifest)
         })
         .collect()
 }
 
+/// Largest catalog document accepted from a store. Catalogs are
+/// JSON indexes, not packages; the package cap would let a hostile
+/// store make the client buffer and parse 64 MiB of JSON.
+pub const MAX_CATALOG_BYTES: u64 = 8 * 1024 * 1024;
+
 fn fetch(url: &str) -> Result<Vec<u8>> {
+    fetch_limited(url, MAX_PACKAGE_BYTES)
+}
+
+fn fetch_limited(url: &str, max_bytes: u64) -> Result<Vec<u8>> {
     static PROVIDER: std::sync::Once = std::sync::Once::new();
     type AgentKey = (bool, Option<String>);
     type AgentMap = std::collections::HashMap<AgentKey, ureq::Agent>;
@@ -541,7 +670,14 @@ fn fetch(url: &str) -> Result<Vec<u8>> {
         } else {
             let mut builder = ureq::Agent::config_builder()
                 .timeout_global(Some(std::time::Duration::from_secs(30)))
-                .https_only(https_only);
+                .https_only(https_only)
+                // Bounded redirects that error instead of silently
+                // returning the redirect response as the catalog or
+                // package. Package bytes stay checksum-bound and
+                // catalog trust metadata is validated after parse,
+                // so a redirect cannot widen what is trusted.
+                .max_redirects(5)
+                .max_redirects_will_error(true);
             if let Some(proxy_str) = proxy_env.as_deref()
                 && let Ok(proxy) = ureq::Proxy::new(proxy_str)
             {
@@ -571,12 +707,12 @@ fn fetch(url: &str) -> Result<Vec<u8>> {
     response
         .body_mut()
         .as_reader()
-        .take(MAX_PACKAGE_BYTES + 1)
+        .take(max_bytes + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| ExtensionError::InvalidCatalog(format!("read {url}: {e}")))?;
-    if bytes.len() as u64 > MAX_PACKAGE_BYTES {
+    if bytes.len() as u64 > max_bytes {
         return Err(ExtensionError::InvalidCatalog(format!(
-            "download {url}: package larger than {MAX_PACKAGE_BYTES} bytes"
+            "download {url}: larger than {max_bytes} bytes"
         )));
     }
     Ok(bytes)
@@ -733,6 +869,59 @@ fn cleanup_orphaned_staging_older_than(
     removed
 }
 
+/// Whether one path component is safe to create on every supported
+/// filesystem, Windows included: no reserved device names (`CON`,
+/// `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, with or without
+/// an extension), no alternate-data-stream colon, no trailing dot or
+/// space (Windows strips both, so `evil.txt.` and `evil.txt` would
+/// collide), no backslash or control characters, and a bounded
+/// length. A package that only unpacks safely on Linux must not
+/// become a different tree on Windows.
+pub(crate) fn safe_package_component(name: &str) -> bool {
+    if name.is_empty() || name.len() > 255 {
+        return false;
+    }
+    if name.ends_with('.') || name.ends_with(' ') {
+        return false;
+    }
+    if name
+        .chars()
+        .any(|c| c.is_control() || matches!(c, ':' | '\\' | '<' | '>' | '"' | '|' | '?' | '*'))
+    {
+        return false;
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    !matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
 /// Unpack a verified package archive into the staging folder
 /// under the entry/file/total limits. Only plain files and
 /// directories are created: a symlink/hardlink entry must never
@@ -751,6 +940,11 @@ fn unpack_package(
         .map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
     let mut entry_count = 0usize;
     let mut unpacked_bytes = 0u64;
+    // Case-insensitive path set: duplicates and case-collisions
+    // (`Theme.json` + `theme.json`) are refused, because on a
+    // case-insensitive filesystem the second entry would silently
+    // overwrite the first after checksums were verified.
+    let mut seen_paths = std::collections::HashSet::new();
     for entry in entries {
         let mut entry = entry.map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
         entry_count += 1;
@@ -792,9 +986,18 @@ fn unpack_package(
             .path()
             .map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?
             .into_owned();
-        if path
+        let components: Vec<String> = path
             .components()
-            .any(|c| !matches!(c, Component::Normal(_)))
+            .map(|c| match c {
+                Component::Normal(part) => part.to_str().map(str::to_owned),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default();
+        if components.is_empty()
+            || components.len() > 32
+            || components.iter().any(|part| !safe_package_component(part))
+            || !seen_paths.insert(components.join("/").to_ascii_lowercase())
         {
             let _ = std::fs::remove_dir_all(staging);
             return Err(ExtensionError::InvalidCatalog(format!(
@@ -819,6 +1022,17 @@ fn unpack_package(
             return Err(reject(
                 staging,
                 format!("package file larger than {max_file_bytes} bytes"),
+            ));
+        }
+        // Declared sizes can lie; the bytes actually written are
+        // what fills the disk, so they are what the total caps.
+        unpacked_bytes = unpacked_bytes
+            .saturating_sub(declared_size)
+            .saturating_add(copied);
+        if unpacked_bytes > max_unpacked_bytes {
+            return Err(reject(
+                staging,
+                format!("package unpacks to more than {max_unpacked_bytes} bytes"),
             ));
         }
     }
@@ -1096,20 +1310,16 @@ pub fn install_missing_default_extensions(
             ExtensionError::InvalidCatalog(format!("{id}: no installable version"))
         })?;
         // Defaults install without a consent dialog, so they may
-        // only ever be the single kind the user already expects:
-        // a default that grew additional capabilities needs the
-        // manual, approved install path, never a silent grant.
-        let extra: Vec<ExtensionKind> = release
-            .all_capabilities(entry.kind)
-            .into_iter()
-            .filter(|cap| *cap != entry.kind)
-            .collect();
-        if !extra.is_empty() {
-            return Err(ExtensionError::InvalidCatalog(format!(
-                "default extension {id:?} now declares additional capabilities {:?}; refusing to auto-install it without approval — install it manually from Extensions so the capabilities are shown and approved",
-                extra.iter().map(|cap| cap.as_str()).collect::<Vec<_>>()
-            )));
-        }
+        // only ever be the pinned kind with pinned-maximum
+        // permissions: a default that changed kind, grew additional
+        // capabilities, or widened permissions needs the manual,
+        // approved install path, never a silent grant.
+        check_default_pin(
+            id,
+            entry.kind,
+            &release.all_capabilities(entry.kind),
+            &release.permissions,
+        )?;
         installed.push(install_catalog_release(extensions_dir, entry, release)?);
     }
     Ok(installed)
@@ -1123,6 +1333,83 @@ mod tests {
     fn defaults_come_from_registry_ids() {
         assert_eq!(DEFAULT_EXTENSION_IDS.len(), 5);
         assert!(OFFICIAL_CATALOG_URL.contains("nyawit-extensions"));
+    }
+
+    #[test]
+    fn default_pin_refuses_kind_capability_and_permission_growth() {
+        // The pinned shapes pass.
+        check_default_pin(
+            "dev.nyawit.theme-hutan",
+            ExtensionKind::Theme,
+            &[ExtensionKind::Theme],
+            &[],
+        )
+        .expect("pinned theme");
+        check_default_pin(
+            "nyawit.example-auth",
+            ExtensionKind::Auth,
+            &[ExtensionKind::Auth],
+            &[Permission::AuthSign, Permission::VariablesRead],
+        )
+        .expect("pinned auth");
+        // Kind change, extra capability, and widened permissions refuse.
+        assert!(
+            check_default_pin(
+                "dev.nyawit.theme-hutan",
+                ExtensionKind::Integration,
+                &[ExtensionKind::Integration],
+                &[Permission::Network],
+            )
+            .is_err()
+        );
+        assert!(
+            check_default_pin(
+                "dev.nyawit.theme-hutan",
+                ExtensionKind::Theme,
+                &[ExtensionKind::Theme, ExtensionKind::Auth],
+                &[],
+            )
+            .is_err()
+        );
+        assert!(
+            check_default_pin(
+                "nyawit.example-auth",
+                ExtensionKind::Auth,
+                &[ExtensionKind::Auth],
+                &[Permission::AuthSign, Permission::Network],
+            )
+            .is_err()
+        );
+        // Non-defaults are consent-gated elsewhere, not pinned here.
+        check_default_pin(
+            "dev.lain.integration",
+            ExtensionKind::Integration,
+            &[ExtensionKind::Integration],
+            &[Permission::Network],
+        )
+        .expect("non-default unpinned");
+        assert_eq!(DEFAULT_EXTENSION_PINS.len(), DEFAULT_EXTENSION_IDS.len());
+    }
+
+    #[test]
+    fn package_components_reject_windows_reserved_and_ads_names() {
+        for bad in [
+            "CON",
+            "con.txt",
+            "NUL",
+            "COM1.json",
+            "lpt9",
+            "file.txt:stream",
+            "file.txt.",
+            "file.txt ",
+            "a\\b",
+            "",
+        ] {
+            assert!(!safe_package_component(bad), "{bad:?} must be refused");
+        }
+        for good in ["extension.toml", "theme.json", "console.log", "com10.txt"] {
+            assert!(safe_package_component(good), "{good:?} must pass");
+        }
     }
 
     #[test]

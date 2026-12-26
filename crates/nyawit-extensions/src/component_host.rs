@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 //! WebAssembly Component Model host for `api-version = "0.2.x"` and
 //! `"0.3.x"` extensions, plus the versioned dispatcher
 //! ([`VersionedAuthExtension`]) that selects the matching host/linker per
@@ -37,6 +38,7 @@ use crate::host::{
     AuthExtension, DEFAULT_FUEL, MAX_MODULE_BYTES, REDACTED, SignRequest, SignResponse, Variables,
     redact_body, redact_collection_json, redact_sign_request, validate_sign_response,
 };
+use crate::host_budget::{DeadlineWatchdog, HostCallBudget, HostCallKind, KIND_HOOK_DEADLINE};
 use crate::manifest::{ApiContract, ExtensionKind, Manifest, SUPPORTED_API_VERSIONS_LABEL};
 use crate::permission::Permission;
 use crate::storage::ExtensionStorage;
@@ -57,6 +59,14 @@ pub const MAX_ASSERTIONS: usize = 256;
 pub const MAX_UI_NODES: usize = 256;
 /// Maximum nesting depth allowed in a declarative UI tree.
 pub const MAX_UI_DEPTH: usize = 16;
+/// Maximum children one UI node may list.
+pub const MAX_UI_CHILDREN: usize = 64;
+/// Maximum text bytes on one UI node.
+pub const MAX_UI_TEXT_BYTES: usize = 4 * 1024;
+/// Maximum total text bytes across a whole UI tree.
+pub const MAX_UI_TOTAL_TEXT_BYTES: usize = 64 * 1024;
+/// Maximum action-id bytes on one UI node.
+pub const MAX_UI_ACTION_BYTES: usize = 256;
 /// WASM component binary preamble (`\0asm` + layer/version `0d 00 01 00`).
 const COMPONENT_MAGIC: [u8; 8] = [0x00, b'a', b's', b'm', 0x0d, 0x00, 0x01, 0x00];
 /// Core WASM module binary preamble (`\0asm` + version `01 00 00 00`).
@@ -219,7 +229,14 @@ macro_rules! impl_wit_host {
     ($mod_name:ident) => {
         impl $mod_name::nyawit::extensions::host::Host for ComponentHostState {
             fn get_variable(&mut self, name: String) -> Option<String> {
-                if !self.variables_allowed || name.is_empty() || name.len() > 1024 {
+                if self
+                    .budget
+                    .charge(HostCallKind::Variable, name.len())
+                    .is_err()
+                    || !self.variables_allowed
+                    || name.is_empty()
+                    || name.len() > 1024
+                {
                     return None;
                 }
                 self.variables.get_non_secret(&name).map(str::to_owned)
@@ -238,6 +255,13 @@ macro_rules! impl_wit_host {
                     LogLevel::Warn => "warn",
                     LogLevel::Error => "error",
                 };
+                if self
+                    .budget
+                    .charge(HostCallKind::Log, message.len())
+                    .is_err()
+                {
+                    return;
+                }
                 let truncated = push_extension_log(&self.extension_id, label, &message);
                 if self.logs.len() < 64 {
                     self.logs
@@ -268,7 +292,14 @@ macro_rules! impl_v03_wit_host {
     ($mod_name:ident) => {
         impl $mod_name::nyawit::extensions::host::Host for ComponentHostState {
             fn get_variable(&mut self, name: String) -> Option<String> {
-                if !self.variables_allowed || name.is_empty() || name.len() > 1024 {
+                if self
+                    .budget
+                    .charge(HostCallKind::Variable, name.len())
+                    .is_err()
+                    || !self.variables_allowed
+                    || name.is_empty()
+                    || name.len() > 1024
+                {
                     return None;
                 }
                 self.variables.get_non_secret(&name).map(str::to_owned)
@@ -287,6 +318,9 @@ macro_rules! impl_v03_wit_host {
                     LogLevel::Warn => "warn",
                     LogLevel::Error => "error",
                 };
+                if self.budget.charge(HostCallKind::Log, message.len()).is_err() {
+                    return;
+                }
                 let truncated = push_extension_log(&self.extension_id, label, &message);
                 if self.logs.len() < 64 {
                     self.logs
@@ -295,6 +329,9 @@ macro_rules! impl_v03_wit_host {
             }
 
             fn storage_get(&mut self, key: String) -> Option<String> {
+                if self.budget.charge(HostCallKind::Storage, key.len()).is_err() {
+                    return None;
+                }
                 let root = self.storage_root.as_ref()?;
                 ExtensionStorage::open(root, &self.extension_id)
                     .ok()?
@@ -307,6 +344,8 @@ macro_rules! impl_v03_wit_host {
                 key: String,
                 value: String,
             ) -> std::result::Result<(), String> {
+                self.budget
+                    .charge(HostCallKind::Storage, key.len() + value.len())?;
                 let root = self.storage_root.as_ref().ok_or_else(|| {
                     "extension storage is not configured for this call".to_owned()
                 })?;
@@ -316,6 +355,7 @@ macro_rules! impl_v03_wit_host {
             }
 
             fn storage_delete(&mut self, key: String) -> std::result::Result<bool, String> {
+                self.budget.charge(HostCallKind::Storage, key.len())?;
                 let root = self.storage_root.as_ref().ok_or_else(|| {
                     "extension storage is not configured for this call".to_owned()
                 })?;
@@ -331,6 +371,7 @@ macro_rules! impl_v03_wit_host {
                 $mod_name::nyawit::extensions::host::OutboundResponse,
                 String,
             > {
+                self.budget.charge(HostCallKind::Http, _req.url.len())?;
                 if !self.granted_permissions.contains(&Permission::Network) {
                     return Err("network permission is not granted".to_owned());
                 }
@@ -344,6 +385,8 @@ macro_rules! impl_v03_wit_host {
                 &mut self,
                 _collection_id: String,
             ) -> std::result::Result<String, String> {
+                self.budget
+                    .charge(HostCallKind::Collection, _collection_id.len())?;
                 if !self
                     .granted_permissions
                     .contains(&Permission::CollectionsRead)
@@ -361,6 +404,7 @@ macro_rules! impl_v03_wit_host {
                 _collection_id: String,
                 _json: String,
             ) -> std::result::Result<(), String> {
+                self.budget.charge(HostCallKind::Collection, _json.len())?;
                 if !self
                     .granted_permissions
                     .contains(&Permission::CollectionsWrite)
@@ -408,6 +452,8 @@ macro_rules! dispatch_component_world {
                 use $m03 as $b;
                 let mut $store = Store::new(&$self.engine, state);
                 $store.limiter(|state| &mut state.limits);
+                $store.set_epoch_deadline(1);
+                let _watchdog = DeadlineWatchdog::start($self.engine.clone(), KIND_HOOK_DEADLINE);
                 $store
                     .set_fuel($self.fuel)
                     .map_err(|e| ExtensionError::Guest(e.to_string()))?;
@@ -422,6 +468,8 @@ macro_rules! dispatch_component_world {
                 use $m02 as $b;
                 let mut $store = Store::new(&$self.engine, state);
                 $store.limiter(|state| &mut state.limits);
+                $store.set_epoch_deadline(1);
+                let _watchdog = DeadlineWatchdog::start($self.engine.clone(), KIND_HOOK_DEADLINE);
                 $store
                     .set_fuel($self.fuel)
                     .map_err(|e| ExtensionError::Guest(e.to_string()))?;
@@ -449,6 +497,8 @@ struct ComponentHostState {
     /// Isolated per-extension storage root for the v0.3
     /// `storage-*` host functions, when loaded from disk.
     storage_root: Option<PathBuf>,
+    /// Per-invocation host-call budget (calls, bytes, deadline).
+    budget: HostCallBudget,
 }
 
 const MAX_LOG_ENTRIES_PER_EXT: usize = 100;
@@ -499,7 +549,14 @@ pub fn clear_extension_logs(extension_id: &str) {
 
 impl bindings::nyawit::extensions::host::Host for ComponentHostState {
     fn get_variable(&mut self, name: String) -> Option<String> {
-        if !self.variables_allowed || name.is_empty() || name.len() > 1024 {
+        if self
+            .budget
+            .charge(HostCallKind::Variable, name.len())
+            .is_err()
+            || !self.variables_allowed
+            || name.is_empty()
+            || name.len() > 1024
+        {
             return None;
         }
         self.variables.get_non_secret(&name).map(str::to_owned)
@@ -524,7 +581,14 @@ impl bindings::nyawit::extensions::host::Host for ComponentHostState {
 
 impl dynvar_bindings::nyawit::extensions::host::Host for ComponentHostState {
     fn get_variable(&mut self, name: String) -> Option<String> {
-        if !self.variables_allowed || name.is_empty() || name.len() > 1024 {
+        if self
+            .budget
+            .charge(HostCallKind::Variable, name.len())
+            .is_err()
+            || !self.variables_allowed
+            || name.is_empty()
+            || name.len() > 1024
+        {
             return None;
         }
         self.variables.get_non_secret(&name).map(str::to_owned)
@@ -539,6 +603,13 @@ impl dynvar_bindings::nyawit::extensions::host::Host for ComponentHostState {
             LogLevel::Warn => "warn",
             LogLevel::Error => "error",
         };
+        if self
+            .budget
+            .charge(HostCallKind::Log, message.len())
+            .is_err()
+        {
+            return;
+        }
         if self.logs.len() < 64 {
             let truncated = message.chars().take(MAX_LOG_MESSAGE_BYTES).collect();
             self.logs
@@ -549,7 +620,14 @@ impl dynvar_bindings::nyawit::extensions::host::Host for ComponentHostState {
 
 impl codegen_bindings::nyawit::extensions::host::Host for ComponentHostState {
     fn get_variable(&mut self, name: String) -> Option<String> {
-        if !self.variables_allowed || name.is_empty() || name.len() > 1024 {
+        if self
+            .budget
+            .charge(HostCallKind::Variable, name.len())
+            .is_err()
+            || !self.variables_allowed
+            || name.is_empty()
+            || name.len() > 1024
+        {
             return None;
         }
         self.variables.get_non_secret(&name).map(str::to_owned)
@@ -568,6 +646,13 @@ impl codegen_bindings::nyawit::extensions::host::Host for ComponentHostState {
             LogLevel::Warn => "warn",
             LogLevel::Error => "error",
         };
+        if self
+            .budget
+            .charge(HostCallKind::Log, message.len())
+            .is_err()
+        {
+            return;
+        }
         if self.logs.len() < 64 {
             let truncated = message.chars().take(MAX_LOG_MESSAGE_BYTES).collect();
             self.logs
@@ -790,6 +875,7 @@ fn compile_component(
     let mut config = Config::new();
     config.wasm_component_model(true);
     config.consume_fuel(true);
+    config.epoch_interruption(true);
     let engine = Engine::new(&config).map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
     let component = Component::from_binary(&engine, wasm)
         .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
@@ -811,10 +897,13 @@ fn new_host_state(
             // instances alongside the guest module itself.
             .instances(8)
             .memories(2)
+            .tables(8)
+            .table_elements(10_000)
             .build(),
         logs: Vec::new(),
         granted_permissions: Vec::new(),
         storage_root: None,
+        budget: HostCallBudget::new(KIND_HOOK_DEADLINE),
     }
 }
 
@@ -876,6 +965,7 @@ impl ComponentAuthExtension {
         let mut config = Config::new();
         config.wasm_component_model(true);
         config.consume_fuel(true);
+        config.epoch_interruption(true);
         let engine =
             Engine::new(&config).map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
         let component = Component::from_binary(&engine, wasm)
@@ -921,10 +1011,13 @@ impl ComponentAuthExtension {
                     // instances alongside the guest module itself.
                     .instances(8)
                     .memories(2)
+                    .tables(8)
+                    .table_elements(10_000)
                     .build(),
                 logs: Vec::new(),
                 granted_permissions: Vec::new(),
                 storage_root: None,
+                budget: HostCallBudget::new(KIND_HOOK_DEADLINE),
             },
             bindings::Extension,
             v03_bindings::Extension,
@@ -1555,10 +1648,17 @@ pub struct UiTree {
     pub nodes: Vec<UiNode>,
 }
 
-/// Validate a declarative UI tree: bounds-check `root` and every child index,
-/// cap node count (`MAX_UI_NODES`) and depth (`MAX_UI_DEPTH`), reject cycles,
-/// and accept only known widget kinds.
-#[allow(clippy::items_after_statements)] // walk helper sits after the node checks it follows
+/// Validate a declarative UI tree before it reaches the UI thread:
+/// bounds-check `root` and every child index, cap node count
+/// (`MAX_UI_NODES`), depth (`MAX_UI_DEPTH`), children per node, and
+/// text/action sizes, accept only known widget kinds, and reject
+/// cycles *and shared children*. The shared-child rule is what stops
+/// the DAG blow-up: with each node reachable by exactly one path, a
+/// renderer walking the tree does work linear in the node cap, never
+/// exponential in depth. Action ids in the host's reserved namespaces
+/// are refused so a plugin panel cannot impersonate a system dialog
+/// action, and control characters in text are refused so a panel
+/// cannot smuggle terminal/log escapes into host surfaces.
 pub fn validate_ui_tree(tree: &UiTree) -> Result<()> {
     if tree.nodes.is_empty() {
         return Err(ExtensionError::Guest("ui tree has no nodes".to_owned()));
@@ -1569,6 +1669,8 @@ pub fn validate_ui_tree(tree: &UiTree) -> Result<()> {
             tree.nodes.len()
         )));
     }
+    let mut total_text = 0usize;
+    let mut total_edges = 0usize;
     for node in &tree.nodes {
         if !matches!(
             node.kind.as_str(),
@@ -1594,8 +1696,62 @@ pub fn validate_ui_tree(tree: &UiTree) -> Result<()> {
                 node.kind
             )));
         }
+        if node.children.len() > MAX_UI_CHILDREN {
+            return Err(ExtensionError::Guest(format!(
+                "ui node has {} children, over the {MAX_UI_CHILDREN} limit",
+                node.children.len()
+            )));
+        }
+        total_edges += node.children.len();
+        if total_edges > MAX_UI_NODES {
+            return Err(ExtensionError::Guest(format!(
+                "ui tree has over {MAX_UI_NODES} edges"
+            )));
+        }
+        if let Some(text) = &node.text {
+            if text.len() > MAX_UI_TEXT_BYTES {
+                return Err(ExtensionError::Guest(format!(
+                    "ui node text is {} bytes, over the {MAX_UI_TEXT_BYTES} limit",
+                    text.len()
+                )));
+            }
+            if text
+                .chars()
+                .any(|c| c.is_control() && c != '\n' && c != '\t')
+            {
+                return Err(ExtensionError::Guest(
+                    "ui node text contains control characters".to_owned(),
+                ));
+            }
+            total_text += text.len();
+            if total_text > MAX_UI_TOTAL_TEXT_BYTES {
+                return Err(ExtensionError::Guest(format!(
+                    "ui tree text is over the {MAX_UI_TOTAL_TEXT_BYTES} byte limit"
+                )));
+            }
+        }
+        if let Some(action) = &node.action_id {
+            let lower = action.to_ascii_lowercase();
+            if action.is_empty()
+                || action.len() > MAX_UI_ACTION_BYTES
+                || action.chars().any(char::is_control)
+                || lower.starts_with("nyawit:")
+                || lower.starts_with("system:")
+                || lower.starts_with("host:")
+            {
+                return Err(ExtensionError::Guest(format!(
+                    "ui action id {action:?} is empty, oversized, or in a reserved namespace"
+                )));
+            }
+        }
     }
-    fn walk(tree: &UiTree, idx: u32, depth: usize, stack: &mut Vec<u32>) -> Result<()> {
+    // Iterative walk with a visited set: every node may be reached
+    // exactly once. A second reach is a cycle or a shared child
+    // (DAG), both refused; the walk is linear and cannot recurse
+    // past the depth cap on the UI thread.
+    let mut visited = vec![false; tree.nodes.len()];
+    let mut stack: Vec<(u32, usize)> = vec![(tree.root, 0)];
+    while let Some((idx, depth)) = stack.pop() {
         if depth > MAX_UI_DEPTH {
             return Err(ExtensionError::Guest(format!(
                 "ui tree exceeds maximum depth {MAX_UI_DEPTH}"
@@ -1606,18 +1762,17 @@ pub fn validate_ui_tree(tree: &UiTree) -> Result<()> {
                 "ui node index {idx} out of bounds"
             )));
         };
-        if stack.contains(&idx) {
-            return Err(ExtensionError::Guest("ui tree contains a cycle".to_owned()));
+        if visited[idx as usize] {
+            return Err(ExtensionError::Guest(
+                "ui tree contains a cycle or shared child".to_owned(),
+            ));
         }
-        stack.push(idx);
+        visited[idx as usize] = true;
         for &child in &node.children {
-            walk(tree, child, depth + 1, stack)?;
+            stack.push((child, depth + 1));
         }
-        stack.pop();
-        Ok(())
     }
-    let mut stack = Vec::new();
-    walk(tree, tree.root, 0, &mut stack)
+    Ok(())
 }
 
 /// User interaction dispatched back to a `ui` extension.
@@ -2320,6 +2475,39 @@ snippets = "snippets/api.json"
             }],
         };
         assert!(validate_ui_tree(&bad).is_err());
+        // Shared child (DAG): node 1 listed twice would make a naive
+        // renderer walk it exponentially with depth; refused.
+        let node = |kind: &str, children: Vec<u32>| UiNode {
+            kind: kind.to_owned(),
+            text: None,
+            action_id: None,
+            direction: UiDirection::Column,
+            children,
+        };
+        let dag = UiTree {
+            root: 0,
+            nodes: vec![node("container", vec![1, 1]), node("text", vec![])],
+        };
+        assert!(validate_ui_tree(&dag).is_err());
+        // Oversized text and reserved action ids are refused.
+        let mut big = node("text", vec![]);
+        big.text = Some("x".repeat(MAX_UI_TEXT_BYTES + 1));
+        assert!(
+            validate_ui_tree(&UiTree {
+                root: 0,
+                nodes: vec![big]
+            })
+            .is_err()
+        );
+        let mut spoof = node("button", vec![]);
+        spoof.action_id = Some("system:confirm-delete".to_owned());
+        assert!(
+            validate_ui_tree(&UiTree {
+                root: 0,
+                nodes: vec![spoof]
+            })
+            .is_err()
+        );
     }
 
     #[test]

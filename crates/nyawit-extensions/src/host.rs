@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 //! The sandboxed WASM host for `auth` extensions, built on Wasmtime.
 //!
 //! # Loading: manifest plus user grant, no bypass
@@ -77,6 +78,7 @@ use wasmtime::{
 };
 
 use crate::error::{ExtensionError, Result};
+use crate::host_budget::{DeadlineWatchdog, HostCallBudget, HostCallKind, SIGN_DEADLINE};
 use crate::manifest::{ExtensionKind, Manifest};
 use crate::permission::Permission;
 
@@ -200,6 +202,7 @@ struct HostState {
     variables: Variables,
     variables_allowed: bool,
     limits: StoreLimits,
+    budget: HostCallBudget,
 }
 
 /// A loaded `auth` extension guest, ready to sign requests.
@@ -264,6 +267,7 @@ impl AuthExtension {
         }
         let mut config = Config::new();
         config.consume_fuel(true);
+        config.epoch_interruption(true);
         let engine =
             Engine::new(&config).map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
         let module =
@@ -320,10 +324,15 @@ impl AuthExtension {
                 .memory_size(MAX_MEMORY_BYTES)
                 .instances(1)
                 .memories(1)
+                .tables(4)
+                .table_elements(10_000)
                 .build(),
+            budget: HostCallBudget::new(SIGN_DEADLINE),
         };
         let mut store = Store::new(&self.engine, state);
         store.limiter(|state| &mut state.limits);
+        store.set_epoch_deadline(1);
+        let _watchdog = DeadlineWatchdog::start(self.engine.clone(), SIGN_DEADLINE);
         store
             .set_fuel(self.fuel)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?;
@@ -1615,6 +1624,14 @@ fn host_get_variable(mut caller: Caller<'_, HostState>, ptr: i32, len: i32) -> i
         return 0;
     };
     if name_len == 0 || name_len > MAX_VARIABLE_NAME_BYTES || !caller.data().variables_allowed {
+        return 0;
+    }
+    if caller
+        .data_mut()
+        .budget
+        .charge(HostCallKind::Variable, name_len)
+        .is_err()
+    {
         return 0;
     }
     let Some(memory) = caller
