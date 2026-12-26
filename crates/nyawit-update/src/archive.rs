@@ -1,6 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-or-later AND MIT
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::error::UpdateError;
+
+/// Largest decompressed binary accepted from an update archive.
+/// The archive download is already capped; this caps the
+/// *decompression* (a small gzip/zip must not expand without bound
+/// onto the user's disk next to the running executable).
+pub(crate) const MAX_EXTRACTED_BYTES: u64 = 512 * 1024 * 1024;
+/// Most entries scanned in an update archive before giving up.
+const MAX_ARCHIVE_ENTRIES: usize = 1024;
+
+/// An unpredictable temp path beside `exe` that does not exist yet.
+/// The old fixed names (`.nyawit-update.tmp`) could be pre-planted
+/// as a symlink by another local process so extraction wrote
+/// through it; a random suffix plus `create_new` extraction closes
+/// that. Uniqueness comes from pid + a process counter + wall-clock
+/// nanoseconds, and creation is exclusive, so a collision or a
+/// planted file fails instead of being followed.
+fn fresh_temp_path(dir: &Path, stem: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    dir.join(format!(
+        ".nyawit-{stem}-{}-{unique}-{nanos:x}.tmp",
+        std::process::id()
+    ))
+}
+
+/// Create `out` exclusively (never following a pre-planted symlink
+/// or truncating an existing file) and copy at most
+/// [`MAX_EXTRACTED_BYTES`] from `reader` into it.
+fn copy_capped(reader: &mut impl Read, out: &Path) -> Result<(), UpdateError> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(out)?;
+    let copied = std::io::copy(
+        &mut Read::take(&mut *reader, MAX_EXTRACTED_BYTES + 1),
+        &mut file,
+    )?;
+    if copied > MAX_EXTRACTED_BYTES {
+        drop(file);
+        let _ = std::fs::remove_file(out);
+        return Err(UpdateError::ExtractedTooLarge(MAX_EXTRACTED_BYTES));
+    }
+    Ok(())
+}
 
 /// The executable inside a release archive.
 #[cfg(not(target_os = "windows"))]
@@ -39,10 +89,7 @@ pub(crate) fn back_up_current(exe: &Path) -> Result<PathBuf, UpdateError> {
 /// always leaves a way back.
 pub(crate) fn replace_running_binary(archive: &[u8]) -> Result<(), UpdateError> {
     let current = std::env::current_exe()?;
-    let tmp = current
-        .parent()
-        .ok_or(UpdateError::NoExeDir)?
-        .join(".nyawit-update.tmp");
+    let tmp = fresh_temp_path(current.parent().ok_or(UpdateError::NoExeDir)?, "update");
     extract_binary(archive, &tmp)?;
     verify_binary(&tmp)?;
     back_up_current(&current)?;
@@ -77,8 +124,7 @@ pub(crate) fn rollback_running_binary() -> Result<PathBuf, UpdateError> {
 /// missing.
 fn exchange(current: &Path, previous: &Path) -> Result<(), UpdateError> {
     let dir = current.parent().ok_or(UpdateError::NoExeDir)?;
-    let tmp = dir.join(".nyawit-rollback.tmp");
-    let _ = std::fs::remove_file(&tmp);
+    let tmp = fresh_temp_path(dir, "rollback");
     std::fs::rename(current, &tmp)?;
     if let Err(e) = std::fs::rename(previous, current) {
         // Put the running binary back under its own name before failing.
@@ -91,11 +137,13 @@ fn exchange(current: &Path, previous: &Path) -> Result<(), UpdateError> {
 
 /// Refuses anything that doesn't start like an ELF, Mach-O or PE binary.
 fn verify_binary(path: &Path) -> Result<(), UpdateError> {
-    let bytes = std::fs::read(path)?;
-    let magic: [u8; 4] = bytes
-        .get(..4)
-        .and_then(|head| head.try_into().ok())
-        .ok_or(UpdateError::TooSmall)?;
+    // Only the header is read: the file may be hundreds of MB and
+    // its size was already capped at extraction.
+    let mut magic = [0u8; 4];
+    let read = std::fs::File::open(path)?.read(&mut magic)?;
+    if read < 4 {
+        return Err(UpdateError::TooSmall);
+    }
     match magic {
         [0x7f, b'E', b'L', b'F']
         | [0xcf, 0xfa, 0xed, 0xfe]
@@ -111,7 +159,10 @@ fn extract_binary(archive: &[u8], out: &Path) -> Result<(), UpdateError> {
     use std::os::unix::fs::PermissionsExt;
 
     let mut tarball = tar::Archive::new(flate2::read::GzDecoder::new(archive));
-    for entry in tarball.entries()? {
+    for (index, entry) in tarball.entries()?.enumerate() {
+        if index >= MAX_ARCHIVE_ENTRIES {
+            return Err(UpdateError::NotInArchive(BIN_NAME));
+        }
         let mut entry = entry?;
         // The Linux tarball opens with a `nyawit/` directory entry, whose
         // file name is also `nyawit`.
@@ -120,8 +171,14 @@ fn extract_binary(archive: &[u8], out: &Path) -> Result<(), UpdateError> {
                 .path()
                 .is_ok_and(|p| p.file_name() == Some(std::ffi::OsStr::new(BIN_NAME)));
         if is_binary {
-            let mut file = std::fs::File::create(out)?;
-            std::io::copy(&mut entry, &mut file)?;
+            if entry
+                .header()
+                .size()
+                .is_ok_and(|size| size > MAX_EXTRACTED_BYTES)
+            {
+                return Err(UpdateError::ExtractedTooLarge(MAX_EXTRACTED_BYTES));
+            }
+            copy_capped(&mut entry, out)?;
             std::fs::set_permissions(out, std::fs::Permissions::from_mode(0o755))?;
             return Ok(());
         }
@@ -133,11 +190,16 @@ fn extract_binary(archive: &[u8], out: &Path) -> Result<(), UpdateError> {
 fn extract_binary(archive: &[u8], out: &Path) -> Result<(), UpdateError> {
     let archive_error = |e: zip::result::ZipError| UpdateError::Archive(e.to_string());
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).map_err(archive_error)?;
+    if zip.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(UpdateError::NotInArchive(BIN_NAME));
+    }
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(archive_error)?;
         if entry.name().rsplit(['/', '\\']).next() == Some(BIN_NAME) {
-            let mut file = std::fs::File::create(out)?;
-            std::io::copy(&mut entry, &mut file)?;
+            if entry.size() > MAX_EXTRACTED_BYTES {
+                return Err(UpdateError::ExtractedTooLarge(MAX_EXTRACTED_BYTES));
+            }
+            copy_capped(&mut entry, out)?;
             return Ok(());
         }
     }
@@ -290,11 +352,46 @@ mod tests {
         exchange(&exe, &previous).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF old");
         assert_eq!(std::fs::read(&previous).unwrap(), b"\x7fELF new");
-        assert!(!dir.0.join(".nyawit-rollback.tmp").exists());
+        assert!(
+            std::fs::read_dir(&dir.0).unwrap().all(|e| !e
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains("rollback")),
+            "no rollback temp left behind"
+        );
 
         // Rolling back twice returns to the newer version.
         exchange(&exe, &previous).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF new");
         assert_eq!(std::fs::read(&previous).unwrap(), b"\x7fELF old");
+    }
+    #[test]
+    fn extraction_refuses_a_preplanted_output_and_caps_decompression() {
+        // A pre-existing output (e.g. a planted symlink target path)
+        // is never truncated or followed: create_new refuses it.
+        let out = Scratch::new("planted");
+        std::fs::write(&out.0, b"planted").unwrap();
+        let archive = tarball("nyawit/nyawit", b"\x7fELF and the rest");
+        assert!(extract_binary(&archive, &out.0).is_err());
+        assert_eq!(std::fs::read(&out.0).unwrap(), b"planted");
+
+        // copy_capped stops at the cap instead of filling the disk.
+        let capped = Scratch::new("capped");
+        let mut big = std::io::repeat(b'x').take(MAX_EXTRACTED_BYTES + 10);
+        assert!(matches!(
+            copy_capped(&mut big, &capped.0),
+            Err(UpdateError::ExtractedTooLarge(_))
+        ));
+        assert!(!capped.0.exists(), "oversized extraction is removed");
+    }
+
+    #[test]
+    fn temp_paths_are_unpredictable_and_distinct() {
+        let dir = Path::new("/tmp");
+        let a = fresh_temp_path(dir, "update");
+        let b = fresh_temp_path(dir, "update");
+        assert_ne!(a, b);
+        assert!(!a.ends_with(".nyawit-update.tmp"));
     }
 }

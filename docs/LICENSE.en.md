@@ -46,3 +46,15 @@ stay MIT, and their upstream notices are not removed.
 This document is a summary for readers, not legal advice. Where they
 differ, the texts in `LICENSE-MIT` and `LICENSE-GPL-3.0-or-later`
 govern.
+
+## Provenance and SPDX
+
+The project's combined SPDX identifier is `GPL-3.0-or-later AND MIT`
+(Cargo metadata and `SPDX-License-Identifier` headers on files touched
+by the security hardening). The MIT part is the Rustman heritage by
+Animesh Chaudhri; Nyawit Dev contributions are GPL-3.0-or-later.
+Third-party notices (Lucide/Feather icons, embedded fonts) live in
+[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) and ship in every
+release package together with `FONT-LICENSES`. A full per-line
+provenance audit (SPDX headers on every file) has not been done; do
+not claim it is mechanical until those headers are complete.

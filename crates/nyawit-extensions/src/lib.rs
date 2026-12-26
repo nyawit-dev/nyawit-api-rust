@@ -30,6 +30,7 @@ pub mod dx;
 pub mod error;
 pub mod health;
 pub mod host;
+pub mod host_budget;
 pub mod http_allowlist;
 pub mod installed;
 pub mod local;
@@ -55,7 +56,8 @@ pub use component_host::{
     ComponentCustomExtension, ComponentDynamicVarExtension, ComponentExporterExtension,
     ComponentImporterExtension, ComponentIntegrationExtension, ComponentProtocolExtension,
     ComponentTransformExtension, ComponentUiExtension, HttpResponse, MAX_ASSERTIONS,
-    MAX_CODEGEN_BYTES, MAX_DYNAMIC_VAR_BYTES, MAX_IMPORT_EXPORT_BYTES, MAX_UI_DEPTH, MAX_UI_NODES,
+    MAX_CODEGEN_BYTES, MAX_DYNAMIC_VAR_BYTES, MAX_IMPORT_EXPORT_BYTES, MAX_UI_ACTION_BYTES,
+    MAX_UI_CHILDREN, MAX_UI_DEPTH, MAX_UI_NODES, MAX_UI_TEXT_BYTES, MAX_UI_TOTAL_TEXT_BYTES,
     ProtocolRequest, RunSummary, UiDirection, UiEvent, UiNode, UiTree, VersionedAuthExtension,
     clear_extension_logs, is_core_wasm_module, is_wasm_component, load_codegen_from_dir,
     load_component_from_dir, load_dynamic_var_from_dir, load_exporter_from_dir,
@@ -81,7 +83,17 @@ pub use host::{
     SignResponse, Variables, load_auth_extension_from_dir, redact_body, redact_collection_json,
     redact_sign_request, redact_token_patterns, scrub_secret, validate_sign_response,
 };
-pub use http_allowlist::HttpAllowlist;
+pub use host_budget::{
+    DeadlineWatchdog, HostCallBudget, HostCallKind, KIND_HOOK_DEADLINE,
+    MAX_COLLECTION_CALLS_PER_INVOCATION, MAX_HOST_BYTES_PER_INVOCATION,
+    MAX_HOST_CALLS_PER_INVOCATION, MAX_HTTP_CALLS_PER_INVOCATION, MAX_LOG_CALLS_PER_INVOCATION,
+    MAX_STORAGE_CALLS_PER_INVOCATION, RUN_ACTION_DEADLINE, SIGN_DEADLINE,
+};
+pub use http_allowlist::{
+    HttpAllowlist, MAX_HTTP_HEADER_BYTES, MAX_HTTP_HEADERS, MAX_HTTP_REDIRECTS,
+    MAX_HTTP_REQUEST_BODY_BYTES, MAX_HTTP_RESPONSE_BODY_BYTES, credential_header,
+    sanitize_outbound_headers, validate_http_method,
+};
 pub use installed::{
     AUTO_UPDATE_INTERVAL_SECS, ApprovedInstall, ApprovedLocalInstall, AutoUpdateSkip,
     AutoUpdateSweep, InstallAction, InstallPlan, InstallSource, InstalledExtension,
@@ -98,11 +110,12 @@ pub use manifest::{
 };
 pub use permission::{Permission, UnknownPermission};
 pub use registry::{
-    DEFAULT_EXTENSION_IDS, OFFICIAL_CATALOG_URL, catalog_url_for_store, cleanup_orphaned_staging,
-    defaults_missing, download_and_install, download_and_install_with_trust,
-    fetch_official_catalog, fetch_store_catalog, install_catalog_release,
-    install_default_extensions, install_missing_default_extensions, install_package_bytes,
-    installed_default_manifests, parse_registry_catalog, parse_store_catalog,
+    DEFAULT_EXTENSION_IDS, DEFAULT_EXTENSION_PINS, OFFICIAL_CATALOG_URL, catalog_url_for_store,
+    check_default_pin, cleanup_orphaned_staging, default_extension_pin, defaults_missing,
+    download_and_install, download_and_install_with_trust, fetch_official_catalog,
+    fetch_store_catalog, install_catalog_release, install_default_extensions,
+    install_missing_default_extensions, install_package_bytes, installed_default_manifests,
+    parse_registry_catalog, parse_store_catalog,
 };
 pub use scan::{DiscoveredExtension, MANIFEST_FILE_NAME, ScanError, ScanReport, scan_extensions};
 pub use snippets::{SNIPPETS_DASAR_ID, Snippet, load_snippets, parse_snippets};

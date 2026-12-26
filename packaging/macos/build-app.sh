@@ -31,7 +31,8 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 ROOT_DIR="$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)"
 
 for required in "$BINARY" "$ROOT_DIR/LICENSE" "$ROOT_DIR/LICENSE-MIT" \
-    "$ROOT_DIR/LICENSE-GPL-3.0-or-later"; do
+    "$ROOT_DIR/LICENSE-GPL-3.0-or-later" \
+    "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$ROOT_DIR/assets/fonts/LICENSE"; do
     if [ ! -f "$required" ]; then
         echo "error: required input not found: $required" >&2
         exit 1
@@ -53,6 +54,10 @@ install -m 0644 "$ROOT_DIR/LICENSE" "$OUT/Contents/Resources/LICENSE"
 install -m 0644 "$ROOT_DIR/LICENSE-MIT" "$OUT/Contents/Resources/LICENSE-MIT"
 install -m 0644 "$ROOT_DIR/LICENSE-GPL-3.0-or-later" \
     "$OUT/Contents/Resources/LICENSE-GPL-3.0-or-later"
+install -m 0644 "$ROOT_DIR/THIRD_PARTY_NOTICES.md" \
+    "$OUT/Contents/Resources/THIRD_PARTY_NOTICES.md"
+install -m 0644 "$ROOT_DIR/assets/fonts/LICENSE" \
+    "$OUT/Contents/Resources/FONT-LICENSES"
 
 cat > "$OUT/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

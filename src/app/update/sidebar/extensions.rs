@@ -434,6 +434,20 @@ fn defaults_ready(
             }
             let mut registered = 0;
             for manifest in &manifests {
+                // Defaults enable without consent, so only the pinned
+                // kind/capabilities/permissions may register here. A
+                // default that grew beyond its pin stays unregistered
+                // (and unenabled) until the user installs it manually
+                // through the consent dialog.
+                if let Err(error) = nyawit_extensions::check_default_pin(
+                    &manifest.id,
+                    manifest.kind,
+                    &manifest.all_capabilities(),
+                    &manifest.permissions,
+                ) {
+                    notify_outside(state, error.to_string());
+                    continue;
+                }
                 if state.extension_ui.installed(&manifest.id).is_none()
                     && state.extension_enabled.get(&manifest.id) != Some(&false)
                 {
@@ -1702,33 +1716,113 @@ fn try_run_v03_command(
     ctx.http_allowlist = allowlist;
     ctx.allowed_collections = allowed_cols;
     ctx.collections = std::sync::Arc::new(std::sync::Mutex::new(snapshot));
+    // Redirects are followed by hand, never by the client: every hop
+    // is re-validated against the user's allowlist (HTTPS, public
+    // host, approved domain), credential headers are stripped when a
+    // hop crosses hosts, and the response body is capped while
+    // streaming. A client-side redirect policy cannot express the
+    // allowlist, which is how an approved host could bounce the
+    // request to localhost/metadata or downgrade it to HTTP.
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .ok();
     let rt_handle = tokio::runtime::Handle::try_current().ok();
+    let handler_allowlist = ctx.http_allowlist.clone();
     ctx.http_handler = client.zip(rt_handle).map(|(client, handle)| {
         std::sync::Arc::new(
             move |method: &str, url: &str, headers: &[(String, String)], body: Option<&str>| {
                 let parsed = reqwest::Method::from_bytes(method.as_bytes())
                     .map_err(|e| format!("invalid method {method:?}: {e}"))?;
-                let mut req = client.request(parsed, url);
-                for (k, v) in headers {
-                    req = req.header(k, v);
-                }
-                if let Some(body) = body {
-                    req = req.body(body.to_owned());
-                }
+                let allowlist = handler_allowlist.clone();
+                let mut current_url = url.to_owned();
+                let mut current_method = parsed;
+                let mut current_body = body.map(str::to_owned);
+                let mut strip_credentials = false;
+                let mut previous_host = allowlist
+                    .validate_url(&current_url)
+                    .map_err(|e| e.to_string())?;
+                let headers = headers.to_vec();
                 handle.block_on(async move {
-                    let resp = req.send().await.map_err(|e| e.to_string())?;
-                    let status = resp.status().as_u16();
-                    let resp_headers: Vec<(String, String)> = resp
-                        .headers()
-                        .iter()
-                        .filter_map(|(k, v)| Some((k.to_string(), v.to_str().ok()?.to_owned())))
-                        .collect();
-                    let text = resp.text().await.map_err(|e| e.to_string())?;
-                    Ok((status, resp_headers, text))
+                    for hop in 0..=nyawit_extensions::MAX_HTTP_REDIRECTS {
+                        let hop_headers = nyawit_extensions::sanitize_outbound_headers(
+                            &headers,
+                            strip_credentials,
+                        )
+                        .map_err(|e| e.to_string())?;
+                        let mut req = client.request(current_method.clone(), &current_url);
+                        for (k, v) in &hop_headers {
+                            req = req.header(k, v);
+                        }
+                        if let Some(body) = &current_body {
+                            req = req.body(body.clone());
+                        }
+                        let mut resp = req.send().await.map_err(|e| e.to_string())?;
+                        let status = resp.status();
+                        if status.is_redirection() {
+                            let Some(location) = resp
+                                .headers()
+                                .get(reqwest::header::LOCATION)
+                                .and_then(|v| v.to_str().ok())
+                                .map(str::to_owned)
+                            else {
+                                return Err(format!("redirect {status} without a Location header"));
+                            };
+                            if hop == nyawit_extensions::MAX_HTTP_REDIRECTS {
+                                return Err(format!(
+                                    "too many redirects (over {})",
+                                    nyawit_extensions::MAX_HTTP_REDIRECTS
+                                ));
+                            }
+                            let base = reqwest::Url::parse(&current_url)
+                                .map_err(|e| format!("invalid URL {current_url:?}: {e}"))?;
+                            let next = base
+                                .join(&location)
+                                .map_err(|e| format!("invalid redirect Location: {e}"))?;
+                            // The hop is validated exactly like the
+                            // first URL: HTTPS, non-private, allowlisted.
+                            let next_host = allowlist
+                                .validate_url(next.as_str())
+                                .map_err(|e| format!("redirect to {next} refused: {e}"))?;
+                            if next_host != previous_host {
+                                strip_credentials = true;
+                            }
+                            previous_host = next_host;
+                            current_url = next.to_string();
+                            // 303 always, and 301/302 for non-GET/HEAD,
+                            // become GET without a body (RFC 9110).
+                            if status.as_u16() == 303
+                                || ((status.as_u16() == 301 || status.as_u16() == 302)
+                                    && current_method != reqwest::Method::GET
+                                    && current_method != reqwest::Method::HEAD)
+                            {
+                                current_method = reqwest::Method::GET;
+                                current_body = None;
+                            }
+                            continue;
+                        }
+                        let resp_headers: Vec<(String, String)> = resp
+                            .headers()
+                            .iter()
+                            .filter_map(|(k, v)| Some((k.to_string(), v.to_str().ok()?.to_owned())))
+                            .collect();
+                        let mut bytes: Vec<u8> = Vec::new();
+                        while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+                            if bytes.len() + chunk.len()
+                                > nyawit_extensions::MAX_HTTP_RESPONSE_BODY_BYTES
+                            {
+                                return Err(format!(
+                                    "response body over the {} byte limit",
+                                    nyawit_extensions::MAX_HTTP_RESPONSE_BODY_BYTES
+                                ));
+                            }
+                            bytes.extend_from_slice(&chunk);
+                        }
+                        let text = String::from_utf8_lossy(&bytes).into_owned();
+                        return Ok((status.as_u16(), resp_headers, text));
+                    }
+                    Err("too many redirects".to_owned())
                 })
             },
         ) as nyawit_extensions::OutboundHttpHandler

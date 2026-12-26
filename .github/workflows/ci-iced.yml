@@ -41,7 +41,7 @@ jobs:
       RUSTFLAGS: "-D warnings"
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install system dependencies
         run: |
@@ -59,10 +59,12 @@ jobs:
             build-essential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.100.1
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        with:
+          toolchain: "1.100.1"
 
       - name: Cache build artefacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
 
       - name: Build (release)
         run: cargo build --release
@@ -71,7 +73,7 @@ jobs:
         run: cargo check --workspace --no-default-features --all-targets
 
       - name: Upload binary artefact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: nyawit-linux-${{ matrix.arch }}
           path: target/release/nyawit
@@ -102,7 +104,7 @@ jobs:
       # only appears under cfg(test) must not slip past the gate.
       RUSTFLAGS: "-D warnings"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # Only Linux needs the X/xkb/dbus dev packages; macOS and Windows ship
       # everything the iced/wgpu build needs with the runner image.
@@ -115,10 +117,12 @@ jobs:
             libxcb1-dev libxcb-xkb-dev libdbus-1-dev pkg-config cmake build-essential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.100.1
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        with:
+          toolchain: "1.100.1"
 
       - name: Cache build artefacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
 
       # Both feature sets: distro packages build without the updater, and
       # tests must pass there too — on every supported OS.
@@ -145,7 +149,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # Only Linux needs the X/xkb/dbus dev packages; macOS and Windows ship
       # everything the iced/wgpu build needs with the runner image.
@@ -158,12 +162,13 @@ jobs:
             libxcb1-dev libxcb-xkb-dev libdbus-1-dev pkg-config cmake build-essential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.100.1
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
         with:
+          toolchain: "1.100.1"
           components: rustfmt, clippy
 
       - name: Cache build artefacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
 
       # The whole workspace, app included, in both feature sets, with no
       # continue-on-error anywhere: fmt or clippy red means the gate is
@@ -204,7 +209,7 @@ jobs:
     env:
       RUSTFLAGS: "-D warnings"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # Linux also needs a virtual display and software GL/Vulkan so the
       # real window can open on a GPU-less runner.
@@ -218,10 +223,12 @@ jobs:
             xvfb libgl1-mesa-dri mesa-vulkan-drivers
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.100.1
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        with:
+          toolchain: "1.100.1"
 
       - name: Cache build artefacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
 
       # The shipped profile, not debug: panic=abort and LTO are part of
       # what is being smoke-tested.
@@ -249,7 +256,7 @@ jobs:
       NYAWIT_VISUAL_STRICT: "1"
       NYAWIT_VISUAL_ACTUAL_DIR: ${{ github.workspace }}/visual-actual
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install system dependencies
         run: |
@@ -259,10 +266,12 @@ jobs:
             libxcb1-dev libxcb-xkb-dev libdbus-1-dev pkg-config cmake build-essential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.100.1
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        with:
+          toolchain: "1.100.1"
 
       - name: Cache build artefacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
 
       # Headless tiny-skia render of the fresh window (two themes)
       - name: Visual regression
@@ -272,19 +281,37 @@ jobs:
 
       - name: Upload actual screenshots
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: visual-actual
           path: visual-actual/
           if-no-files-found: ignore
           retention-days: 14
 
+  audit:
+    name: Dependency audit (cargo-audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # RustSec advisory check over Cargo.lock. A known-vulnerable
+      # dependency fails the gate like a red test; there is no
+      # continue-on-error and no ignore list in this workflow — an
+      # advisory is fixed by updating, or the exception is recorded
+      # in .cargo/audit.toml with a reason where reviewers see it.
+      - uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
   workflows:
     name: Workflow YAML
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # A release.yml syntax error must be caught here, in the PR gate,
       # not when a tag is already pushed. Ruby's YAML is stdlib on the
@@ -298,12 +325,35 @@ jobs:
             end
           '
 
+      # Supply-chain guards that must not silently regress: actions
+      # pinned by full SHA, upstream sync never pushes master, and
+      # third-party notices are wired into every package path.
+      - name: Workflow supply-chain guards
+        run: |
+          set -euo pipefail
+          if grep -RInE 'uses: [^@]+@(v[0-9]+|main|master)( |$)' .github/workflows/; then
+            echo "::error::unpinned action reference (pin by full commit SHA)" >&2
+            exit 1
+          fi
+          if grep -n 'push origin master' .github/workflows/upstream-sync.yml; then
+            echo "::error::upstream-sync must open a PR, never push master" >&2
+            exit 1
+          fi
+          for file in .github/workflows/release.yml \
+              packaging/linux/deb/build-deb.sh \
+              packaging/macos/build-app.sh \
+              packaging/windows/installer.nsi; do
+            grep -q 'THIRD_PARTY_NOTICES' "$file" || {
+              echo "::error::$file does not ship THIRD_PARTY_NOTICES" >&2; exit 1; }
+          done
+          echo "workflow supply-chain guards ok"
+
   # One required status check for branch protection on master. Runs even
   # when a needed job failed (a skipped required check can count as
   # passing) and fails unless every job above succeeded.
   gate:
     name: CI gate
-    needs: [build-linux, test, lint, smoke, visual, workflows]
+    needs: [build-linux, test, lint, smoke, visual, workflows, audit]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10

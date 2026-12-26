@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 //! Dev/local extensions: install an extension straight from a
 //! folder on disk (the Zed "dev extension" case), including
 //! overriding an already-installed extension with the same id.
@@ -172,6 +173,18 @@ fn stage_local_copy(source: &Path, staging: &Path, expected: &Manifest) -> Resul
             // extension and may contain links/hooks; never copy.
             if relative.as_os_str().is_empty() && name == ".git" {
                 continue;
+            }
+            // Same name rules as package unpack: a folder that only
+            // installs safely on Linux (Windows reserved names, ADS
+            // colons, trailing dots) must not become a different
+            // tree on Windows.
+            if !name
+                .to_str()
+                .is_some_and(crate::registry::safe_package_component)
+            {
+                return Err(invalid(format!(
+                    "local extension contains an unsafe file name ({name:?}); Windows reserved names, ':' and trailing dots/spaces are refused"
+                )));
             }
             entry_count += 1;
             if entry_count > MAX_PACKAGE_ENTRIES {

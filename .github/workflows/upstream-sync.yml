@@ -1,5 +1,11 @@
 name: Upstream sync
 
+# Upstream changes reach master only through a pull request a human
+# merges: this workflow never pushes to master, so the master CI
+# gate always runs on exactly what lands, and the three-branch
+# layout (master / development / feature-experimental) is not
+# quietly regrown — `sync/upstream-pr` exists only as the PR's
+# head branch and is deleted when the PR merges or closes.
 on:
   schedule:
     - cron: "0 3 * * 1"
@@ -17,44 +23,46 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - name: Merge upstream into sync/upstream, then into master
+      - name: Open or update the upstream-sync PR (never push master)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote add upstream https://github.com/rust-man-org/rustman.git
           git fetch upstream master
           git fetch origin master
-          if git ls-remote --exit-code origin sync/upstream >/dev/null 2>&1; then
-            git fetch origin sync/upstream
-            git checkout -B sync/upstream origin/sync/upstream
-          else
-            git checkout -B sync/upstream origin/master
-          fi
-          conflict=0
-          git merge --no-edit origin/master || conflict=1
-          if [ "$conflict" = "0" ]; then
-            git merge --no-edit upstream/master || conflict=1
-          fi
-          if [ "$conflict" = "1" ]; then
-            git merge --abort || true
-            git checkout -B sync/upstream upstream/master
-            git push -f origin sync/upstream
-            gh pr create --base master --head sync/upstream \
-              --title "Sync upstream rustman (conflict: resolve manually)" \
-              --body "Automated upstream merge conflicted. Resolve per docs/REBRAND.md: merge master into sync/upstream locally, fix the rebrand surface, push, then merge this PR." \
-              || echo "PR already exists."
-            echo "::warning::Upstream merge conflict; PR opened for manual resolution."
+
+          if git merge-base --is-ancestor upstream/master origin/master; then
+            echo "master already contains upstream/master; nothing to sync."
             exit 0
           fi
-          git push origin sync/upstream
-          git checkout -B master origin/master
-          git merge --no-edit sync/upstream
-          git push origin master
-          git checkout -B sync/upstream master
-          git push -f origin sync/upstream
-          echo "master is up to date with upstream; sync/upstream reset to master."
+
+          # Build the sync on a throwaway PR branch from master.
+          git checkout -B sync/upstream-pr origin/master
+          conflict=0
+          git merge --no-edit upstream/master || conflict=1
+          if [ "$conflict" = "1" ]; then
+            git merge --abort || true
+            # Conflict: the PR head is upstream itself, so the PR diff
+            # shows exactly what a human must reconcile per
+            # docs/REBRAND.md before merging.
+            git checkout -B sync/upstream-pr upstream/master
+            title="Sync upstream rustman (conflict: resolve manually)"
+            body="Automated upstream merge conflicted. Resolve per docs/REBRAND.md: merge master into sync/upstream-pr locally, fix the rebrand surface, push, then merge this PR. Master is never pushed to by automation."
+          else
+            title="Sync upstream rustman"
+            body="Automated upstream merge, clean. Review and merge by hand; master is never pushed to by automation, and the CI gate runs on this PR."
+          fi
+          git push -f origin sync/upstream-pr
+          if gh pr view sync/upstream-pr --json number >/dev/null 2>&1; then
+            gh pr edit sync/upstream-pr --title "$title" --body "$body"
+            echo "existing upstream-sync PR updated"
+          else
+            gh pr create --base master --head sync/upstream-pr \
+              --title "$title" --body "$body"
+          fi

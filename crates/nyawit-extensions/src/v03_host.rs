@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 //! WebAssembly Component Model host runtime for `api-version = "0.3.x"`
 //! extensions (`wit/since_v0.3.0/nyawit.wit`).
 //!
@@ -30,7 +31,11 @@ use crate::audit::record_audit;
 use crate::component_host::{is_wasm_component, read_extension_wasm};
 use crate::error::{ExtensionError, Result};
 use crate::host::{DEFAULT_FUEL, MAX_MODULE_BYTES, Variables, redact_collection_json};
-use crate::http_allowlist::HttpAllowlist;
+use crate::host_budget::{DeadlineWatchdog, HostCallBudget, HostCallKind, RUN_ACTION_DEADLINE};
+use crate::http_allowlist::{
+    HttpAllowlist, MAX_HTTP_REQUEST_BODY_BYTES, MAX_HTTP_RESPONSE_BODY_BYTES,
+    sanitize_outbound_headers, validate_http_method,
+};
 use crate::manifest::{ApiContract, Manifest, SUPPORTED_API_VERSIONS_LABEL};
 use crate::permission::Permission;
 use crate::storage::ExtensionStorage;
@@ -101,11 +106,19 @@ struct V03State {
     ctx: V03HostContext,
     storage: Option<ExtensionStorage>,
     logs: Vec<(String, String)>,
+    budget: HostCallBudget,
 }
 
 impl v03_bindings::nyawit::extensions::host::Host for V03State {
     fn get_variable(&mut self, name: String) -> Option<String> {
-        if !self.ctx.has(Permission::VariablesRead) || name.is_empty() || name.len() > 1024 {
+        if self
+            .budget
+            .charge(HostCallKind::Variable, name.len())
+            .is_err()
+            || !self.ctx.has(Permission::VariablesRead)
+            || name.is_empty()
+            || name.len() > 1024
+        {
             return None;
         }
         self.ctx.variables.get_non_secret(&name).map(str::to_owned)
@@ -120,6 +133,13 @@ impl v03_bindings::nyawit::extensions::host::Host for V03State {
             LogLevel::Warn => "warn",
             LogLevel::Error => "error",
         };
+        if self
+            .budget
+            .charge(HostCallKind::Log, message.len())
+            .is_err()
+        {
+            return;
+        }
         let truncated: String = message.chars().take(MAX_V03_LOG_BYTES).collect();
         if self.logs.len() < 64 {
             self.logs
@@ -128,10 +148,19 @@ impl v03_bindings::nyawit::extensions::host::Host for V03State {
     }
 
     fn storage_get(&mut self, key: String) -> Option<String> {
+        if self
+            .budget
+            .charge(HostCallKind::Storage, key.len())
+            .is_err()
+        {
+            return None;
+        }
         self.storage.as_ref()?.get(&key).map(str::to_owned)
     }
 
     fn storage_set(&mut self, key: String, value: String) -> std::result::Result<(), String> {
+        self.budget
+            .charge(HostCallKind::Storage, key.len() + value.len())?;
         let storage = self
             .storage
             .as_mut()
@@ -140,6 +169,7 @@ impl v03_bindings::nyawit::extensions::host::Host for V03State {
     }
 
     fn storage_delete(&mut self, key: String) -> std::result::Result<bool, String> {
+        self.budget.charge(HostCallKind::Storage, key.len())?;
         let storage = self
             .storage
             .as_mut()
@@ -154,6 +184,21 @@ impl v03_bindings::nyawit::extensions::host::Host for V03State {
         if !self.ctx.has(Permission::Network) {
             return Err("network permission is not granted".to_owned());
         }
+        let method = validate_http_method(&req.method).map_err(|e| e.to_string())?;
+        let body_len = req.body.as_deref().map_or(0, str::len);
+        if body_len > MAX_HTTP_REQUEST_BODY_BYTES {
+            return Err(format!(
+                "request body is {body_len} bytes, over the {MAX_HTTP_REQUEST_BODY_BYTES} byte limit"
+            ));
+        }
+        // Guest headers are filtered here, at the trust boundary, so
+        // no handler implementation can forward framing/hop-by-hop
+        // headers or an unbounded header block by accident. The
+        // handler re-sanitises per redirect hop (stripping
+        // credentials cross-host) and caps the streamed response.
+        let headers = sanitize_outbound_headers(&req.headers, false).map_err(|e| e.to_string())?;
+        self.budget
+            .charge(HostCallKind::Http, req.url.len() + body_len)?;
         let host = self
             .ctx
             .http_allowlist
@@ -162,13 +207,19 @@ impl v03_bindings::nyawit::extensions::host::Host for V03State {
         record_audit(
             &self.ctx.extension_id,
             "http.request",
-            &format!("{} {host}", req.method),
+            &format!("{method} {host}"),
         );
         let Some(handler) = &self.ctx.http_handler else {
             return Err("outbound HTTP handler is not configured".to_owned());
         };
-        let (status, headers, body) =
-            handler(&req.method, &req.url, &req.headers, req.body.as_deref())?;
+        let (status, headers, body) = handler(&method, &req.url, &headers, req.body.as_deref())?;
+        if body.len() > MAX_HTTP_RESPONSE_BODY_BYTES {
+            return Err(format!(
+                "response body is {} bytes, over the {MAX_HTTP_RESPONSE_BODY_BYTES} byte limit",
+                body.len()
+            ));
+        }
+        let headers = sanitize_outbound_headers(&headers, true).map_err(|e| e.to_string())?;
         Ok(v03_bindings::nyawit::extensions::host::OutboundResponse {
             status,
             headers,
@@ -180,6 +231,8 @@ impl v03_bindings::nyawit::extensions::host::Host for V03State {
         &mut self,
         collection_id: String,
     ) -> std::result::Result<String, String> {
+        self.budget
+            .charge(HostCallKind::Collection, collection_id.len())?;
         if !self.ctx.has(Permission::CollectionsRead) {
             return Err("collections.read permission is not granted".to_owned());
         }
@@ -213,6 +266,7 @@ impl v03_bindings::nyawit::extensions::host::Host for V03State {
         collection_id: String,
         json: String,
     ) -> std::result::Result<(), String> {
+        self.budget.charge(HostCallKind::Collection, json.len())?;
         if !self.ctx.has(Permission::CollectionsWrite) {
             return Err("collections.write permission is not granted".to_owned());
         }
@@ -272,6 +326,7 @@ impl V03Extension {
         let mut config = Config::new();
         config.wasm_component_model(true);
         config.consume_fuel(true);
+        config.epoch_interruption(true);
         let engine = Engine::new(&config).map_err(|e| ExtensionError::Guest(e.to_string()))?;
         let component =
             Component::new(&engine, wasm).map_err(|e| ExtensionError::Guest(e.to_string()))?;
@@ -365,6 +420,8 @@ impl V03Extension {
             .memory_size(MAX_V03_MEMORY_BYTES)
             .instances(8)
             .memories(2)
+            .tables(8)
+            .table_elements(10_000)
             .build();
         let mut store = Store::new(
             &self.engine,
@@ -373,9 +430,12 @@ impl V03Extension {
                 ctx,
                 storage,
                 logs: Vec::new(),
+                budget: HostCallBudget::new(RUN_ACTION_DEADLINE),
             },
         );
         store.limiter(|s| &mut s.limits);
+        store.set_epoch_deadline(1);
+        let _watchdog = DeadlineWatchdog::start(self.engine.clone(), RUN_ACTION_DEADLINE);
         store
             .set_fuel(DEFAULT_FUEL)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?;

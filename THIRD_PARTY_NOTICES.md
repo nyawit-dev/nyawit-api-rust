@@ -47,3 +47,19 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORTIOUS ACTION, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## Embedded fonts
+
+The application embeds three font families; their full licence texts
+ship in every package as `FONT-LICENSES` (source: `assets/fonts/LICENSE`):
+
+- **Lucide** icon font (`lucide.ttf`) — ISC License, Copyright (c) 2026
+  Lucide Icons and Contributors; some glyphs derive from Feather
+  (Copyright (c) 2013-present Cole Bemis, MIT License).
+- **Noto Sans** Regular/Medium — Copyright 2022 The Noto Project
+  Authors, Apache License 2.0.
+- **JetBrains Mono** Regular — Copyright 2020 The JetBrains Mono
+  Project Authors (https://github.com/JetBrains/JetBrainsMono),
+  SIL Open Font License, Version 1.1
+  (https://openfontlicense.org). The font is embedded unmodified and
+  is not sold by itself.
