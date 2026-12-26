@@ -1626,7 +1626,7 @@ fn transactional_bru_replace_expected(
         for relative in &removable {
             let from = root.join(relative);
             let inside = fs::canonicalize(&from)
-                .is_ok_and(|canonical| canonical.starts_with(canonical_root(root)));
+                .is_ok_and(|canonical| strip_verbatim(canonical).starts_with(canonical_root(root)));
             if !inside {
                 return Err(CollectionFolderError::Unreadable {
                     path: from.display().to_string(),
@@ -2010,7 +2010,7 @@ fn backup_bru_files(
     for relative in &files {
         let from = root.join(relative);
         let inside = fs::canonicalize(&from)
-            .is_ok_and(|canonical| canonical.starts_with(canonical_root(root)));
+            .is_ok_and(|canonical| strip_verbatim(canonical).starts_with(canonical_root(root)));
         if !inside {
             return Err(CollectionFolderError::Unreadable {
                 path: from.display().to_string(),
@@ -2404,7 +2404,7 @@ fn scan_dir(root: &Path, chain: &[String], legacy_bru: bool, group_seqs: bool) -
                 // points back at an ancestor, a cycle) is not a
                 // group: following it would index — and a save
                 // could delete — files outside the folder.
-                let canonical = fs::canonicalize(&path).ok();
+                let canonical = fs::canonicalize(&path).ok().map(strip_verbatim);
                 let escapes = canonical
                     .as_ref()
                     .is_none_or(|c| !c.starts_with(&root_canonical));
@@ -4260,13 +4260,20 @@ fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
 /// made absolute and normalized lexically. Two spellings of one
 /// folder — a symlink, a relative path, a `a/../a` detour — are one
 /// collection with one set of ids, tabs and secrets.
+/// Windows `canonicalize` returns verbatim `\\?\` paths; every
+/// comparison against a stripped root must strip the other side
+/// too, or nothing is ever "inside" on Windows.
+fn strip_verbatim(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(stripped) => PathBuf::from(stripped),
+        None => path,
+    }
+}
+
 pub fn canonical_root(root: &Path) -> PathBuf {
     if let Ok(canonical) = fs::canonicalize(root) {
-        let text = canonical.to_string_lossy();
-        if let Some(stripped) = text.strip_prefix(r"\\?\") {
-            return PathBuf::from(stripped);
-        }
-        return canonical;
+        return strip_verbatim(canonical);
     }
     let absolute = if root.is_absolute() {
         root.to_path_buf()
@@ -4294,7 +4301,7 @@ pub fn canonical_root(root: &Path) -> PathBuf {
 /// so a cloned folder cannot make a scan loop forever or read (and
 /// later delete) files outside itself.
 fn descendable(path: &Path, root_canonical: &Path, visited: &mut HashSet<PathBuf>) -> bool {
-    let Ok(canonical) = fs::canonicalize(path) else {
+    let Ok(canonical) = fs::canonicalize(path).map(strip_verbatim) else {
         return false;
     };
     if !canonical.starts_with(root_canonical) {
@@ -4838,8 +4845,9 @@ fn copy_tree_filtered(source: &Path, target: &Path, for_clone: bool) -> Result<u
                 // when the target stays inside the source; an
                 // escaping link is skipped for a clone and refused
                 // for a move (deleting the source would orphan it).
-                let inside = fs::canonicalize(&path)
-                    .is_ok_and(|canonical| canonical.starts_with(canonical_root(source)));
+                let inside = fs::canonicalize(&path).is_ok_and(|canonical| {
+                    strip_verbatim(canonical).starts_with(canonical_root(source))
+                });
                 if !inside {
                     if for_clone {
                         continue;
