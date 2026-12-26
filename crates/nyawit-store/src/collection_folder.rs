@@ -1178,6 +1178,71 @@ pub fn migrate_legacy_bru_cancellable(
 /// are copied to a timestamped backup folder inside `.nyawit/` before anything is
 /// written, and the report names that folder. A backup that cannot
 /// be made fails the migration before the folder is touched.
+fn emit_progress(
+    progress: &mut dyn FnMut(BruMigrationProgress),
+    stage: BruMigrationStage,
+    done: usize,
+    total: usize,
+) {
+    progress(BruMigrationProgress {
+        stage,
+        done,
+        total,
+        current: String::new(),
+    });
+}
+
+fn write_migrated_yaml(
+    root: &Path,
+    collection: &Collection,
+    groups: &[Group],
+    requests: &[SavedRequest],
+    environments: &[AppEnvironment],
+    bru_total: usize,
+    progress: &mut dyn FnMut(BruMigrationProgress),
+) -> Result<(usize, usize)> {
+    // The YAML tree the write produces: the marker, one `folder.yml`
+    // per group, one file per request and per environment.
+    let yaml_total = 1 + groups.len() + requests.len() + environments.len();
+    let mut written = 0usize;
+    let mut removed = 0usize;
+    {
+        let mut on_file = |relative: &str, is_removal: bool| {
+            if is_removal {
+                removed += 1;
+                progress(BruMigrationProgress {
+                    stage: BruMigrationStage::RemovingBru,
+                    done: removed,
+                    total: bru_total,
+                    current: relative.to_owned(),
+                });
+            } else {
+                written += 1;
+                progress(BruMigrationProgress {
+                    stage: BruMigrationStage::WritingYaml,
+                    done: written.min(yaml_total),
+                    total: yaml_total,
+                    current: relative.to_owned(),
+                });
+            }
+        };
+        write_scoped_inner(
+            root,
+            collection,
+            groups,
+            requests,
+            Some(environments),
+            ExportOptions {
+                include_secrets: true,
+            },
+            None,
+            &BTreeSet::new(),
+            Some(&mut on_file),
+        )?;
+    }
+    Ok((written, removed))
+}
+
 pub fn migrate_legacy_bru_with_backup(
     root: &Path,
     backup: bool,
@@ -1204,12 +1269,12 @@ pub fn migrate_legacy_bru_with_backup(
             backup_files: 0,
         });
     };
-    progress(BruMigrationProgress {
-        stage: BruMigrationStage::Scanning,
-        done: info.bru_files,
-        total: info.bru_files,
-        current: String::new(),
-    });
+    emit_progress(
+        progress,
+        BruMigrationStage::Scanning,
+        info.bru_files,
+        info.bru_files,
+    );
     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
         return Err(cancelled());
     }
@@ -1229,12 +1294,12 @@ pub fn migrate_legacy_bru_with_backup(
     })?;
     let requests: Vec<SavedRequest> = imported.all_requests().into_iter().cloned().collect();
     let groups: Vec<Group> = imported.all_groups().into_iter().map(Group::from).collect();
-    progress(BruMigrationProgress {
-        stage: BruMigrationStage::Reading,
-        done: requests.len(),
-        total: requests.len(),
-        current: String::new(),
-    });
+    emit_progress(
+        progress,
+        BruMigrationStage::Reading,
+        requests.len(),
+        requests.len(),
+    );
     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
         return Err(cancelled());
     }
@@ -1244,45 +1309,15 @@ pub fn migrate_legacy_bru_with_backup(
     } else {
         (None, 0)
     };
-    // The YAML tree the write produces: the marker, one `folder.yml`
-    // per group, one file per request and per environment.
-    let yaml_total = 1 + groups.len() + requests.len() + outcome.environments.len();
-    let mut written = 0usize;
-    let mut removed = 0usize;
-    {
-        let mut on_file = |relative: &str, is_removal: bool| {
-            if is_removal {
-                removed += 1;
-                progress(BruMigrationProgress {
-                    stage: BruMigrationStage::RemovingBru,
-                    done: removed,
-                    total: info.bru_files,
-                    current: relative.to_owned(),
-                });
-            } else {
-                written += 1;
-                progress(BruMigrationProgress {
-                    stage: BruMigrationStage::WritingYaml,
-                    done: written.min(yaml_total),
-                    total: yaml_total,
-                    current: relative.to_owned(),
-                });
-            }
-        };
-        write_scoped_inner(
-            root,
-            &imported.collection,
-            &groups,
-            &requests,
-            Some(&outcome.environments),
-            ExportOptions {
-                include_secrets: true,
-            },
-            None,
-            &BTreeSet::new(),
-            Some(&mut on_file),
-        )?;
-    }
+    let (written, removed) = write_migrated_yaml(
+        root,
+        &imported.collection,
+        &groups,
+        &requests,
+        &outcome.environments,
+        info.bru_files,
+        progress,
+    )?;
     let shallow = read_shallow(root)?;
     if shallow.legacy_bru {
         return Err(CollectionFolderError::Unreadable {
@@ -1290,12 +1325,12 @@ pub fn migrate_legacy_bru_with_backup(
             why: "the folder still reads as legacy .bru after migration".to_owned(),
         });
     }
-    progress(BruMigrationProgress {
-        stage: BruMigrationStage::Verifying,
-        done: requests.len(),
-        total: requests.len(),
-        current: String::new(),
-    });
+    emit_progress(
+        progress,
+        BruMigrationStage::Verifying,
+        requests.len(),
+        requests.len(),
+    );
     Ok(BruMigrationReport {
         requests: requests.len(),
         folders: groups.len(),
@@ -1320,7 +1355,7 @@ fn backup_bru_files(
     progress: &mut dyn FnMut(BruMigrationProgress),
 ) -> Result<(PathBuf, usize)> {
     let mut files: Vec<PathBuf> = Vec::new();
-    collect_bru_files(root, root, &mut files);
+    collect_bru_files(root, &mut files);
     files.sort();
     let marker = root.join(BRUNO_JSON);
     let total = files.len() + usize::from(marker.is_file());
@@ -1373,7 +1408,7 @@ fn backup_bru_files(
     Ok((dest, copied))
 }
 
-fn collect_bru_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
+fn collect_bru_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -1385,7 +1420,7 @@ fn collect_bru_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
         if kind.is_dir() {
             let name = entry.file_name();
             if !SKIP_DIRS.iter().any(|skip| name == *skip) {
-                collect_bru_files(root, &path, out);
+                collect_bru_files(&path, out);
             }
         } else if kind.is_file()
             && path
@@ -1417,7 +1452,7 @@ fn backup_stamp() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let days = (secs / 86_400) as i64;
+    let days = i64::try_from(secs / 86_400).unwrap_or(0);
     let day_secs = secs % 86_400;
     // Civil-from-days (Howard Hinnant's algorithm), UTC.
     let z = days + 719_468;

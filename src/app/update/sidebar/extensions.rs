@@ -1004,7 +1004,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                 .extension_views_schema
                 .get(&extension_id)
                 .and_then(|views| views.iter().find(|v| v.id == view_id))
-                .and_then(|view| view.placement())
+                .and_then(nyawit_extensions::ContributedView::placement)
                 .unwrap_or(nyawit_extensions::ViewPlacement::Tab);
             if placement == nyawit_extensions::ViewPlacement::Tab {
                 state.sidebar.extension_selected = None;

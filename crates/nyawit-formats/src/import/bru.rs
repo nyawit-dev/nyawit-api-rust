@@ -1173,83 +1173,82 @@ pub fn request_of(
 
 /// The `example { … }` blocks: Bruno's saved response examples, nested
 /// `request:`/`response:` maps with status and body inside.
+fn example_sub<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let mut offset = 0usize;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let leading = line.len() - trimmed.len();
+        if let Some(after) = trimmed.strip_prefix(key)
+            && let Some(after_colon) = after.strip_prefix(':')
+        {
+            let rest = after_colon.trim_start();
+            if rest.starts_with('{') {
+                let open = offset + leading + key.len() + 1 + (after_colon.len() - rest.len());
+                let end = matching(text, open, b'{', b'}')?;
+                return Some(&text[open + 1..end]);
+            }
+        }
+        offset += line.len();
+    }
+    None
+}
+fn example_triple_quoted_content(text: &str) -> Option<String> {
+    let mut offset = 0usize;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if let Some(after) = trimmed.strip_prefix("content:") {
+            let rest = after.trim_start();
+            if let Some(after_open) = rest.strip_prefix("'''") {
+                let leading = line.len() - trimmed.len();
+                let start = offset + leading + "content:".len() + (after.len() - rest.len()) + 3;
+                let _ = after_open;
+                let rel_end = text[start..].find("'''")?;
+                return Some(dedent(&text[start..start + rel_end]));
+            }
+        }
+        offset += line.len();
+    }
+    None
+}
+fn example_content(text: &str) -> String {
+    if let Some(multi) = example_triple_quoted_content(text) {
+        return multi;
+    }
+    let rows = dictionary(text);
+    let raw = dict_get(&rows, "content").unwrap_or_default();
+    dedent(raw.trim().trim_matches('\''))
+}
+fn example_request_body_of(request: &str, mode: &str) -> String {
+    if let Some(block) = example_sub(request, &format!("body:{mode}")) {
+        let inner = dedent(block);
+        if !inner.is_empty() {
+            return inner;
+        }
+    }
+    if let Some(block) = example_sub(request, "body") {
+        let body = example_content(block);
+        if !body.is_empty() {
+            return body;
+        }
+        return dedent(block);
+    }
+    String::new()
+}
 fn examples_of(blocks: &[Block]) -> Vec<RequestExample> {
-    fn sub<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-        let mut offset = 0usize;
-        for line in text.split_inclusive('\n') {
-            let trimmed = line.trim_start();
-            let leading = line.len() - trimmed.len();
-            if let Some(after) = trimmed.strip_prefix(key)
-                && let Some(after_colon) = after.strip_prefix(':')
-            {
-                let rest = after_colon.trim_start();
-                if rest.starts_with('{') {
-                    let open = offset + leading + key.len() + 1 + (after_colon.len() - rest.len());
-                    let end = matching(text, open, b'{', b'}')?;
-                    return Some(&text[open + 1..end]);
-                }
-            }
-            offset += line.len();
-        }
-        None
-    }
-    fn triple_quoted_content(text: &str) -> Option<String> {
-        let mut offset = 0usize;
-        for line in text.split_inclusive('\n') {
-            let trimmed = line.trim_start();
-            if let Some(after) = trimmed.strip_prefix("content:") {
-                let rest = after.trim_start();
-                if let Some(after_open) = rest.strip_prefix("'''") {
-                    let leading = line.len() - trimmed.len();
-                    let start =
-                        offset + leading + "content:".len() + (after.len() - rest.len()) + 3;
-                    let _ = after_open;
-                    let rel_end = text[start..].find("'''")?;
-                    return Some(dedent(&text[start..start + rel_end]));
-                }
-            }
-            offset += line.len();
-        }
-        None
-    }
-    fn content(text: &str) -> String {
-        if let Some(multi) = triple_quoted_content(text) {
-            return multi;
-        }
-        let rows = dictionary(text);
-        let raw = dict_get(&rows, "content").unwrap_or_default();
-        dedent(raw.trim().trim_matches('\''))
-    }
-    fn request_body_of(request: &str, mode: &str) -> String {
-        if let Some(block) = sub(request, &format!("body:{mode}")) {
-            let inner = dedent(block);
-            if !inner.is_empty() {
-                return inner;
-            }
-        }
-        if let Some(block) = sub(request, "body") {
-            let body = content(block);
-            if !body.is_empty() {
-                return body;
-            }
-            return dedent(block);
-        }
-        String::new()
-    }
     blocks
         .iter()
         .filter(|block| block.name == "example")
         .map(|block| {
             let rows = dictionary(&block.text);
-            let request = sub(&block.text, "request").unwrap_or_default();
-            let response = sub(&block.text, "response").unwrap_or_default();
+            let request = example_sub(&block.text, "request").unwrap_or_default();
+            let response = example_sub(&block.text, "response").unwrap_or_default();
             let request_rows = dictionary(request);
-            let status = sub(response, "status").unwrap_or_default();
+            let status = example_sub(response, "status").unwrap_or_default();
             let status_rows = dictionary(status);
-            let response_body = sub(response, "body").unwrap_or_default();
+            let response_body = example_sub(response, "body").unwrap_or_default();
             let response_body_rows = dictionary(response_body);
             let mode = dict_get(&request_rows, "mode").unwrap_or("none");
-            let request_body = request_body_of(request, mode);
+            let request_body = example_request_body_of(request, mode);
             RequestExample {
                 name: dict_get(&rows, "name").unwrap_or_default().to_owned(),
                 description: dict_get(&rows, "description")
@@ -1263,7 +1262,7 @@ fn examples_of(blocks: &[Block]) -> Vec<RequestExample> {
                     url: dict_get(&request_rows, "url")
                         .unwrap_or_default()
                         .to_owned(),
-                    headers: match sub(request, "headers") {
+                    headers: match example_sub(request, "headers") {
                         Some(headers) => dictionary(headers)
                             .iter()
                             .map(|(k, v, e)| key_value(k, v, *e))
@@ -1289,7 +1288,7 @@ fn examples_of(blocks: &[Block]) -> Vec<RequestExample> {
                     status_text: dict_get(&status_rows, "text")
                         .unwrap_or_default()
                         .to_owned(),
-                    headers: match sub(response, "headers") {
+                    headers: match example_sub(response, "headers") {
                         Some(headers) => dictionary(headers)
                             .iter()
                             .map(|(k, v, e)| key_value(k, v, *e))
@@ -1299,7 +1298,7 @@ fn examples_of(blocks: &[Block]) -> Vec<RequestExample> {
                     body_type: dict_get(&response_body_rows, "type")
                         .unwrap_or_default()
                         .to_owned(),
-                    body: content(response_body),
+                    body: example_content(response_body),
                 },
             }
         })
