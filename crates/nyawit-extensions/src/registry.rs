@@ -143,6 +143,7 @@ pub fn parse_registry_catalog(bytes: &[u8]) -> Result<Catalog> {
 /// catalog is validated at the store's own integrity bar
 /// (official releases must be signed; custom releases need a
 /// checksum, signature validated when present).
+#[allow(clippy::too_many_lines)] // one catalog document, validated whole
 pub fn parse_store_catalog(store: &Store, bytes: &[u8]) -> Result<Catalog> {
     let root: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;

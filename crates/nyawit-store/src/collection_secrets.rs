@@ -64,6 +64,8 @@ fn load_key(state_root: &Path) -> Result<Key<Aes256Gcm>, String> {
 }
 
 fn load_or_create_key(state_root: &Path) -> Result<Key<Aes256Gcm>, String> {
+    use std::io::Write as _;
+
     if key_path(state_root).exists() {
         return load_key(state_root);
     }
@@ -74,7 +76,6 @@ fn load_or_create_key(state_root: &Path) -> Result<Key<Aes256Gcm>, String> {
     options.create_new(true).write(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    use std::io::Write as _;
     match options.open(&path).and_then(|mut file| {
         file.write_all(format!("{text}\n").as_bytes())?;
         file.sync_all()
@@ -278,9 +279,11 @@ mod tests {
             ("blank".to_owned(), String::new()),
         ]);
         sync(&dir, "/collections/api", "", &secrets).unwrap();
-        let on_disk =
-            std::fs::read_to_string(dir.join(".nyawit/collection-secrets.json")).unwrap();
-        assert!(!on_disk.contains("s3cret"), "store must be encrypted: {on_disk}");
+        let on_disk = std::fs::read_to_string(dir.join(".nyawit/collection-secrets.json")).unwrap();
+        assert!(
+            !on_disk.contains("s3cret"),
+            "store must be encrypted: {on_disk}"
+        );
         let mut restored = BTreeMap::from([("token".to_owned(), String::new())]);
         restore_into(&dir, "/collections/api", "", &mut restored).unwrap();
         assert_eq!(restored["token"], "s3cret");

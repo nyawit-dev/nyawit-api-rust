@@ -1818,6 +1818,7 @@ fn write_migration_status(root: &Path, kept: &[String]) -> Result<()> {
 /// when a swapped migration was finished; `Ok(None)` when there is
 /// no journal, or a staged one was rolled back and the caller
 /// should migrate fresh.
+#[allow(clippy::too_many_lines)] // resume or roll back, every journal state
 fn resume_migration_journal(
     root: &Path,
     cancel: &std::sync::atomic::AtomicBool,
@@ -2090,7 +2091,7 @@ fn backup_stamp() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let days = (secs / 86_400) as i64;
+    let days = i64::try_from(secs / 86_400).unwrap_or(0);
     let day_secs = secs % 86_400;
     // Civil-from-days (Howard Hinnant's algorithm), UTC.
     let z = days + 719_468;
@@ -6407,7 +6408,10 @@ mod tests {
             "broken.bru",
             "environments/broken.yml",
         ] {
-            assert!(root.join(kept).is_file(), "{kept} survives the refused save");
+            assert!(
+                root.join(kept).is_file(),
+                "{kept} survives the refused save"
+            );
         }
         // Without the .bru, the save proceeds and still deletes none
         // of the foreign or broken files it never loaded.

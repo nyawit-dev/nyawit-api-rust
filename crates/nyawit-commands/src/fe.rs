@@ -120,6 +120,7 @@ fn string_format(text: &str) -> Option<&'static str> {
 }
 
 /// Merges two inferred schemas: the schema both samples satisfy.
+#[allow(clippy::too_many_lines)] // schema merge rules in one pass
 pub(crate) fn merge_schemas(a: &Value, b: &Value) -> Value {
     if a == b {
         return a.clone();
@@ -415,6 +416,7 @@ pub(crate) struct Endpoint {
 /// shared `request` helper with error handling, and credentials
 /// taken from options — never baked in. The agent writes this into
 /// the frontend it is building; nothing here is saved for it.
+#[allow(clippy::too_many_lines)] // one generated client document
 pub(crate) fn typescript_client(
     collection: &str,
     base_url_var: &str,
@@ -556,21 +558,21 @@ fn ts_url(url: &str, base_url_var: &str) -> String {
     while let Some(start) = rest.find(['{', ':']) {
         let (head, tail) = rest.split_at(start);
         out.push_str(head);
-        if tail.starts_with("{{") {
-            if let Some(end) = tail.find("}}") {
-                let var = tail[2..end].trim();
-                out.push_str(&format!("${{{}}}", camel_case(var)));
-                rest = &tail[end + 2..];
-                continue;
-            }
+        if tail.starts_with("{{")
+            && let Some(end) = tail.find("}}")
+        {
+            let var = tail[2..end].trim();
+            out.push_str(&format!("${{{}}}", camel_case(var)));
+            rest = &tail[end + 2..];
+            continue;
         }
-        if tail.starts_with('{') {
-            if let Some(end) = tail.find('}') {
-                let var = tail[1..end].trim();
-                out.push_str(&format!("${{{}}}", camel_case(var)));
-                rest = &tail[end + 1..];
-                continue;
-            }
+        if tail.starts_with('{')
+            && let Some(end) = tail.find('}')
+        {
+            let var = tail[1..end].trim();
+            out.push_str(&format!("${{{}}}", camel_case(var)));
+            rest = &tail[end + 1..];
+            continue;
         }
         // `:name` path param, only at a segment boundary.
         let after_colon = &tail[1..];
@@ -602,10 +604,8 @@ pub(crate) fn path_params_of(url: &str) -> Vec<String> {
             Some(segment[2..segment.len() - 2].trim())
         } else if segment.starts_with('{') && segment.ends_with('}') && segment.len() > 2 {
             Some(segment[1..segment.len() - 1].trim())
-        } else if let Some(rest) = segment.strip_prefix(':') {
-            Some(rest)
         } else {
-            None
+            segment.strip_prefix(':')
         };
         if let Some(name) = name
             && !name.is_empty()

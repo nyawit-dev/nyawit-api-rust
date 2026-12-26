@@ -177,7 +177,7 @@ pub fn options(
             .trim()
             .parse()
             .map_err(|_| "Max message size must be a number of MiB".to_owned())?;
-        if !(mb > 0.0) {
+        if mb.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
             return Err("Max message size must be above 0 MiB".to_owned());
         }
         Some((mb * 1024.0 * 1024.0) as usize)

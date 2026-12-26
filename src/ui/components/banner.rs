@@ -13,6 +13,7 @@ use crate::ui::icons;
 use crate::ui::theme::{HAIRLINE, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_SM, Tokens};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // tones for banners as they adopt the shell
 pub enum BannerTone {
     Info,
     Success,
@@ -85,6 +86,7 @@ pub fn banner<'a, M: 'a>(
 
 /// The same shell around arbitrary content (multi-line notes), for
 /// banners whose body is more than one line of text.
+#[allow(dead_code)] // shell for multi-line banners as they adopt it
 pub fn banner_content<'a, M: 'a>(
     t: &'static Tokens,
     tone: BannerTone,

@@ -2811,7 +2811,7 @@ fn is_loopback_url(url: &str) -> bool {
 /// A binary draft is hex, spaces allowed: `de ad be ef`.
 fn parse_hex_draft(draft: &str) -> Result<Vec<u8>, String> {
     let compact: String = draft.chars().filter(|c| !c.is_whitespace()).collect();
-    if compact.is_empty() || compact.len() % 2 != 0 {
+    if compact.is_empty() || !compact.len().is_multiple_of(2) {
         return Err("Binary draft must be hex bytes, e.g. de ad be ef".to_owned());
     }
     (0..compact.len())

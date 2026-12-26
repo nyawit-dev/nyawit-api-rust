@@ -2337,8 +2337,7 @@ fn open_request_history(state: &mut AppState, request_id: &str) {
             crate::services::vcs::RepoContext::TrackedByParent { root, .. } => {
                 let prefix = repo_dir
                     .strip_prefix(&root)
-                    .map(|p| p.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_default();
+                    .map_or_default(|p| p.to_string_lossy().replace('\\', "/"));
                 let rel = if prefix.is_empty() {
                     rel_path
                 } else {

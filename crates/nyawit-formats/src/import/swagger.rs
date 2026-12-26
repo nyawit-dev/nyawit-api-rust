@@ -20,7 +20,7 @@ pub fn import(input: &str) -> Result<ImportOutcome, String> {
     // below sees the schema/parameter/response itself instead of a
     // placeholder. External refs cannot be fetched during an
     // import; they stay and are named in a warning.
-    let (v, ref_warnings) = dereference(parsed);
+    let (v, ref_warnings) = dereference(&parsed);
 
     let obj = v.as_object().ok_or("spec must be a JSON object")?;
     let (base_url, body_of): (String, BodyOf) = if obj.contains_key("openapi") {
@@ -196,7 +196,7 @@ fn walk_paths(
             req.headers = extract_headers(&parameters);
             (req.body, req.body_type) = body_of(op);
             if let Some(description) = op.get("description").and_then(Value::as_str) {
-                req.docs = description.to_owned();
+                description.clone_into(&mut req.docs);
             }
             req.examples = extract_examples(op, &req);
             apply_security(&mut req, op, security, &label, outcome);
@@ -617,7 +617,7 @@ fn extract_examples(op: &Value, req: &SavedRequest) -> Vec<RequestExample> {
                 }
             }
         } else if response.get("schema").is_some() {
-            body_type = "json".to_owned();
+            "json".clone_into(&mut body_type);
             body = build_example_from_schema(response.get("schema"));
         }
         let headers: Vec<KeyValue> = response
@@ -679,7 +679,8 @@ fn example_text(example: &Value) -> String {
 /// at the repeated ref and become a plain object schema, and a
 /// node budget keeps a pathological spec from exploding; external
 /// refs are left in place and reported.
-fn dereference(spec: Value) -> (Value, Vec<String>) {
+#[allow(clippy::too_many_lines)] // $ref expansion with cycle guards
+fn dereference(spec: &Value) -> (Value, Vec<String>) {
     fn lookup<'a>(root: &'a Value, reference: &str) -> Option<&'a Value> {
         let pointer = reference.strip_prefix('#')?;
         if pointer.is_empty() {
@@ -789,7 +790,7 @@ fn dereference(spec: Value) -> (Value, Vec<String>) {
     }
     let mut warnings = Vec::new();
     let mut budget = 200_000usize;
-    let expanded = expand(&spec, &spec, &mut Vec::new(), &mut budget, &mut warnings);
+    let expanded = expand(spec, spec, &mut Vec::new(), &mut budget, &mut warnings);
     (expanded, warnings)
 }
 

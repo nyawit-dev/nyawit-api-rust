@@ -76,8 +76,8 @@ impl Drop for Fixture {
     }
 }
 
-fn call(executor: &Executor, tool: &str, args: Value) -> Result<Value, String> {
-    executor.execute(tool, &args)
+fn call(executor: &Executor, tool: &str, args: &Value) -> Result<Value, String> {
+    executor.execute(tool, args)
 }
 
 /// A one-shot HTTP server answering `body` as JSON.
@@ -140,7 +140,7 @@ fn agent_orients_reads_schema_and_generates_a_client() {
     let schema = call(
         &executor,
         "collection.schema",
-        json!({"collection": f.handle}),
+        &json!({"collection": f.handle}),
     )
     .unwrap();
     let endpoints = schema["endpoints"].as_array().unwrap();
@@ -156,14 +156,11 @@ fn agent_orients_reads_schema_and_generates_a_client() {
     let client = call(
         &executor,
         "collection.codegen_typescript",
-        json!({"collection": f.handle}),
+        &json!({"collection": f.handle}),
     )
     .unwrap();
     let code = client["code"].as_str().unwrap();
-    assert!(
-        code.contains("export type ListUsersResponse"),
-        "{code}"
-    );
+    assert!(code.contains("export type ListUsersResponse"), "{code}");
     assert!(code.contains("export function listUsers"), "{code}");
     assert!(code.contains("email: string"), "{code}");
 
@@ -171,7 +168,7 @@ fn agent_orients_reads_schema_and_generates_a_client() {
     let exported = call(
         &executor,
         "collection.export",
-        json!({"collection": f.handle, "format": "openapi", "return_content": true}),
+        &json!({"collection": f.handle, "format": "openapi", "return_content": true}),
     )
     .unwrap();
     let document: Value = serde_json::from_str(exported["content"].as_str().unwrap()).unwrap();
@@ -193,7 +190,7 @@ fn probe_explores_without_saving_and_body_modes_shape() {
     let probed = call(
         &executor,
         "request.probe",
-        json!({
+        &json!({
             "collection": f.handle,
             "method": "GET",
             "url": format!("{origin}/users"),
@@ -217,7 +214,7 @@ fn bulk_apply_is_atomic_and_validated() {
     let applied = call(
         &executor,
         "collection.bulk_apply",
-        json!({
+        &json!({
             "collection": f.handle,
             "operations": [
                 {"op": "create_folder", "name": "orders"},
@@ -234,7 +231,7 @@ fn bulk_apply_is_atomic_and_validated() {
     let tree = call(
         &executor,
         "collection.tree",
-        json!({"collection": f.handle}),
+        &json!({"collection": f.handle}),
     )
     .unwrap();
     assert!(tree.to_string().contains("List Orders"), "{tree}");
@@ -243,7 +240,7 @@ fn bulk_apply_is_atomic_and_validated() {
     let failed = call(
         &executor,
         "collection.bulk_apply",
-        json!({
+        &json!({
             "collection": f.handle,
             "operations": [
                 {"op": "create_request", "folder": "orders",
@@ -258,7 +255,7 @@ fn bulk_apply_is_atomic_and_validated() {
     let tree = call(
         &executor,
         "collection.tree",
-        json!({"collection": f.handle}),
+        &json!({"collection": f.handle}),
     )
     .unwrap();
     assert!(
@@ -279,7 +276,7 @@ fn typo_arguments_and_strict_send_permissions_are_refused() {
     let typo = call(
         &executor,
         "collection.schema",
-        json!({"collection": f.handle, "foldr": "orders"}),
+        &json!({"collection": f.handle, "foldr": "orders"}),
     );
     let error = typo.unwrap_err();
     assert!(error.contains("foldr"), "{error}");
@@ -288,7 +285,7 @@ fn typo_arguments_and_strict_send_permissions_are_refused() {
     let post = call(
         &executor,
         "request.probe",
-        json!({
+        &json!({
             "collection": f.handle,
             "method": "POST",
             "url": "http://127.0.0.1:3000/users",
@@ -300,7 +297,7 @@ fn typo_arguments_and_strict_send_permissions_are_refused() {
     let wrong_port = call(
         &executor,
         "request.probe",
-        json!({
+        &json!({
             "collection": f.handle,
             "method": "GET",
             "url": "http://127.0.0.1:4000/users",
@@ -316,21 +313,21 @@ fn defaults_round_trip_and_validate_reports_untyped() {
     call(
         &executor,
         "defaults.set",
-        json!({
+        &json!({
             "collection": f.handle,
             "headers": [{"key": "X-App", "value": "shop"}],
             "auth": {"auth_type": "bearer", "bearer_token": "{{token}}"},
         }),
     )
     .unwrap();
-    let got = call(&executor, "defaults.get", json!({"collection": f.handle})).unwrap();
+    let got = call(&executor, "defaults.get", &json!({"collection": f.handle})).unwrap();
     assert_eq!(got["headers"][0]["key"], "X-App");
     assert_eq!(got["auth_type"], "bearer");
 
     let literal = call(
         &executor,
         "defaults.set",
-        json!({"collection": f.handle, "auth": {"auth_type": "bearer", "bearer_token": "sekrit"}}),
+        &json!({"collection": f.handle, "auth": {"auth_type": "bearer", "bearer_token": "sekrit"}}),
     );
     assert!(
         literal.is_err(),
@@ -340,7 +337,7 @@ fn defaults_round_trip_and_validate_reports_untyped() {
     let validated = call(
         &executor,
         "collection.validate",
-        json!({"collection": f.handle}),
+        &json!({"collection": f.handle}),
     )
     .unwrap();
     assert_eq!(validated["valid"], true, "{validated}");

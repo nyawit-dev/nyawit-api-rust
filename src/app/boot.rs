@@ -1092,7 +1092,11 @@ pub(crate) fn persist_workspace_folders(state: &mut AppState) {
         if !bru_globals.is_empty() {
             state.status_message = Some(format!(
                 "Global environments {} still use .bru; saving them waits for migration to YAML",
-                bru_globals.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ")
+                bru_globals
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ));
             return;
         }

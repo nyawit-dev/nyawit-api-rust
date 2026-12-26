@@ -818,6 +818,7 @@ fn reid(group: &mut ImportedGroup) {
 /// would trip over, with severity and path. `valid` means no
 /// errors; warnings (no example to type from, a literal credential
 /// the user typed) do not block.
+#[allow(clippy::too_many_lines)] // every collection check in one report
 pub(crate) fn validate_collection(loaded: &Loaded) -> Value {
     let imported = &loaded.imported;
     let mut defined: BTreeSet<String> = imported.collection.variables.keys().cloned().collect();

@@ -286,29 +286,28 @@ fn graphql_envelope(
 fn collect_uploads(value: &mut serde_json::Value, path: &str, uploads: &mut Vec<GraphQlUpload>) {
     match value {
         serde_json::Value::Object(map) => {
-            if let Some(marker) = map.get("__upload").and_then(|v| v.as_object()) {
-                if let Some(file_path) = marker.get("path").and_then(|v| v.as_str()) {
-                    uploads.push(GraphQlUpload {
-                        var_path: path.to_owned(),
-                        path: file_path.to_owned(),
-                        file_name: marker
-                            .get("filename")
-                            .and_then(|v| v.as_str())
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| {
-                                std::path::Path::new(file_path)
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().into_owned())
-                                    .unwrap_or_else(|| "file".to_owned())
-                            }),
-                        mime_type: marker
-                            .get("mime")
-                            .and_then(|v| v.as_str())
-                            .map(str::to_owned),
-                    });
-                    *value = serde_json::Value::Null;
-                    return;
-                }
+            if let Some(marker) = map.get("__upload").and_then(|v| v.as_object())
+                && let Some(file_path) = marker.get("path").and_then(|v| v.as_str())
+            {
+                uploads.push(GraphQlUpload {
+                    var_path: path.to_owned(),
+                    path: file_path.to_owned(),
+                    file_name: marker.get("filename").and_then(|v| v.as_str()).map_or_else(
+                        || {
+                            std::path::Path::new(file_path).file_name().map_or_else(
+                                || "file".to_owned(),
+                                |n| n.to_string_lossy().into_owned(),
+                            )
+                        },
+                        str::to_owned,
+                    ),
+                    mime_type: marker
+                        .get("mime")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_owned),
+                });
+                *value = serde_json::Value::Null;
+                return;
             }
             for (key, child) in map.iter_mut() {
                 collect_uploads(child, &format!("{path}.{key}"), uploads);

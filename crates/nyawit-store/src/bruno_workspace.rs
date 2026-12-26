@@ -597,6 +597,7 @@ fn is_environment_file(path: &Path) -> bool {
 /// `<root>/environments/`, one file per environment; managed files the
 /// set no longer contains are removed. Credential-named variables go
 /// out as `secret: true` with no value, as Bruno writes them.
+#[allow(clippy::too_many_lines)] // one write pass over the environment set
 pub fn write_global_environments(root: &Path, environments: &[AppEnvironment]) -> Result<()> {
     let dir = root.join("environments");
     fs::create_dir_all(&dir).map_err(|e| BrunoWorkspaceError::io("create", &dir, e))?;

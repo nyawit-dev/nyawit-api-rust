@@ -12,6 +12,7 @@
 /// How a status toast should read, chosen by the code that raises it
 /// instead of guessed from its wording.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // tones for callers as they adopt set_status
 pub enum ToastTone {
     /// Still working: muted, never auto-dismissed.
     Progress,
@@ -26,10 +27,7 @@ pub enum ToastTone {
 impl ToastTone {
     /// The tone recorded for `shown`, when an explicit tone was set for
     /// exactly that text.
-    pub fn for_text<'a>(
-        recorded: Option<&'a (ToastTone, String)>,
-        shown: &str,
-    ) -> Option<ToastTone> {
+    pub fn for_text(recorded: Option<&(ToastTone, String)>, shown: &str) -> Option<ToastTone> {
         recorded
             .filter(|(_, text)| text == shown)
             .map(|(tone, _)| *tone)

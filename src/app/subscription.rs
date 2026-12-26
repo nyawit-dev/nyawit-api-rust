@@ -703,19 +703,18 @@ impl FolderWatch {
                         (*old_mtime, *old_size) != (mtime, size)
                     });
                     let mut hash = previous.and_then(|(_, _, hash)| hash);
-                    if stamp_changed || hash_paths.contains(&path) || hash.is_none() {
-                        if size <= 4 * 1024 * 1024
-                            && let Ok(bytes) = std::fs::read(&path)
+                    if (stamp_changed || hash_paths.contains(&path) || hash.is_none())
+                        && size <= 4 * 1024 * 1024
+                        && let Ok(bytes) = std::fs::read(&path)
+                    {
+                        let now_hash = nyawit_core::auth_sign::sha256_hex(&bytes);
+                        if let Some(old_hash) = &hash
+                            && *old_hash != now_hash
+                            && !stamp_changed
                         {
-                            let now_hash = nyawit_core::auth_sign::sha256_hex(&bytes);
-                            if let Some(old_hash) = &hash
-                                && *old_hash != now_hash
-                                && !stamp_changed
-                            {
-                                changed.insert(path.clone());
-                            }
-                            hash = Some(now_hash);
+                            changed.insert(path.clone());
                         }
+                        hash = Some(now_hash);
                     }
                     if stamp_changed {
                         changed.insert(path.clone());

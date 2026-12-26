@@ -87,18 +87,17 @@ pub(crate) fn resolve_env(
 /// variables can be layered under them per request like the GUI
 /// runner does, and the environment's name for persisting script
 /// changes back to it.
+pub(crate) type EnvParts = (
+    Option<AppEnvironment>,
+    std::collections::BTreeSet<String>,
+    Option<String>,
+);
+
 pub(crate) fn resolve_env_parts(
     loaded: &Loaded,
     args: &Value,
     state_dir: &Path,
-) -> Result<
-    (
-        Option<AppEnvironment>,
-        std::collections::BTreeSet<String>,
-        Option<String>,
-    ),
-    String,
-> {
+) -> Result<EnvParts, String> {
     let env = resolve_env(loaded, args, state_dir)?;
     let mut owned: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let named = args.get("environment").and_then(Value::as_str);
@@ -238,11 +237,6 @@ pub(crate) fn url_origin(url: &str) -> Option<(String, String, u16)> {
         return None;
     }
     Some((scheme, host.to_ascii_lowercase(), port))
-}
-
-/// The host a resolved URL would go to, for the allowed-host check.
-fn url_host(url: &str) -> Option<String> {
-    url_origin(url).map(|(_, host, _)| host)
 }
 
 fn check_host(
@@ -483,6 +477,7 @@ fn transport_for(
     Ok(ReqwestTransport::with_network(client, tls, jar))
 }
 
+#[allow(clippy::too_many_lines)] // one command outcome, assembled whole
 fn outcome_json(
     path: &str,
     name: &str,
@@ -851,7 +846,7 @@ pub(crate) fn run(
                         .map(|map| nyawit_core::data_file::DataRow {
                             vars: map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
                         })
-                        .ok_or_else(|| format!("data_rows[{}] must be an object", index))
+                        .ok_or_else(|| format!("data_rows[{index}] must be an object"))
                 })
                 .collect::<Result<Vec<_>, String>>()?
         } else {
@@ -1238,6 +1233,7 @@ pub(crate) fn run(
 /// without sending. `bru.sendRequest` is refused by the guard, so
 /// debugging can never become a send the human did not approve.
 /// Nothing is persisted: variable changes are reported, not saved.
+#[allow(clippy::too_many_lines)] // one command outcome, assembled whole
 fn debug_script(
     executor: &Executor,
     allowed: &AllowedCollection,
@@ -1393,6 +1389,7 @@ fn debug_script(
 /// `protocol.probe`: one bounded WebSocket, SSE or gRPC exchange
 /// that saves nothing. Host rules are request.send's; headers and
 /// metadata credentials only as `{{variables}}`.
+#[allow(clippy::too_many_lines)] // one command outcome, assembled whole
 fn protocol_probe(
     executor: &Executor,
     allowed: &AllowedCollection,

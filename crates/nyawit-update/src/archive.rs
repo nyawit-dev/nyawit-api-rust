@@ -44,10 +44,7 @@ fn copy_capped_limit(reader: &mut impl Read, out: &Path, limit: u64) -> Result<(
         .write(true)
         .create_new(true)
         .open(out)?;
-    let copied = std::io::copy(
-        &mut Read::take(&mut *reader, limit + 1),
-        &mut file,
-    )?;
+    let copied = std::io::copy(&mut Read::take(&mut *reader, limit + 1), &mut file)?;
     if copied > limit {
         drop(file);
         let _ = std::fs::remove_file(out);

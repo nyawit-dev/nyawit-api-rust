@@ -253,8 +253,7 @@ async fn run(
         let attempt = failures + 1;
         let session_started = std::time::Instant::now();
         let outcome = serve_once(&url, attempt, &options, &mut outgoing, &events, &cancel).await;
-        let mut close_info: (Option<u16>, Option<String>) = (None, None);
-        let reason = match outcome {
+        let (reason, close_info) = match outcome {
             ServeOutcome::Cancelled => return,
             ServeOutcome::ListenerGone => return,
             ServeOutcome::Dropped {
@@ -269,8 +268,7 @@ async fn run(
                     // and dies at once does not.
                     failures = 0;
                 }
-                close_info = (close_code, close_reason);
-                reason
+                (reason, (close_code, close_reason))
             }
         };
         failures += 1;
@@ -688,7 +686,7 @@ fn split_host_port(authority: &str, default_port: u16) -> Result<(String, u16), 
             .ok_or_else(|| format!("invalid authority '{authority}'"))?;
         let port = tail
             .strip_prefix(':')
-            .map(|port| port.parse::<u16>())
+            .map(str::parse::<u16>)
             .transpose()
             .map_err(|_| format!("invalid port in '{authority}'"))?
             .unwrap_or(default_port);

@@ -83,6 +83,20 @@ impl std::fmt::Display for SecretFinding {
 /// values. Deliberately conservative — a false refusal names the
 /// file and the user can move the value to a secret variable.
 pub fn secret_findings_in_text(path: &str, text: &str) -> Vec<SecretFinding> {
+    const KEYS: [&str; 12] = [
+        "token",
+        "password",
+        "passwd",
+        "secret",
+        "clientsecret",
+        "client_secret",
+        "apikey",
+        "api_key",
+        "api-key",
+        "authorization",
+        "privatekey",
+        "access_token",
+    ];
     let mut findings = Vec::new();
     let mut push = |what: &str| {
         let finding = SecretFinding {
@@ -109,20 +123,6 @@ pub fn secret_findings_in_text(path: &str, text: &str) -> Vec<SecretFinding> {
             push(what);
         }
     }
-    const KEYS: [&str; 12] = [
-        "token",
-        "password",
-        "passwd",
-        "secret",
-        "clientsecret",
-        "client_secret",
-        "apikey",
-        "api_key",
-        "api-key",
-        "authorization",
-        "privatekey",
-        "access_token",
-    ];
     for line in text.lines() {
         let Some((key, value)) = line.split_once(':') else {
             continue;
@@ -157,7 +157,7 @@ pub fn secret_findings_in_text(path: &str, text: &str) -> Vec<SecretFinding> {
 /// paths staged, and literal credentials in staged blobs that
 /// differ from HEAD (a secret already committed long ago does not
 /// block every later commit; a newly staged one does).
-pub fn scan_index(repo: &Repository) -> Result<Vec<SecretFinding>, GitError> {
+pub(super) fn scan_index(repo: &Repository) -> Result<Vec<SecretFinding>, GitError> {
     let index = repo.index()?;
     let head_tree = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
     let mut findings = Vec::new();
@@ -190,7 +190,7 @@ pub fn scan_index(repo: &Repository) -> Result<Vec<SecretFinding>, GitError> {
 }
 
 /// Refuses a commit whose index [`scan_index`] flags.
-pub fn refuse_secret_commit(repo: &Repository) -> Result<(), GitError> {
+pub(super) fn refuse_secret_commit(repo: &Repository) -> Result<(), GitError> {
     let findings = scan_index(repo)?;
     if findings.is_empty() {
         return Ok(());

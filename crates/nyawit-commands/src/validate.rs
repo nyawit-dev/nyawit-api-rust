@@ -53,6 +53,7 @@ fn at(path: &str) -> String {
     }
 }
 
+#[allow(clippy::too_many_lines)] // JSON-schema subset, one recursive pass
 fn check(schema: &Value, value: &Value, path: &str, errors: &mut Vec<String>) {
     if let Some(variants) = schema.get("enum").and_then(Value::as_array)
         && !variants.contains(value)

@@ -194,7 +194,12 @@ fn add(state: &mut AppState, mut outcome: ImportOutcome) {
     let mut weakened_tls = 0usize;
     let mut proxied = 0usize;
     for collection in &outcome.collections {
-        if !collection.collection.defaults.pre_request_script.trim().is_empty()
+        if !collection
+            .collection
+            .defaults
+            .pre_request_script
+            .trim()
+            .is_empty()
             || !collection.collection.defaults.test_script.trim().is_empty()
         {
             scripted += 1;
@@ -893,37 +898,29 @@ fn import_project_folder(root: std::path::PathBuf) -> Task<Message> {
 /// bounded by [`PROJECT_MAX_FILES`] and [`PROJECT_MAX_FILE_BYTES`]. Only a
 /// failure to read `root` itself is an error; an unreadable entry below it
 /// is skipped, as are symlinks (a link could leave the picked folder).
-fn read_project_folder_reported(
-    root: &std::path::Path,
-) -> Result<(Vec<(String, String)>, Vec<String>), String> {
+type ProjectFiles = (Vec<(String, String)>, Vec<String>);
+
+fn read_project_folder_reported(root: &std::path::Path) -> Result<ProjectFiles, String> {
     collect_project_files_reported(root, PROJECT_MAX_FILES, PROJECT_MAX_FILE_BYTES)
 }
 
-fn collect_project_files(
-    root: &std::path::Path,
-    max_files: usize,
-    max_bytes: usize,
-) -> Result<Vec<(String, String)>, String> {
-    Ok(collect_project_files_reported(root, max_files, max_bytes)?.0)
-}
-
-/// [`collect_project_files`] plus a named report of everything
+/// Project files plus a named report of everything
 /// skipped: past the file cap, past the size cap, not UTF-8, or
 /// a symlink. Names are capped; the rest are counted.
 fn collect_project_files_reported(
     root: &std::path::Path,
     max_files: usize,
     max_bytes: usize,
-) -> Result<(Vec<(String, String)>, Vec<String>), String> {
-    let mut files = Vec::new();
-    let mut skipped: Vec<String> = Vec::new();
-    let mut skipped_total = 0usize;
+) -> Result<ProjectFiles, String> {
     fn note(skipped: &mut Vec<String>, total: &mut usize, what: String) {
         *total += 1;
         if skipped.len() < 20 {
             skipped.push(what);
         }
     }
+    let mut files = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    let mut skipped_total = 0usize;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let entries = match std::fs::read_dir(&dir) {
@@ -1564,7 +1561,9 @@ mod tests {
         write("big.json", b"12345");
         write("bad.json", &[0xff, 0xfe]);
 
-        let files = super::collect_project_files(root, 2000, 4).expect("folder reads");
+        let files = super::collect_project_files_reported(root, 2000, 4)
+            .map(|(files, _)| files)
+            .expect("folder reads");
         let paths: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
         assert_eq!(
             paths,
@@ -1579,7 +1578,9 @@ mod tests {
             "sorted walk, `/` separators, only project text files: {paths:?}"
         );
         // The file cap truncates the same sorted walk.
-        let capped = super::collect_project_files(root, 2, 4).expect("folder reads");
+        let capped = super::collect_project_files_reported(root, 2, 4)
+            .map(|(files, _)| files)
+            .expect("folder reads");
         assert_eq!(capped.len(), 2);
     }
 

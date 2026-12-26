@@ -1003,7 +1003,7 @@ pub fn parse_allowed_host(entry: &str) -> Option<AllowedHost> {
     }
     // A scheme with no port means that scheme's default port, so
     // `https://api.example.com` does not also approve :8443.
-    let port = port.or_else(|| match scheme.as_deref() {
+    let port = port.or(match scheme.as_deref() {
         Some("http" | "ws") => Some(80),
         Some("https" | "wss") => Some(443),
         _ => None,

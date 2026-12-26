@@ -354,6 +354,23 @@ where
         .collect())
 }
 
+/// Extension dock bounds: readable minimums, and never so large the
+/// request area disappears (the layout also clamps to the window).
+pub(crate) fn clamp_ext_dock_width(width: f32) -> f32 {
+    if width.is_finite() {
+        width.clamp(200.0, 720.0)
+    } else {
+        320.0
+    }
+}
+pub(crate) fn clamp_ext_dock_height(height: f32) -> f32 {
+    if height.is_finite() {
+        height.clamp(120.0, 640.0)
+    } else {
+        240.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,22 +566,5 @@ mod tests {
             id.len(),
             "no key is translated that English does not have"
         );
-    }
-}
-
-/// Extension dock bounds: readable minimums, and never so large the
-/// request area disappears (the layout also clamps to the window).
-pub(crate) fn clamp_ext_dock_width(width: f32) -> f32 {
-    if width.is_finite() {
-        width.clamp(200.0, 720.0)
-    } else {
-        320.0
-    }
-}
-pub(crate) fn clamp_ext_dock_height(height: f32) -> f32 {
-    if height.is_finite() {
-        height.clamp(120.0, 640.0)
-    } else {
-        240.0
     }
 }

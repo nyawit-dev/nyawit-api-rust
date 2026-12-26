@@ -180,7 +180,14 @@ mod tests {
         let mut state = crate::app::boot::load(dir.path().to_path_buf());
         let tab_id = state.tabs.active_tab().id.clone();
         let (sender, _receiver) = tokio::sync::mpsc::channel(1);
-        let _ = handle(&mut state, WsMsg::Handshake { tab_id, sender });
+        let _ = handle(
+            &mut state,
+            WsMsg::Handshake {
+                tab_id,
+                sender,
+                protocol: None,
+            },
+        );
         let ws = &state.tabs.active_tab().ws;
         assert!(!ws.connected && ws.outgoing_tx.is_none());
     }
@@ -208,7 +215,14 @@ mod tests {
                 .is_some_and(|n| n.contains("attempt 2"))
         );
         let (sender, _receiver) = tokio::sync::mpsc::channel(1);
-        let _ = handle(&mut state, WsMsg::Handshake { tab_id, sender });
+        let _ = handle(
+            &mut state,
+            WsMsg::Handshake {
+                tab_id,
+                sender,
+                protocol: None,
+            },
+        );
         let ws = &state.tabs.active_tab().ws;
         assert!(ws.connected && ws.notice.is_none());
     }

@@ -199,7 +199,7 @@ mod tests {
         budget
             .charge(
                 HostCallKind::Storage,
-                MAX_HOST_BYTES_PER_INVOCATION as usize,
+                usize::try_from(MAX_HOST_BYTES_PER_INVOCATION).expect("cap fits usize"),
             )
             .expect("exactly at cap");
         assert!(budget.charge(HostCallKind::Storage, 1).is_err());

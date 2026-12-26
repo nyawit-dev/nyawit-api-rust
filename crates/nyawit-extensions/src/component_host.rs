@@ -1659,6 +1659,7 @@ pub struct UiTree {
 /// are refused so a plugin panel cannot impersonate a system dialog
 /// action, and control characters in text are refused so a panel
 /// cannot smuggle terminal/log escapes into host surfaces.
+#[allow(clippy::too_many_lines)] // every ui-tree rule in one pass
 pub fn validate_ui_tree(tree: &UiTree) -> Result<()> {
     if tree.nodes.is_empty() {
         return Err(ExtensionError::Guest("ui tree has no nodes".to_owned()));

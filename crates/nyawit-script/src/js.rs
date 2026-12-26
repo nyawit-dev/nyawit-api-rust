@@ -460,10 +460,12 @@ fn send_request(options_json: &str, guard: Option<&nyawit_core::run::HostGuard>)
     }
 }
 
+#[allow(clippy::too_many_lines)] // one sendRequest call, start to finish
 fn send_request_inner(
     options_json: &str,
     guard: Option<&nyawit_core::run::HostGuard>,
 ) -> Result<Value, String> {
+    const MAX_SEND_BODY: usize = 10 * 1024 * 1024;
     let options: Value =
         serde_json::from_str(options_json).map_err(|e| format!("sendRequest: {e}"))?;
     let url = options
@@ -521,7 +523,6 @@ fn send_request_inner(
         Value::String(text) => text.clone(),
         other => other.to_string(),
     };
-    const MAX_SEND_BODY: usize = 10 * 1024 * 1024;
     if body.len() > MAX_SEND_BODY {
         return Err(format!(
             "sendRequest: body is {} bytes, over the {MAX_SEND_BODY}-byte cap",

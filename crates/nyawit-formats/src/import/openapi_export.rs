@@ -193,7 +193,7 @@ fn paths_of(
             security.get(&req.id).map(String::as_str),
             operations.get(&req.id).map(String::as_str),
         );
-        let item = out.entry(path.to_owned()).or_insert_with(|| json!({}));
+        let item = out.entry(path.clone()).or_insert_with(|| json!({}));
         let item = item.as_object_mut().expect("an object we just made");
         // OpenAPI path-item keys are the lowercase method names.
         let method = req.method.as_str().to_ascii_lowercase();
@@ -309,14 +309,11 @@ fn normalize_path_params(path: &str) -> (String, Vec<String>) {
                 .filter(|inner| !inner.is_empty() && !inner.contains(':'))
             {
                 Some(inner)
-            } else if let Some(inner) = segment
-                .strip_prefix('{')
-                .and_then(|rest| rest.strip_suffix('}'))
-                .filter(|inner| !inner.is_empty())
-            {
-                Some(inner)
             } else {
-                None
+                segment
+                    .strip_prefix('{')
+                    .and_then(|rest| rest.strip_suffix('}'))
+                    .filter(|inner| !inner.is_empty())
             };
             match name {
                 Some(name) => {
@@ -370,17 +367,17 @@ fn responses_of(req: &SavedRequest) -> Value {
                 .iter()
                 .find(|header| header.key.eq_ignore_ascii_case("content-type"))
             {
-                mime = content_type
+                content_type
                     .value
                     .split(';')
                     .next()
                     .unwrap_or("application/json")
                     .trim()
-                    .to_owned();
+                    .clone_into(&mut mime);
             } else if example.response.body_type == "xml" {
-                mime = "application/xml".to_owned();
+                "application/xml".clone_into(&mut mime);
             } else if example.response.body_type == "text" {
-                mime = "text/plain".to_owned();
+                "text/plain".clone_into(&mut mime);
             }
             if example.response.body.trim().is_empty() {
                 continue;

@@ -132,6 +132,8 @@ fn jar_key_path(path: &Path) -> PathBuf {
 }
 
 fn jar_key(path: &Path, create: bool) -> Option<aes_gcm::Key<aes_gcm::Aes256Gcm>> {
+    use std::io::Write as _;
+
     use aes_gcm::aead::{KeyInit, OsRng};
     use base64::Engine as _;
     let key_path = jar_key_path(path);
@@ -154,7 +156,6 @@ fn jar_key(path: &Path, create: bool) -> Option<aes_gcm::Key<aes_gcm::Aes256Gcm>
     options.create_new(true).write(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    use std::io::Write as _;
     match options
         .open(&key_path)
         .and_then(|mut file| file.write_all(format!("{text}\n").as_bytes()))

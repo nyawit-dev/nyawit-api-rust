@@ -2285,6 +2285,7 @@ pub fn export_yaml_with_environments(
 /// `request`, scripts/assertions in `runtime`, and the settings Bruno has
 /// no home for (presets, proxy, certificates, protobuf, secret names) in
 /// `extensions.nyawit`, which Bruno ignores. Secret values never write.
+#[allow(clippy::too_many_lines)] // one defaults document, section by section
 pub fn defaults_into(
     owner: &mut Value,
     defaults: &CollectionDefaults,
