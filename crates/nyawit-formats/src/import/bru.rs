@@ -163,17 +163,21 @@ fn dict_get<'a>(rows: &'a [(String, String, bool)], key: &str) -> Option<&'a str
 /// non-empty lines removed, leading/trailing blank lines dropped.
 fn dedent(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
-    let indent = lines
+    let indent_chars = lines
         .iter()
         .filter(|line| !line.trim().is_empty())
-        .map(|line| line.len() - line.trim_start().len())
+        .map(|line| line.chars().take_while(|c| c.is_whitespace()).count())
         .min()
         .unwrap_or(0);
     let mut out: Vec<String> = lines
         .iter()
         .map(|line| {
-            if line.len() >= indent {
-                line[indent..].to_owned()
+            let cut = line
+                .char_indices()
+                .nth(indent_chars)
+                .map_or(line.len(), |(idx, _)| idx);
+            if line[..cut].chars().all(char::is_whitespace) {
+                line[cut..].to_owned()
             } else {
                 line.trim_start().to_owned()
             }
@@ -580,7 +584,9 @@ fn vars_script(blocks: &[Block], block_name: &str) -> String {
     for block in blocks.iter().filter(|b| b.name == block_name) {
         for (key, value, enabled) in dictionary(&block.text) {
             if enabled {
-                lines.push(format!("bru.setVar(\"{key}\", \"{value}\");"));
+                let key = serde_json::to_string(&key).unwrap_or_else(|_| "\"\"".to_owned());
+                let value = serde_json::to_string(&value).unwrap_or_else(|_| "\"\"".to_owned());
+                lines.push(format!("bru.setVar({key}, {value});"));
             }
         }
     }
@@ -624,7 +630,14 @@ pub fn defaults_of(text: &str, name: &str, warnings: &mut Vec<String>) -> Defaul
     defaults.docs = docs_of(&blocks);
     defaults.tags = meta_tags(text);
     defaults.description = meta_description(text);
-    defaults.auth = auth_of(&blocks, None, name, warnings);
+    let declared_auth = blocks
+        .iter()
+        .find(|b| b.name == "auth")
+        .and_then(|b| {
+            let rows = dictionary(&b.text);
+            dict_get(&rows, "mode").map(str::to_owned)
+        });
+    defaults.auth = auth_of(&blocks, declared_auth.as_deref(), name, warnings);
     let (pre, post) = scripts_of(&blocks);
     if !pre.is_empty() {
         defaults.pre_scripts.push(pre);
@@ -920,11 +933,25 @@ pub fn request_of(
                     .collect();
             }
             "params:path" => {
-                for (key, value, enabled) in dictionary(&block.text) {
-                    if enabled {
-                        url = url.replace(&format!(":{key}"), &value);
+                let path_rows = dictionary(&block.text);
+                let path_end = url.find(['?', '#']).unwrap_or(url.len());
+                let (path, rest) = url.split_at(path_end);
+                let mut replaced = String::with_capacity(url.len());
+                for (i, segment) in path.split('/').enumerate() {
+                    if i > 0 {
+                        replaced.push('/');
+                    }
+                    if i > 0
+                        && let Some(key) = segment.strip_prefix(':')
+                        && let Some(value) = dict_get(&path_rows, key)
+                    {
+                        replaced.push_str(value);
+                    } else {
+                        replaced.push_str(segment);
                     }
                 }
+                replaced.push_str(rest);
+                url = replaced;
             }
             _ => {}
         }
@@ -973,6 +1000,20 @@ pub fn request_of(
         "text" | "xml" | "sparql" => {
             req.body_type = BodyType::Raw(RawBodyType::Text);
             req.body = body_block(&body_kind).map_or_else(String::new, |b| dedent(&b.text));
+            let content_type = match body_kind.as_str() {
+                "xml" => Some("application/xml"),
+                "sparql" => Some("application/sparql-query"),
+                _ => None,
+            };
+            if let Some(content_type) = content_type
+                && !req
+                    .headers
+                    .iter()
+                    .any(|h| h.key.eq_ignore_ascii_case("content-type"))
+            {
+                req.headers
+                    .push(key_value("Content-Type", content_type, true));
+            }
         }
         "graphql" => {
             req.body_type = BodyType::GraphQL;
@@ -983,7 +1024,11 @@ pub fn request_of(
                 .map_or_else(String::new, |b| dedent(&b.text));
         }
         "form-urlencoded" | "multipart-form" => {
-            req.body_type = BodyType::FormData;
+            req.body_type = if body_kind == "form-urlencoded" {
+                BodyType::UrlEncoded
+            } else {
+                BodyType::FormData
+            };
             if let Some(block) = body_block(&body_kind) {
                 req.form_data_fields = dictionary(&block.text)
                     .iter()
@@ -1065,9 +1110,8 @@ pub fn request_of(
         if block.name == "assert" {
             // `res.status: eq 200` rows; a `~` row is disabled. The value
             // carries the operator as its first word, as Bruno writes it.
-            req.assertions = dictionary(&block.text)
-                .iter()
-                .map(|(key, value, enabled)| {
+            req.assertions.extend(dictionary(&block.text).iter().map(
+                |(key, value, enabled)| {
                     let (operator, rest) = match value.split_once(' ') {
                         Some((operator, rest)) if is_assertion_operator(operator) => {
                             (operator.to_owned(), rest.to_owned())
@@ -1081,8 +1125,8 @@ pub fn request_of(
                         value: rest,
                         enabled: *enabled,
                     }
-                })
-                .collect();
+                },
+            ));
         }
         if block.name == "docs" {
             req.docs = dedent(&block.text);
@@ -1135,16 +1179,65 @@ pub fn request_of(
 /// `request:`/`response:` maps with status and body inside.
 fn examples_of(blocks: &[Block]) -> Vec<RequestExample> {
     fn sub<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-        let needle = format!("{key}:");
-        let start = text.find(&needle)? + needle.len();
-        let open = text[start..].find('{')? + start;
-        let end = matching(text, open, b'{', b'}')?;
-        Some(&text[open + 1..end])
+        let mut offset = 0usize;
+        for line in text.split_inclusive('\n') {
+            let trimmed = line.trim_start();
+            let leading = line.len() - trimmed.len();
+            if let Some(after) = trimmed.strip_prefix(key)
+                && let Some(after_colon) = after.strip_prefix(':')
+            {
+                let rest = after_colon.trim_start();
+                if rest.starts_with('{') {
+                    let open = offset + leading + key.len() + 1 + (after_colon.len() - rest.len());
+                    let end = matching(text, open, b'{', b'}')?;
+                    return Some(&text[open + 1..end]);
+                }
+            }
+            offset += line.len();
+        }
+        None
+    }
+    fn triple_quoted_content(text: &str) -> Option<String> {
+        let mut offset = 0usize;
+        for line in text.split_inclusive('\n') {
+            let trimmed = line.trim_start();
+            if let Some(after) = trimmed.strip_prefix("content:") {
+                let rest = after.trim_start();
+                if let Some(after_open) = rest.strip_prefix("'''") {
+                    let leading = line.len() - trimmed.len();
+                    let start = offset + leading + "content:".len() + (after.len() - rest.len()) + 3;
+                    let _ = after_open;
+                    let rel_end = text[start..].find("'''")?;
+                    return Some(dedent(&text[start..start + rel_end]));
+                }
+            }
+            offset += line.len();
+        }
+        None
     }
     fn content(text: &str) -> String {
+        if let Some(multi) = triple_quoted_content(text) {
+            return multi;
+        }
         let rows = dictionary(text);
         let raw = dict_get(&rows, "content").unwrap_or_default();
         dedent(raw.trim().trim_matches('\''))
+    }
+    fn request_body_of(request: &str, mode: &str) -> String {
+        if let Some(block) = sub(request, &format!("body:{mode}")) {
+            let inner = dedent(block);
+            if !inner.is_empty() {
+                return inner;
+            }
+        }
+        if let Some(block) = sub(request, "body") {
+            let body = content(block);
+            if !body.is_empty() {
+                return body;
+            }
+            return dedent(block);
+        }
+        String::new()
     }
     blocks
         .iter()
@@ -1158,8 +1251,8 @@ fn examples_of(blocks: &[Block]) -> Vec<RequestExample> {
             let status_rows = dictionary(status);
             let response_body = sub(response, "body").unwrap_or_default();
             let response_body_rows = dictionary(response_body);
-            let request_body = sub(request, "body").unwrap_or_default();
             let mode = dict_get(&request_rows, "mode").unwrap_or("none");
+            let request_body = request_body_of(request, mode);
             RequestExample {
                 name: dict_get(&rows, "name").unwrap_or_default().to_owned(),
                 description: dict_get(&rows, "description")
@@ -1185,14 +1278,12 @@ fn examples_of(blocks: &[Block]) -> Vec<RequestExample> {
                         "json" => BodyType::Raw(RawBodyType::Json),
                         "graphql" => BodyType::GraphQL,
                         "file" => BodyType::Binary,
+                        "form-urlencoded" => BodyType::UrlEncoded,
+                        "multipart-form" => BodyType::FormData,
                         "none" | "" => BodyType::None,
                         _ => BodyType::Raw(RawBodyType::Text),
                     },
-                    body: if request_body.is_empty() {
-                        String::new()
-                    } else {
-                        content(request_body)
-                    },
+                    body: request_body,
                 },
                 response: ExampleResponse {
                     status: dict_get(&status_rows, "code")
@@ -1488,5 +1579,100 @@ example {
         assert_eq!(outcome.collections[0].requests[0].name, "Login");
         let env = import("vars {\n  a: b\n}\n").unwrap();
         assert_eq!(env.environments[0].variables["a"], "b");
+    }
+
+    #[test]
+    fn multiline_example_and_request_body_json_read() {
+        let mut warnings = Vec::new();
+        let text = r#"meta {
+  name: Login
+  type: http
+  seq: 13
+}
+
+post {
+  url: {{baseUrl}}/api/v1/login
+  body: json
+  auth: none
+}
+
+example {
+  name: error
+  request: {
+    url: {{baseUrl}}/api/v1/login
+    method: POST
+    mode: json
+    body:json: {
+      {
+        "Email": ""
+      }
+    }
+  }
+  response: {
+    status: {
+      code: 400
+      text: Bad Request
+    }
+    body: {
+      type: text
+      content: '''
+        {
+          "title": "One or more validation errors occurred.",
+          "status": 400
+        }
+      '''
+    }
+  }
+}
+"#;
+        let req = request_of(text, "col", None, &Defaults::default(), &mut warnings).unwrap();
+        assert_eq!(req.examples.len(), 1);
+        let ex = &req.examples[0];
+        assert!(ex.request.body.contains("\"Email\""), "{}", ex.request.body);
+        assert!(
+            ex.response.body.contains("validation errors"),
+            "{}",
+            ex.response.body
+        );
+        assert!(ex.response.body.contains("\"status\": 400"));
+    }
+
+    #[test]
+    fn form_urlencoded_auth_mode_none_and_path_params_work() {
+        let mut warnings = Vec::new();
+        let parent = defaults_of(
+            "auth:bearer {\n  token: {{tok}}\n}\n",
+            "Root",
+            &mut warnings,
+        );
+        let child = defaults_of("auth {\n  mode: none\n}\n", "Sub", &mut warnings);
+        let merged = merge_defaults(&parent, child);
+        assert!(matches!(merged.auth, Some(AuthSetting::Set(Auth::None))));
+
+        let text = r#"meta {
+  name: Form
+  type: http
+  seq: 1
+}
+
+post {
+  url: https://x.io/users/:id/items/:id2
+  body: form-urlencoded
+  auth: inherit
+}
+
+params:path {
+  id: 42
+  id2: 99
+}
+
+body:form-urlencoded {
+  a: 1
+}
+"#;
+        let req = request_of(text, "col", None, &merged, &mut warnings).unwrap();
+        assert_eq!(req.auth_type, AuthType::None);
+        assert_eq!(req.body_type, BodyType::UrlEncoded);
+        assert_eq!(req.url, "https://x.io/users/42/items/99");
     }
 }

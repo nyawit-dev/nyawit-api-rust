@@ -530,7 +530,8 @@ pub(crate) fn load_workspace(
                         .flatten()
                         .map(|entry| entry.path())
                         .filter(|path| {
-                            nyawit_store::collection_folder::is_legacy_bru_folder(path)
+                            nyawit_store::collection_folder::is_collection_folder(path)
+                                && nyawit_store::collection_folder::is_legacy_bru_folder(path)
                                 && !references.iter().any(|reference| {
                                     std::fs::canonicalize(&reference.path).ok()
                                         == std::fs::canonicalize(path).ok()
@@ -1264,11 +1265,7 @@ pub(crate) fn bru_write_blocked(
     if !nyawit_store::collection_folder::is_legacy_bru_folder(root) {
         return false;
     }
-    let declined = state.bru_save_declined.iter().any(|known| {
-        known == root || std::fs::canonicalize(known).ok() == std::fs::canonicalize(root).ok()
-    });
-    if !declined
-        && state.bru_migration_dialog.is_none()
+    if state.bru_migration_dialog.is_none()
         && let Some(info) = nyawit_store::collection_folder::legacy_bru_info(root)
     {
         state.bru_migration_states.insert(
@@ -1693,8 +1690,6 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         bru_migration_states: std::collections::BTreeMap::new(),
         bru_migration_detail_open: false,
         bru_migration_cancel: None,
-        bru_without_migration: Vec::new(),
-        bru_save_declined: Vec::new(),
         workspace_not_opened: false,
         pending_bru_environments: Vec::new(),
         collab_dialog: None,

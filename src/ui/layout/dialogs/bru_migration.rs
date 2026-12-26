@@ -156,6 +156,9 @@ pub(in crate::ui::layout) fn bru_workspace_banner<'a>(
     state: &'a AppState,
     t: &'static Tokens,
 ) -> Option<Element<'a, Message>> {
+    if state.bru_migration_detail_open {
+        return None;
+    }
     let dialog = state.bru_migration_dialog.as_ref()?;
     let pending = dialog.pending();
     if !matches!(
@@ -213,35 +216,23 @@ fn tier_banner<'a>(
                 ),
                 BruOpenAction::SwitchWorkspace(_)
                 | BruOpenAction::WorkspaceFolder(_)
-                | BruOpenAction::CollectionFolder(_) => format!(
-                    "Legacy .bru {scope} detected ({} folder(s), {count} files). Migrate to YAML or open without migrating to continue.",
-                    folders.len()
-                ),
-                BruOpenAction::Boot | BruOpenAction::Reload => format!(
-                    "Legacy .bru {scope} detected ({} folder(s), {count} files). Opened read-safe without changing disk.",
+                | BruOpenAction::CollectionFolder(_)
+                | BruOpenAction::Boot
+                | BruOpenAction::Reload => format!(
+                    "Legacy .bru {scope} detected ({} folder(s), {count} files). Migrate to YAML to open this {scope}.",
                     folders.len()
                 ),
             };
-            Some(compact_banner(
-                t,
-                msg,
-                t.status.warning,
-                warn_bg,
-                vec![
-                    banner_button(
-                        t,
-                        "Migrate to YAML",
-                        true,
-                        send(WorkspaceMsg::BruMigrationAgreed),
-                    ),
-                    banner_button(
-                        t,
-                        "Dismiss",
-                        false,
-                        send(WorkspaceMsg::BruOpenWithoutMigration),
-                    ),
-                ],
-            ))
+            let actions = vec![
+                banner_button(
+                    t,
+                    "Migrate to YAML",
+                    true,
+                    send(WorkspaceMsg::BruMigrationAgreed),
+                ),
+                banner_button(t, "Cancel", false, send(WorkspaceMsg::BruMigrationRefused)),
+            ];
+            Some(compact_banner(t, msg, t.status.warning, warn_bg, actions))
         }
         BruMigrationDialog::Progress { .. } => None, // Shown in bottom status bar
         BruMigrationDialog::Unsupported { .. } => Some(compact_banner(
@@ -282,18 +273,16 @@ pub(in crate::ui::layout) fn bru_migration_dialog(state: &AppState) -> Element<'
             // The same ask at open and at the first save of a folder
             // opened without migrating; only the wording differs.
             let saving = matches!(pending, BruOpenAction::SaveCollection(_));
-            let (title_key, body_key, without_key, yes_key) = if saving {
+            let (title_key, body_key, yes_key) = if saving {
                 (
                     "dialog.bru_save_title",
                     "dialog.bru_save_body",
-                    "dialog.bru_save_without",
                     "dialog.bru_save_yes",
                 )
             } else {
                 (
                     "dialog.bru_migrate_title",
                     "dialog.bru_migrate_body",
-                    "dialog.bru_migrate_without",
                     "dialog.bru_migrate_yes",
                 )
             };
@@ -313,18 +302,13 @@ pub(in crate::ui::layout) fn bru_migration_dialog(state: &AppState) -> Element<'
                         t!("dialog.bru_migrate_no").to_string(),
                         send(WorkspaceMsg::BruMigrationRefused),
                     ),
-                    cancel(
-                        t,
-                        t!(without_key).to_string(),
-                        send(WorkspaceMsg::BruOpenWithoutMigration),
-                    ),
                     confirm(
                         t,
                         t!(yes_key).to_string(),
                         send(WorkspaceMsg::BruMigrationAgreed),
                     ),
                 ],
-                dismiss: send(WorkspaceMsg::BruMigrationDetailClosed),
+                dismiss: send(WorkspaceMsg::BruMigrationRefused),
             }
             .view(t)
         }

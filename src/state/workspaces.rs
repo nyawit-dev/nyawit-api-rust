@@ -87,8 +87,6 @@ pub enum BruOpenAction {
 pub enum BruMigrationStatus {
     /// Legacy `.bru` folder detected; user has not been asked / has not acted yet.
     NotAsked,
-    /// User dismissed the banner and kept the folder as-is (`.bru`).
-    Dismissed,
     /// Background migration is currently running.
     Migrating {
         folder_index: usize,

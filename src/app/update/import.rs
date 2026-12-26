@@ -1295,18 +1295,27 @@ mod tests {
         ));
         assert!(state.collections.iter().all(|c| c.name != "Legacy API"));
 
-        // Open without migrating opens it as-is, .bru untouched.
+        // Cancelling leaves the folder untouched and does not open it.
+        let task = crate::app::update::update(
+            &mut state,
+            crate::message::Message::Workspace(crate::message::WorkspaceMsg::BruMigrationRefused),
+        );
+        crate::app::settle(&mut state, task);
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(crate::state::workspaces::BruMigrationDialog::Unsupported { .. })
+        ));
+        assert!(state.collections.iter().all(|c| c.name != "Legacy API"));
+        assert!(legacy.join("ping.bru").is_file());
+        assert!(!legacy.join("ping.yml").exists());
         let task = crate::app::update::update(
             &mut state,
             crate::message::Message::Workspace(
-                crate::message::WorkspaceMsg::BruOpenWithoutMigration,
+                crate::message::WorkspaceMsg::BruMigrationDialogClosed,
             ),
         );
         crate::app::settle(&mut state, task);
         assert!(state.bru_migration_dialog.is_none());
-        assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
-        assert!(legacy.join("ping.bru").is_file());
-        assert!(!legacy.join("ping.yml").exists());
     }
 
     #[test]
@@ -1398,15 +1407,12 @@ mod tests {
         );
         send(
             &mut state,
-            crate::message::Message::Workspace(
-                crate::message::WorkspaceMsg::BruOpenWithoutMigration,
-            ),
+            crate::message::Message::Workspace(crate::message::WorkspaceMsg::BruMigrationAgreed),
         );
         assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
 
         // Import a same-named collection and choose Replace: the
-        // replacement is a save into a .bru folder, so the migration
-        // dialog asks first and the .bru files stay untouched.
+        // folder is now YAML, so replacing it writes YAML directly.
         let outcome = crate::services::import::import_collection(
             r#"{"info":{"name":"Legacy API","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},"item":[{"name":"Pong","request":{"method":"GET","url":"https://x.io/pong"}}]}"#,
         )
@@ -1422,24 +1428,9 @@ mod tests {
                 crate::message::ClashChoice::Replace,
             )),
         );
-        assert!(matches!(
-            &state.bru_migration_dialog,
-            Some(crate::state::workspaces::BruMigrationDialog::Ask { .. })
-        ));
-        assert!(legacy.join("ping.bru").is_file());
-        assert!(!legacy.join("ping.yml").exists());
-        assert!(!legacy.join("opencollection.yml").exists());
-
-        // Refusing keeps the replacement in memory only.
-        send(
-            &mut state,
-            crate::message::Message::Workspace(
-                crate::message::WorkspaceMsg::BruOpenWithoutMigration,
-            ),
-        );
         assert!(state.bru_migration_dialog.is_none());
-        assert!(legacy.join("ping.bru").is_file());
-        assert!(!legacy.join("opencollection.yml").exists());
+        assert!(legacy.join("opencollection.yml").is_file());
+        assert!(!legacy.join("ping.bru").exists());
     }
 
     #[test]

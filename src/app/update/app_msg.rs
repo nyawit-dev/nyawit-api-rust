@@ -625,11 +625,12 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                     .or_insert(crate::state::workspaces::BruMigrationStatus::NotAsked);
             }
             state.workspace_not_opened = false;
+            state.bru_migration_detail_open = true;
             state.bru_migration_dialog = Some(crate::state::workspaces::BruMigrationDialog::Ask {
                 folders,
                 pending: crate::state::workspaces::BruOpenAction::Boot,
             });
-            return crate::app::boot::boot_load_task(state);
+            return Task::none();
         }
         AppMsg::BootLoaded => {
             if let Some(loaded) = crate::app::boot::take_boot_result() {

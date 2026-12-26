@@ -176,14 +176,6 @@ pub struct AppState {
     pub bru_migration_detail_open: bool,
     /// Cancellation flag for the currently running background `.bru` migration.
     pub bru_migration_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    /// `.bru` folders the user chose to open without migrating this
-    /// session: reloads do not ask again, and saves into them ask
-    /// before migrating instead of migrating silently.
-    pub bru_without_migration: Vec<PathBuf>,
-    /// `.bru` folders whose save-migration the user already declined
-    /// this session: further saves stay unsaved without re-asking
-    /// on every keystroke. Reopening the folder asks again.
-    pub bru_save_declined: Vec<PathBuf>,
     /// The active workspace was not opened at startup because it
     /// holds `.bru` folders the user refused to migrate: the window
     /// holds no store, and only workspace management (switch, create,

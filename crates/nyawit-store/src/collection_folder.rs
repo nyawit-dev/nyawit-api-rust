@@ -624,19 +624,15 @@ fn empty_outcome(root: &Path, files: &[(String, String)]) -> ImportOutcome {
         })
         .unwrap_or_else(|| folder_name(root));
     let mut environments = Vec::new();
+    let mut yaml_stems: BTreeSet<String> = BTreeSet::new();
     for (path, text) in files {
-        if path.starts_with("environments/") && path.ends_with(".bru") {
-            let stem = Path::new(path)
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default();
-            environments.push(nyawit_formats::import::bru::environment_of(text, stem));
-            continue;
-        }
         if path.starts_with("environments/")
             && (path.ends_with(".yml") || path.ends_with(".yaml"))
             && let Ok(outcome) = bruno::import_yaml(text)
         {
+            if let Some(stem) = Path::new(path).file_stem().and_then(|s| s.to_str()) {
+                yaml_stems.insert(stem.to_owned());
+            }
             for mut env in outcome.environments {
                 if env.name == "Imported from Bruno"
                     && let Some(stem) = Path::new(path).file_stem().and_then(|s| s.to_str())
@@ -645,6 +641,17 @@ fn empty_outcome(root: &Path, files: &[(String, String)]) -> ImportOutcome {
                 }
                 env.is_active = false;
                 environments.push(env);
+            }
+        }
+    }
+    for (path, text) in files {
+        if path.starts_with("environments/") && path.ends_with(".bru") {
+            let stem = Path::new(path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            if !yaml_stems.contains(stem) {
+                environments.push(nyawit_formats::import::bru::environment_of(text, stem));
             }
         }
     }
