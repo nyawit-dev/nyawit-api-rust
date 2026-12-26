@@ -979,6 +979,10 @@ fn finish_bru_migration(
                     done.join(", ")
                 ));
             }
+            // The failure report is a dialog, never a banner: the
+            // error, backup location and already-migrated folders
+            // are too long for one inline strip.
+            state.bru_migration_detail_open = true;
             state.bru_migration_dialog = Some(BruMigrationDialog::Failed {
                 folders,
                 pending,
@@ -987,29 +991,13 @@ fn finish_bru_migration(
             return Task::none();
         }
     };
-    let mut status = format!(
+    // The status bar carries only the short outcome; warnings and
+    // the backup location live in the report dialog, not in a long
+    // strip that truncates exactly the part the user needs.
+    let status = format!(
         "Migrated {} .bru files to YAML ({} requests, {} YAML files).",
         summary.bru_files_removed, summary.requests, summary.yaml_files
     );
-    if !summary.warnings.is_empty() {
-        status.push_str(&format!(
-            " {} file(s) couldn't be imported and stayed untouched: {}",
-            summary.warnings.len(),
-            summary.warnings.join("; ")
-        ));
-    }
-    if !summary.backups.is_empty() {
-        status.push_str(&format!(
-            " Backup of {} file(s) kept at {}.",
-            summary.backup_files,
-            summary
-                .backups
-                .iter()
-                .map(|path| path.display().to_string())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
     let report = crate::state::workspaces::BruMigrationReportView {
         requests: summary.requests,
         yaml_files: summary.yaml_files,
@@ -1069,15 +1057,8 @@ fn finish_bru_migration(
             // in-memory edits winning over the migrated disk copy.
             match crate::app::boot::write_folder_collection(state, &collection_id) {
                 Ok(()) => {
-                    let mut saved = crate::i18n::tr("Migrated to YAML and saved.").to_owned();
-                    if !summary.warnings.is_empty() {
-                        saved.push_str(&format!(
-                            " {} file(s) couldn't be imported and stayed untouched: {}",
-                            summary.warnings.len(),
-                            summary.warnings.join("; ")
-                        ));
-                    }
-                    state.status_message = Some(saved);
+                    state.status_message =
+                        Some(crate::i18n::tr("Migrated to YAML and saved.").to_owned());
                 }
                 Err(e) => {
                     state.status_message =
@@ -1085,6 +1066,7 @@ fn finish_bru_migration(
                 }
             }
             restore_migrated_env_values(state, &environments);
+            state.bru_migration_detail_open = true;
             state.bru_migration_dialog = Some(BruMigrationDialog::Report {
                 folders: report_folders,
                 pending: report_pending,
@@ -1093,13 +1075,13 @@ fn finish_bru_migration(
             return Task::none();
         }
     };
-    // The result report stays up until the user closes it: as the
-    // modal when the progress detail was open, otherwise as the
-    // workspace banner. A detached background finish never pops a
-    // modal over whatever the user moved on to.
-    if matches!(report_pending, BruOpenAction::Detached) {
-        state.bru_migration_detail_open = false;
-    }
+    // The result report is always a dialog until the user closes
+    // it — never the workspace banner. The counts, per-folder
+    // results, warnings and backup path do not fit one inline
+    // strip, and a workspace switch on the way here clears the
+    // detail flag, which is how the report used to end up as a
+    // long banner under the title bar.
+    state.bru_migration_detail_open = true;
     state.bru_migration_dialog = Some(BruMigrationDialog::Report {
         folders: report_folders,
         pending: report_pending,
@@ -3006,8 +2988,20 @@ mod tests {
         assert_eq!(report.backups.len(), 1);
         assert!(report.backups[0].join("ping.bru").is_file());
         assert_eq!(report.folder_results.len(), 1);
+        // The report is a dialog; the backup path lives there, not
+        // in the status bar strip.
+        assert!(state.bru_migration_detail_open && state.modal_open());
+        assert!(
+            !state
+                .status_message
+                .as_deref()
+                .is_some_and(|m| m.contains("Backup of")),
+            "{:?}",
+            state.status_message
+        );
         send(&mut state, WorkspaceMsg::BruMigrationDialogClosed);
         assert!(state.bru_migration_dialog.is_none());
+        assert!(!state.bru_migration_detail_open);
     }
 
     #[test]
@@ -3279,7 +3273,12 @@ mod tests {
             state.bru_migration_dialog,
             Some(BruMigrationDialog::Report { .. })
         ));
-        assert!(!state.bru_migration_detail_open);
+        // The result report is a dialog, not a banner — also after
+        // the switch that used to clear the detail flag.
+        assert!(
+            state.bru_migration_detail_open && state.modal_open(),
+            "migration report must show as a dialog"
+        );
         assert_eq!(state.workspaces.active().name, "Team");
         assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
         assert!(legacy.join("ping.yml").is_file());
@@ -3362,7 +3361,12 @@ mod tests {
             state.bru_migration_dialog,
             Some(BruMigrationDialog::Report { .. })
         ));
-        assert!(!state.bru_migration_detail_open);
+        // The result report is a dialog, not a banner — also after
+        // the switch that used to clear the detail flag.
+        assert!(
+            state.bru_migration_detail_open && state.modal_open(),
+            "migration report must show as a dialog"
+        );
         assert_eq!(state.workspaces.active().name, "Team");
         assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
         assert!(legacy.join("ping.yml").is_file());
@@ -3688,5 +3692,11 @@ mod tests {
                 error: "cancelled".to_owned(),
             })
         );
+        // The failure report is a dialog too, not a banner.
+        assert!(matches!(
+            state.bru_migration_dialog,
+            Some(BruMigrationDialog::Failed { .. })
+        ));
+        assert!(state.bru_migration_detail_open && state.modal_open());
     }
 }

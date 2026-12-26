@@ -81,9 +81,9 @@ file permissions only.
   included as they are. Agreeing migrates with detailed progress —
   the YAML tree above is written, the `.bru` files it replaces are
   deleted, `bruno.json` is left alone — then the project opens and a
-  result report shows the counts per folder, any files that could not
-  be imported, and where the backup was kept. Cancel does not open
-  the project and leaves the folder exactly as it was; there is no
+  result report dialog shows the counts per folder, any files that
+  could not be imported, and where the backup was kept. Cancel does
+  not open the project and leaves the folder exactly as it was; there is no
   opening without migrating, and no silent migration. The CLI and
   MCP refuse legacy `.bru` folders the same way. Importing a `.bru`
   file or folder as a copy is separate: the source is never touched.

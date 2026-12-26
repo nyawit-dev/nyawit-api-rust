@@ -79,9 +79,9 @@ atau git. Berbeda dengan penyimpanan Bruno, file ini tidak terenkripsi
   `.nyawit/bru-backup-<timestamp>/` di dalam folder, termasuk secret
   apa adanya. Setuju berarti migrasi dengan progress rinci — pohon
   YAML di atas ditulis, file `.bru` yang digantikannya dihapus,
-  `bruno.json` dibiarkan — lalu project terbuka dan laporan hasil
-  menampilkan hitungan per folder, file yang tidak bisa diimpor, dan
-  lokasi cadangan. Batal tidak membuka project dan membiarkan folder
+  `bruno.json` dibiarkan — lalu project terbuka dan dialog laporan
+  hasil menampilkan hitungan per folder, file yang tidak bisa
+  diimpor, dan lokasi cadangan. Batal tidak membuka project dan membiarkan folder
   persis seperti semula; tidak ada membuka tanpa migrasi, dan tidak
   ada migrasi diam-diam. CLI dan MCP menolak folder `.bru` lama
   dengan cara yang sama. Import file/folder `.bru` sebagai salinan

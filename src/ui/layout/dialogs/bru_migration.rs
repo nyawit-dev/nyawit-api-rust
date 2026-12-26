@@ -198,8 +198,13 @@ pub(in crate::ui::layout) fn bru_workspace_banner<'a>(
         return None;
     }
     let dialog = state.bru_migration_dialog.as_ref()?;
-    if matches!(dialog, BruMigrationDialog::Report { .. }) {
-        return tier_banner(t, dialog, "workspace");
+    // A finished report (success or failure) is a dialog, never a
+    // banner; see finish_bru_migration.
+    if matches!(
+        dialog,
+        BruMigrationDialog::Report { .. } | BruMigrationDialog::Failed { .. }
+    ) {
+        return None;
     }
     let pending = dialog.pending();
     if !matches!(
@@ -219,6 +224,9 @@ pub(in crate::ui::layout) fn bru_collection_banner<'a>(
     state: &'a AppState,
     t: &'static Tokens,
 ) -> Option<Element<'a, Message>> {
+    if state.bru_migration_detail_open {
+        return None;
+    }
     let dialog = state.bru_migration_dialog.as_ref()?;
     if !matches!(dialog.pending(), BruOpenAction::CollectionFolder(_)) {
         return None;
@@ -231,6 +239,9 @@ pub(in crate::ui::layout) fn bru_file_banner<'a>(
     state: &'a AppState,
     t: &'static Tokens,
 ) -> Option<Element<'a, Message>> {
+    if state.bru_migration_detail_open {
+        return None;
+    }
     let dialog = state.bru_migration_dialog.as_ref()?;
     if !matches!(dialog.pending(), BruOpenAction::SaveCollection(_)) {
         return None;
@@ -294,61 +305,8 @@ fn tier_banner<'a>(
                 send(WorkspaceMsg::BruMigrationDialogClosed),
             )],
         )),
-        BruMigrationDialog::Report { report, .. } => {
-            let mut msg = t!(
-                "dialog.bru_report_body",
-                removed = report.bru_files_removed,
-                requests = report.requests,
-                yaml = report.yaml_files
-            )
-            .to_string();
-            if report.backups.is_empty() {
-                msg.push(' ');
-                msg.push_str(&t!("dialog.bru_report_no_backup").to_string());
-            } else {
-                msg.push_str(&format!(
-                    " {} {}",
-                    t!("dialog.bru_report_backup", files = report.backup_files),
-                    report
-                        .backups
-                        .iter()
-                        .map(|path| path.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
-            if !report.warnings.is_empty() {
-                msg.push_str(&format!(
-                    " {} {}",
-                    t!("dialog.bru_report_warnings", count = report.warnings.len()),
-                    report.warnings.join("; ")
-                ));
-            }
-            Some(compact_banner(
-                t,
-                msg,
-                t.status.success,
-                t.accent_soft,
-                vec![banner_button(
-                    t,
-                    "Close",
-                    true,
-                    send(WorkspaceMsg::BruMigrationDialogClosed),
-                )],
-            ))
-        }
-        BruMigrationDialog::Failed { error, .. } => Some(compact_banner(
-            t,
-            format!(".bru migration failed: {error}"),
-            t.error_fill,
-            t.error_soft,
-            vec![banner_button(
-                t,
-                "Dismiss",
-                false,
-                send(WorkspaceMsg::BruMigrationDialogClosed),
-            )],
-        )),
+        // Finished reports are dialogs, never banners.
+        BruMigrationDialog::Report { .. } | BruMigrationDialog::Failed { .. } => None,
     }
 }
 

@@ -111,9 +111,11 @@ pub enum BruMigrationStatus {
     Failed { error: String },
 }
 
-/// The `.bru` migration state carrier (rendered as compact inline banners
-/// across workspace / collection / file tiers, plus background progress in
-/// the bottom status bar — never as a blocking modal).
+/// The `.bru` migration state carrier. The ask can render as a
+/// compact inline banner across workspace / collection / file tiers
+/// (or as a modal when opening/switching a workspace), progress
+/// lives in the bottom status bar, and the finished report —
+/// success or failure — is always a dialog, never a banner.
 #[derive(Debug, Clone)]
 pub enum BruMigrationDialog {
     /// "This folder is still .bru; migrate it to YAML to open it?"
