@@ -253,11 +253,9 @@ pub fn atomic_write(path: &Path, content: &str) -> Result<(), StoreError> {
         std::fs::create_dir_all(parent)
             .map_err(|e| StoreError::new(format!("cannot create {}: {e}", parent.display())))?;
     }
-    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
-    std::fs::write(&tmp, content)
-        .map_err(|e| StoreError::new(format!("cannot write {}: {e}", tmp.display())))?;
-    std::fs::rename(&tmp, path)
-        .map_err(|e| StoreError::new(format!("cannot replace {}: {e}", path.display())))
+    // Unique temp name, fsync, atomic rename: the shared writer.
+    crate::collection_folder::atomic_write(path, content)
+        .map_err(|e| StoreError::new(e.to_string()))
 }
 
 fn write_text(path: &Path, text: &str) -> Result<(), StoreError> {

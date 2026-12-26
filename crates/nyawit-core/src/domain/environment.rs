@@ -247,7 +247,10 @@ pub fn flattened(env: &AppEnvironment, candidates: &[AppEnvironment]) -> AppEnvi
     let mut out = env.clone();
     out.variables = HashMap::new();
     out.var_meta = BTreeMap::new();
-    out.extends = None;
+    // The link stays: runtime sees the flattened variables, but a
+    // later save must still know this environment extends its
+    // parent, or the inherited variables get baked into its file.
+    out.extends.clone_from(&env.extends);
     for layer in chain {
         extend_env(&mut out.variables, &mut out.var_meta, layer);
     }
@@ -735,7 +738,11 @@ mod tests {
             "the grandparent fills in"
         );
         assert_eq!(flat.variables["mid_only"], "m");
-        assert_eq!(flat.extends, None, "flattening consumes the link");
+        assert_eq!(
+            flat.extends.as_deref(),
+            Some("mid"),
+            "the link survives flattening for save"
+        );
 
         // A cycle (a extends b, b extends a) stops instead of looping.
         let mut a = env("e-a", "a", &[("x", "a")], false);

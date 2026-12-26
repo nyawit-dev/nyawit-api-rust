@@ -25,9 +25,11 @@
 //! previous write managed but the new tree no longer contains are
 //! removed, so a deleted request leaves no orphan file behind.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use nyawit_core::domain::collection::{Collection, RequestExample, SavedRequest};
 use nyawit_core::domain::environment::AppEnvironment;
@@ -62,6 +64,15 @@ pub enum CollectionFolderError {
     ForeignFolder(PathBuf),
     #[error("{path} couldn't be used as a collection: {why}")]
     Unreadable { path: String, why: String },
+    /// Files changed on disk since this process last read the folder
+    /// (or foreign files sit where the save would write): saving
+    /// would overwrite or delete work the model never saw, so
+    /// nothing was written. Reload the folder, then save again.
+    #[error(
+        "{path} changed on disk since it was read ({}); nothing was saved — reload the folder first",
+        files.join(", ")
+    )]
+    Conflict { path: String, files: Vec<String> },
 }
 
 impl CollectionFolderError {
@@ -113,6 +124,16 @@ pub fn create(root: &Path, name: &str) -> Result<()> {
 
 /// [`create`] in the format Bruno's advanced options chose.
 pub fn create_with_format(root: &Path, name: &str, format: CollectionFileFormat) -> Result<()> {
+    // New collections are never created in the legacy format any
+    // more: `.bru` is a format this app migrates away from, and
+    // creating one would only queue a migration dialog (and a
+    // plaintext-secret backup risk) on first open.
+    if format == CollectionFileFormat::Bru {
+        return Err(CollectionFolderError::Unreadable {
+            path: root.display().to_string(),
+            why: "new collections are created as OpenCollection YAML; the legacy BRU format is only migrated, never created".to_owned(),
+        });
+    }
     if is_collection_folder(root) {
         return Ok(());
     }
@@ -155,7 +176,7 @@ pub fn create_with_format(root: &Path, name: &str, format: CollectionFileFormat)
     if !root.join(".gitignore").exists() {
         atomic_write(
             &root.join(".gitignore"),
-            "# Secrets\n.env*\n\n# Dependencies\nnode_modules\n\n# OS files\n.DS_Store\nThumbs.db",
+            "# Secrets\n.env*\n\n# Local app state and migration backups\n.nyawit/\n\n# Dependencies\nnode_modules\n\n# OS files\n.DS_Store\nThumbs.db",
         )?;
     }
     Ok(())
@@ -247,7 +268,9 @@ fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
     fn collect(
         dir: &Path,
         root: &Path,
+        root_canonical: &Path,
         ignore: &[String],
+        visited: &mut HashSet<PathBuf>,
         out: &mut Vec<(String, PathBuf)>,
     ) -> Result<()> {
         let mut entries: Vec<PathBuf> = fs::read_dir(dir)
@@ -269,8 +292,11 @@ fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
                 continue;
             }
             if path.is_dir() {
-                if !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
-                    collect(&path, root, ignore, out)?;
+                if !SKIP_DIRS.contains(&name.as_str())
+                    && !name.starts_with('.')
+                    && descendable(&path, root_canonical, visited)
+                {
+                    collect(&path, root, root_canonical, ignore, visited, out)?;
                 }
             } else if matches!(
                 path.extension().and_then(|ext| ext.to_str()),
@@ -282,7 +308,16 @@ fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
         Ok(())
     }
     let mut paths = Vec::new();
-    collect(root, root, &ignore_entries(root), &mut paths)?;
+    let root_canonical = canonical_root(root);
+    let mut visited = HashSet::from([root_canonical.clone()]);
+    collect(
+        root,
+        root,
+        &root_canonical,
+        &ignore_entries(root),
+        &mut visited,
+        &mut paths,
+    )?;
     // Reading thousands of small files one by one is mostly waiting on
     // the filesystem (on Windows, on the antivirus too): read them in
     // parallel, keeping walk order, skipping non-UTF-8 as before.
@@ -331,7 +366,14 @@ fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
 /// never destroy a file it did not load. Ignored paths (the
 /// marker's ignore list) are likewise left entirely alone.
 fn managed_yaml_files(root: &Path) -> BTreeSet<String> {
-    fn collect(dir: &Path, root: &Path, ignore: &[String], out: &mut BTreeSet<String>) {
+    fn collect(
+        dir: &Path,
+        root: &Path,
+        root_canonical: &Path,
+        ignore: &[String],
+        visited: &mut HashSet<PathBuf>,
+        out: &mut BTreeSet<String>,
+    ) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
@@ -347,8 +389,11 @@ fn managed_yaml_files(root: &Path) -> BTreeSet<String> {
                 continue;
             }
             if path.is_dir() {
-                if !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
-                    collect(&path, root, ignore, out);
+                if !SKIP_DIRS.contains(&name.as_str())
+                    && !name.starts_with('.')
+                    && descendable(&path, root_canonical, visited)
+                {
+                    collect(&path, root, root_canonical, ignore, visited, out);
                 }
             } else if matches!(
                 path.extension().and_then(|ext| ext.to_str()),
@@ -360,7 +405,16 @@ fn managed_yaml_files(root: &Path) -> BTreeSet<String> {
         }
     }
     let mut files = BTreeSet::new();
-    collect(root, root, &ignore_entries(root), &mut files);
+    let root_canonical = canonical_root(root);
+    let mut visited = HashSet::from([root_canonical.clone()]);
+    collect(
+        root,
+        root,
+        &root_canonical,
+        &ignore_entries(root),
+        &mut visited,
+        &mut files,
+    );
     files
 }
 
@@ -451,7 +505,14 @@ pub enum CollectionFileKind {
 /// order. Hidden/VCS directories and `environments/` are skipped, as
 /// they are for requests.
 pub fn scan_collection_files(root: &Path) -> Vec<CollectionFileEntry> {
-    fn collect(dir: &Path, root: &Path, ignore: &[String], out: &mut Vec<CollectionFileEntry>) {
+    fn collect(
+        dir: &Path,
+        root: &Path,
+        root_canonical: &Path,
+        ignore: &[String],
+        visited: &mut HashSet<PathBuf>,
+        out: &mut Vec<CollectionFileEntry>,
+    ) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
@@ -473,8 +534,9 @@ pub fn scan_collection_files(root: &Path) -> Vec<CollectionFileEntry> {
                 if !SKIP_DIRS.contains(&name.as_str())
                     && !name.starts_with('.')
                     && !(dir == root && name == "environments")
+                    && descendable(&path, root_canonical, visited)
                 {
-                    collect(&path, root, ignore, out);
+                    collect(&path, root, root_canonical, ignore, visited, out);
                 }
                 continue;
             }
@@ -505,7 +567,16 @@ pub fn scan_collection_files(root: &Path) -> Vec<CollectionFileEntry> {
         }
     }
     let mut out = Vec::new();
-    collect(root, root, &ignore_entries(root), &mut out);
+    let root_canonical = canonical_root(root);
+    let mut visited = HashSet::from([root_canonical.clone()]);
+    collect(
+        root,
+        root,
+        &root_canonical,
+        &ignore_entries(root),
+        &mut visited,
+        &mut out,
+    );
     out
 }
 
@@ -758,7 +829,13 @@ pub fn stable_id(seed: &str) -> String {
 /// The seed a folder's items derive their ids from: its path, as Bruno
 /// identity is where a file lives.
 fn root_seed(root: &Path) -> String {
-    root.to_string_lossy().replace('\\', "/")
+    let canonical = canonical_root(root);
+    let seed = canonical.to_string_lossy().replace('\\', "/");
+    // Windows filesystems are case-insensitive: `C:\Api` and
+    // `c:\api` are one folder and must mint one set of ids.
+    #[cfg(windows)]
+    let seed = seed.to_ascii_lowercase();
+    seed
 }
 
 /// The id the collection in folder `root` reads back with.
@@ -809,7 +886,7 @@ pub fn request_id(root: &Path, chain: &[String], name: &str, occurrence: usize) 
 /// before the names inside them, occurrence index for same-named
 /// siblings). Environments get the same treatment by name.
 fn rekey(root: &Path, imported: &mut ImportOutcome) {
-    let root_seed = root.to_string_lossy().replace('\\', "/");
+    let root_seed = root_seed(root);
     for collection in &mut imported.collections {
         collection.collection.id = stable_id(&format!("collection:{root_seed}"));
         let collection_id = collection.collection.id.clone();
@@ -879,7 +956,18 @@ pub fn read(root: &Path) -> Result<ImportOutcome> {
             root.to_path_buf(),
         ));
     }
+    if let Some(quarantine) = mixed_quarantine(root) {
+        return Err(quarantine);
+    }
     let files = scan_folder(root)?;
+    let mut extra_warnings = compatibility_warnings(root, &files);
+    if let BruFolderState::Incomplete { kept_bru_files } = bru_folder_state(root) {
+        extra_warnings.push(format!(
+            "migration incomplete: {} .bru file(s) could not be imported and stay on disk untouched ({})",
+            kept_bru_files.len(),
+            kept_bru_files.join(", ")
+        ));
+    }
     let has_requests = files.iter().any(|(path, _)| {
         ((path.ends_with(".yml") || path.ends_with(".yaml")) && path != OPENCOLLECTION_YML
             || path.ends_with(".bru"))
@@ -891,14 +979,18 @@ pub fn read(root: &Path) -> Result<ImportOutcome> {
     });
     if !has_requests {
         let mut outcome = empty_outcome(root, &files);
+        outcome.warnings.extend(extra_warnings);
         rekey(root, &mut outcome);
+        capture_baseline(root, None);
         return Ok(outcome);
     }
     let mut outcome = import_project(&files).map_err(|why| CollectionFolderError::Unreadable {
         path: root.display().to_string(),
         why,
     })?;
+    outcome.warnings.extend(extra_warnings);
     rekey(root, &mut outcome);
+    capture_baseline(root, None);
     Ok(outcome)
 }
 
@@ -950,6 +1042,9 @@ pub struct LazyLevel {
     /// Request id to the relative path of its source file in the
     /// collection folder (for example `04-auth/login.yml`).
     pub stub_paths: HashMap<String, String>,
+    /// Files this level skipped and why (oversized, escaping
+    /// symlink): reported, never silently dropped.
+    pub warnings: Vec<String>,
 }
 
 /// The search-index metadata of one request in a collection folder,
@@ -973,56 +1068,18 @@ pub struct RequestMeta {
     pub occurrence: usize,
 }
 
-/// Whether the folder at `root` is a legacy `.bru` collection: `.bru`
-/// request files and no `opencollection.yml`, the same detection the
-/// project importer uses. Only directory entries are listed (the walk
-/// stops at the first `.bru` request); no file is read.
-fn is_legacy_bru(root: &Path) -> bool {
-    fn walk(dir: &Path, root: &Path, ignore: &[String], is_root: bool) -> bool {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return false;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let relative = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            if is_ignored(ignore, &relative) {
-                continue;
-            }
-            if path.is_dir() {
-                if is_root && name == "environments" {
-                    continue;
-                }
-                if !SKIP_DIRS.contains(&name.as_str())
-                    && !name.starts_with('.')
-                    && walk(&path, root, ignore, false)
-                {
-                    return true;
-                }
-            } else if path.extension().and_then(|ext| ext.to_str()) == Some("bru")
-                && !matches!(name.as_str(), "collection.bru" | "folder.bru")
-            {
-                return true;
-            }
-        }
-        false
-    }
-    if root.join(OPENCOLLECTION_YML).is_file() {
-        return false;
-    }
-    walk(root, root, &ignore_entries(root), true)
-}
-
 /// Whether `root` is a legacy `.bru` collection folder (see
-/// [`is_legacy_bru`]). The app asks before opening one: `.bru` is not
+/// [`bru_folder_state`]). The app asks before opening one: `.bru` is not
 /// a format it opens any more, only one it migrates to YAML with the
 /// user's consent.
 pub fn is_legacy_bru_folder(root: &Path) -> bool {
-    is_legacy_bru(root)
+    // A mixed folder gates exactly like a legacy one in the CLI,
+    // MCP and the app's migration dialog: it must be resolved
+    // before anything reads or writes it as plain YAML.
+    matches!(
+        bru_folder_state(root),
+        BruFolderState::Legacy | BruFolderState::Mixed { .. }
+    )
 }
 
 /// What a legacy `.bru` folder holds, counted from directory entries
@@ -1039,6 +1096,9 @@ pub struct BruFolderInfo {
     pub request_files: usize,
     /// `.bru` files under `environments/`.
     pub environment_files: usize,
+    /// The folder also carries `opencollection.yml`: a mixed,
+    /// quarantined folder rather than a plain legacy one.
+    pub mixed: bool,
 }
 
 /// Counts the `.bru` files of the legacy folder at `root`, or `None`
@@ -1060,7 +1120,10 @@ pub fn legacy_bru_info(root: &Path) -> Option<BruFolderInfo> {
                 continue;
             }
             if path.is_dir() {
-                if !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
+                if !SKIP_DIRS.contains(&name.as_str())
+                    && !name.starts_with('.')
+                    && fs::symlink_metadata(&path).is_ok_and(|meta| !meta.file_type().is_symlink())
+                {
                     walk(&path, root, ignore, info);
                 }
             } else if path.extension().and_then(|ext| ext.to_str()) == Some("bru") {
@@ -1076,14 +1139,17 @@ pub fn legacy_bru_info(root: &Path) -> Option<BruFolderInfo> {
             }
         }
     }
-    if !is_legacy_bru(root) {
-        return None;
-    }
+    let mixed = match bru_folder_state(root) {
+        BruFolderState::Legacy => false,
+        BruFolderState::Mixed { .. } => true,
+        _ => return None,
+    };
     let mut info = BruFolderInfo {
         root: root.to_path_buf(),
         bru_files: 0,
         request_files: 0,
         environment_files: 0,
+        mixed,
     };
     walk(root, root, &ignore_entries(root), &mut info);
     Some(info)
@@ -1141,15 +1207,29 @@ pub struct BruMigrationReport {
     pub backup_path: Option<PathBuf>,
     /// Files copied into the backup folder.
     pub backup_files: usize,
+    /// Every `.bru` file was migrated; `false` when some stay on
+    /// disk (see `kept_bru_files`), recorded persistently in
+    /// `.nyawit/migration-status.json`.
+    pub complete: bool,
+    /// `.bru` files left on disk untouched because the importer
+    /// could not read them.
+    pub kept_bru_files: Vec<String>,
 }
 
 /// Migrates the legacy `.bru` folder at `root` to `OpenCollection`
-/// YAML in place: the whole collection is read, the YAML tree is
-/// written, the `.bru` files it replaces are removed, and the folder
-/// is read back to prove it now opens as YAML. `bruno.json` is left
-/// in place, as Bruno's own migration leaves it. Progress is reported
-/// per stage and per file. A folder that is not legacy `.bru` is a
-/// no-op report of zeroes.
+/// YAML in place, transactionally: the YAML tree is rendered into a
+/// staging folder under `.nyawit/`, verified by a full read-back,
+/// journaled, swapped in (marker last), the `.bru` files it
+/// replaces removed, and the folder read back in full and counted
+/// before the journal is dropped. A failure or cancel before the
+/// swap rolls the folder back byte-for-byte; a crash after it is
+/// resumed from the journal on the next migration call. `.bru`
+/// files the importer cannot read stay on disk, recorded in
+/// `.nyawit/migration-status.json`, and the report says the
+/// migration is incomplete. `bruno.json` is left in place, as
+/// Bruno's own migration leaves it. A folder that is not legacy
+/// `.bru` is a no-op report of zeroes; a mixed YAML+`.bru` folder
+/// without a journal is quarantined and refused.
 ///
 /// This changes the folder on disk: callers ask the user first and
 /// never run it on a folder the user refused to migrate.
@@ -1161,10 +1241,10 @@ pub fn migrate_legacy_bru(
     migrate_legacy_bru_cancellable(root, &never, progress)
 }
 
-/// Same as [`migrate_legacy_bru`], but honours `cancel` before reading and
-/// before writing any files to disk so cancelling never leaves a folder
-/// half-migrated.
-#[allow(clippy::too_many_lines)] // one cancellable migration pass, read then write
+/// Same as [`migrate_legacy_bru`], honouring `cancel` at every
+/// stage, including the write and removal phases: cancelling
+/// before the swap rolls back; cancelling during removal stops
+/// removing and leaves a journal the next call resumes from.
 pub fn migrate_legacy_bru_cancellable(
     root: &Path,
     cancel: &std::sync::atomic::AtomicBool,
@@ -1175,9 +1255,13 @@ pub fn migrate_legacy_bru_cancellable(
 
 /// Same as [`migrate_legacy_bru_cancellable`], with the user's backup
 /// choice: when `backup` is true the `.bru` files (and `bruno.json`)
-/// are copied to a timestamped backup folder inside `.nyawit/` before anything is
-/// written, and the report names that folder. A backup that cannot
-/// be made fails the migration before the folder is touched.
+/// are copied to a timestamped backup folder inside `.nyawit/`
+/// before anything is written — `.gitignore` is made to cover
+/// `.nyawit/` first and the backup is owner-private, so the
+/// plaintext copy can never ride an add-everything commit. A
+/// backup that cannot be made fails the migration before the
+/// folder is touched.
+#[allow(clippy::too_many_lines)]
 pub fn migrate_legacy_bru_with_backup(
     root: &Path,
     backup: bool,
@@ -1191,19 +1275,82 @@ pub fn migrate_legacy_bru_with_backup(
     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
         return Err(cancelled());
     }
-    let Some(info) = legacy_bru_info(root) else {
-        return Ok(BruMigrationReport {
-            requests: 0,
-            folders: 0,
-            environments: 0,
-            yaml_files: 0,
-            bru_files_removed: 0,
-            environments_read: Vec::new(),
-            warnings: Vec::new(),
-            backup_path: None,
-            backup_files: 0,
-        });
-    };
+    // A journal from a crashed/cancelled migration resumes first,
+    // whatever state the folder is in now.
+    if root.join(MIGRATION_JOURNAL).is_file() {
+        let mut on_file = |relative: &str, is_removal: bool| {
+            progress(BruMigrationProgress {
+                stage: if is_removal {
+                    BruMigrationStage::RemovingBru
+                } else {
+                    BruMigrationStage::WritingYaml
+                },
+                done: 0,
+                total: 0,
+                current: relative.to_owned(),
+            });
+        };
+        if let Some(outcome) = resume_migration_journal(root, cancel, Some(&mut on_file))? {
+            let read_back = read(root)?;
+            let imported = read_back.collections.first();
+            return Ok(BruMigrationReport {
+                requests: imported.map_or(0, |c| c.all_requests().len()),
+                folders: imported.map_or(0, |c| c.all_groups().len()),
+                environments: read_back.environments.len(),
+                yaml_files: outcome.written,
+                bru_files_removed: outcome.removed,
+                environments_read: read_back.environments,
+                warnings: outcome.warnings,
+                backup_path: None,
+                backup_files: 0,
+                complete: outcome.kept_bru_files.is_empty(),
+                kept_bru_files: outcome.kept_bru_files,
+            });
+        }
+        // The journal rolled a staged-but-unswapped migration back;
+        // fall through and migrate fresh.
+    }
+    match bru_folder_state(root) {
+        BruFolderState::Yaml => {
+            return Ok(BruMigrationReport {
+                requests: 0,
+                folders: 0,
+                environments: 0,
+                yaml_files: 0,
+                bru_files_removed: 0,
+                environments_read: Vec::new(),
+                warnings: Vec::new(),
+                backup_path: None,
+                backup_files: 0,
+                complete: true,
+                kept_bru_files: Vec::new(),
+            });
+        }
+        BruFolderState::Incomplete { kept_bru_files } => {
+            return Ok(BruMigrationReport {
+                requests: 0,
+                folders: 0,
+                environments: 0,
+                yaml_files: 0,
+                bru_files_removed: 0,
+                environments_read: Vec::new(),
+                warnings: vec![format!(
+                    "migration incomplete: {} .bru file(s) stay on disk untouched ({})",
+                    kept_bru_files.len(),
+                    kept_bru_files.join(", ")
+                )],
+                backup_path: None,
+                backup_files: 0,
+                complete: false,
+                kept_bru_files,
+            });
+        }
+        BruFolderState::Mixed { .. } => {
+            return Err(mixed_quarantine(root).expect("mixed state quarantines"));
+        }
+        BruFolderState::Legacy => {}
+    }
+    let info = legacy_bru_info(root).expect("legacy state has info");
     progress(BruMigrationProgress {
         stage: BruMigrationStage::Scanning,
         done: info.bru_files,
@@ -1217,10 +1364,7 @@ pub fn migrate_legacy_bru_with_backup(
     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
         return Err(cancelled());
     }
-    // Files that failed to import are not in the tree the write
-    // produces; the managed-set rule keeps them on disk, and the
-    // warnings ride the report so the caller can say so.
-    let warnings = outcome.warnings.clone();
+    let mut warnings = outcome.warnings.clone();
     let imported = outcome.collections.into_iter().next().ok_or_else(|| {
         CollectionFolderError::Unreadable {
             path: root.display().to_string(),
@@ -1244,12 +1388,32 @@ pub fn migrate_legacy_bru_with_backup(
     } else {
         (None, 0)
     };
-    // The YAML tree the write produces: the marker, one `folder.yml`
-    // per group, one file per request and per environment.
-    let yaml_total = 1 + groups.len() + requests.len() + outcome.environments.len();
+    let tree = render_tree(
+        root,
+        &imported.collection,
+        &groups,
+        &requests,
+        Some(&outcome.environments),
+        ExportOptions {
+            include_secrets: true,
+        },
+    )?;
+    let secret_files = secret_files_in_tree(
+        &tree,
+        ExportOptions {
+            include_secrets: true,
+        },
+    );
+    if !secret_files.is_empty() {
+        warnings.push(format!(
+            "literal auth secrets are stored in plaintext in {} — do not commit or push them; use {{{{variables}}}} with secret environment values instead",
+            secret_files.join(", ")
+        ));
+    }
+    let yaml_total = tree.len();
     let mut written = 0usize;
     let mut removed = 0usize;
-    {
+    let outcome_replace = {
         let mut on_file = |relative: &str, is_removal: bool| {
             if is_removal {
                 removed += 1;
@@ -1269,59 +1433,587 @@ pub fn migrate_legacy_bru_with_backup(
                 });
             }
         };
-        write_scoped_inner(
+        transactional_bru_replace_expected(
             root,
-            &imported.collection,
-            &groups,
-            &requests,
-            Some(&outcome.environments),
-            ExportOptions {
-                include_secrets: true,
-            },
-            None,
-            &BTreeSet::new(),
+            &tree,
+            cancel,
             Some(&mut on_file),
-        )?;
-    }
-    let shallow = read_shallow(root)?;
-    if shallow.legacy_bru {
-        return Err(CollectionFolderError::Unreadable {
-            path: root.display().to_string(),
-            why: "the folder still reads as legacy .bru after migration".to_owned(),
-        });
-    }
+            Some((requests.len(), groups.len(), outcome.environments.len())),
+        )?
+    };
+    warnings.extend(outcome_replace.warnings.clone());
     progress(BruMigrationProgress {
         stage: BruMigrationStage::Verifying,
         done: requests.len(),
         total: requests.len(),
         current: String::new(),
     });
+    capture_baseline(root, None);
     Ok(BruMigrationReport {
         requests: requests.len(),
         folders: groups.len(),
         environments: outcome.environments.len(),
-        yaml_files: written,
-        bru_files_removed: removed,
+        yaml_files: outcome_replace.written,
+        bru_files_removed: outcome_replace.removed,
         environments_read: outcome.environments,
         warnings,
         backup_path,
         backup_files,
+        complete: outcome_replace.kept_bru_files.is_empty(),
+        kept_bru_files: outcome_replace.kept_bru_files,
     })
 }
 
+/// What one transactional `.bru` replacement did.
+struct BruReplaceOutcome {
+    written: usize,
+    removed: usize,
+    kept_bru_files: Vec<String>,
+    warnings: Vec<String>,
+}
+
+fn unique_suffix() -> String {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!(
+        "{}-{nanos}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
+}
+
+fn transactional_bru_replace(
+    root: &Path,
+    tree: &[(String, String)],
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: Option<&mut WriteProgress<'_>>,
+) -> Result<BruReplaceOutcome> {
+    transactional_bru_replace_expected(root, tree, cancel, progress, None)
+}
+
+/// The staging/journal/swap transaction behind migration and a
+/// legacy save. See [`migrate_legacy_bru`] for the contract.
+#[allow(clippy::too_many_lines)]
+fn transactional_bru_replace_expected(
+    root: &Path,
+    tree: &[(String, String)],
+    cancel: &std::sync::atomic::AtomicBool,
+    mut progress: Option<&mut WriteProgress<'_>>,
+    expected: Option<(usize, usize, usize)>,
+) -> Result<BruReplaceOutcome> {
+    let cancelled = || CollectionFolderError::Unreadable {
+        path: root.display().to_string(),
+        why: "migration cancelled; the folder was rolled back".to_owned(),
+    };
+    if let Some(outcome) = resume_migration_journal(root, cancel, progress.as_deref_mut())? {
+        return Ok(outcome);
+    }
+    ensure_gitignore_entries(root, &[".nyawit/", ".env*"])?;
+    let tree_has_envs = tree
+        .iter()
+        .any(|(path, _)| path.starts_with("environments/"));
+    let mut removable: Vec<String> = Vec::new();
+    let mut kept: Vec<String> = Vec::new();
+    for relative in bru_files_relative(root) {
+        let is_env = relative.starts_with("environments/");
+        // A file the importer could not read is never deleted;
+        // environment files only go when the tree carries their
+        // YAML replacements.
+        if (is_env && !tree_has_envs) || !is_managed_file(&root.join(&relative), &relative) {
+            kept.push(relative);
+        } else {
+            removable.push(relative);
+        }
+    }
+    let suffix = unique_suffix();
+    let staging_rel = format!(".nyawit/migration-staging-{suffix}");
+    let rollback_rel = format!(".nyawit/migration-rollback-{suffix}");
+    let staging = root.join(&staging_rel);
+    let rollback_dir = root.join(&rollback_rel);
+    let cleanup = |root: &Path| {
+        let _ = fs::remove_dir_all(root.join(&staging_rel));
+        let _ = fs::remove_dir_all(root.join(&rollback_rel));
+        let _ = fs::remove_file(root.join(MIGRATION_JOURNAL));
+    };
+    // Stage and verify the whole tree before touching the folder.
+    let stage = (|| -> Result<()> {
+        fs::create_dir_all(&staging)
+            .map_err(|e| CollectionFolderError::io("create", &staging, e))?;
+        make_private(&root.join(".nyawit"), true);
+        make_private(&staging, true);
+        for (relative, text) in tree {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(cancelled());
+            }
+            let path = staging.join(relative);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| CollectionFolderError::io("create", parent, e))?;
+            }
+            atomic_write(&path, text)?;
+        }
+        // Full read-back of the staged tree: it must open as YAML
+        // and hold the counts the caller expects.
+        let staged = read(&staging)?;
+        if let Some((want_requests, want_groups, want_envs)) = expected {
+            let imported = staged.collections.first();
+            let got = (
+                imported.map_or(0, |c| c.all_requests().len()),
+                imported.map_or(0, |c| c.all_groups().len()),
+                staged.environments.len(),
+            );
+            if got != (want_requests, want_groups, want_envs) {
+                return Err(CollectionFolderError::Unreadable {
+                    path: root.display().to_string(),
+                    why: format!(
+                        "staged migration holds {} requests, {} folders, {} environments; expected {want_requests}, {want_groups}, {want_envs} — nothing was changed",
+                        got.0, got.1, got.2
+                    ),
+                });
+            }
+        }
+        Ok(())
+    })();
+    if let Err(e) = stage {
+        cleanup(root);
+        return Err(e);
+    }
+    // Rollback copies: every file the swap overwrites and every
+    // `.bru` file it removes, so any later failure restores the
+    // folder byte-for-byte.
+    let existed: BTreeMap<String, bool> = tree
+        .iter()
+        .map(|(relative, _)| (relative.clone(), root.join(relative).is_file()))
+        .collect();
+    let journal = |state: &str| {
+        serde_json::json!({
+            "version": 1,
+            "state": state,
+            "staging": staging_rel,
+            "rollback": rollback_rel,
+            "tree": tree.iter().map(|(relative, text)| serde_json::json!({
+                "path": relative,
+                "hash": content_hash(text.as_bytes()),
+                "existed": existed[relative],
+            })).collect::<Vec<_>>(),
+            "bru": removable,
+            "kept": kept,
+            "expected": expected.map(|(r, g, e)| serde_json::json!([r, g, e])),
+        })
+        .to_string()
+    };
+    let prepare = (|| -> Result<()> {
+        fs::create_dir_all(&rollback_dir)
+            .map_err(|e| CollectionFolderError::io("create", &rollback_dir, e))?;
+        make_private(&rollback_dir, true);
+        for (relative, _) in tree {
+            if existed[relative] {
+                let to = rollback_dir.join("tree").join(relative);
+                if let Some(parent) = to.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| CollectionFolderError::io("create", parent, e))?;
+                }
+                let bytes = fs::read(root.join(relative))
+                    .map_err(|e| CollectionFolderError::io("read", &root.join(relative), e))?;
+                atomic_write_bytes(&to, &bytes)?;
+                make_private(&to, false);
+            }
+        }
+        for relative in &removable {
+            let from = root.join(relative);
+            let inside = fs::canonicalize(&from)
+                .is_ok_and(|canonical| canonical.starts_with(canonical_root(root)));
+            if !inside {
+                return Err(CollectionFolderError::Unreadable {
+                    path: from.display().to_string(),
+                    why: "a .bru symlink points outside the collection; refusing to migrate through it"
+                        .to_owned(),
+                });
+            }
+            let to = rollback_dir.join("bru").join(relative);
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| CollectionFolderError::io("create", parent, e))?;
+            }
+            let bytes = fs::read(&from).map_err(|e| CollectionFolderError::io("read", &from, e))?;
+            atomic_write_bytes(&to, &bytes)?;
+            make_private(&to, false);
+        }
+        let journal_path = root.join(MIGRATION_JOURNAL);
+        atomic_write(&journal_path, &journal("staged"))?;
+        make_private(&journal_path, false);
+        Ok(())
+    })();
+    if let Err(e) = prepare {
+        cleanup(root);
+        return Err(e);
+    }
+    let rollback_swap = |root: &Path| {
+        for (relative, _) in tree {
+            let path = root.join(relative);
+            if existed[relative] {
+                if let Ok(bytes) = fs::read(rollback_dir.join("tree").join(relative)) {
+                    let _ = atomic_write_bytes(&path, &bytes);
+                }
+            } else {
+                let _ = fs::remove_file(&path);
+                prune_empty_dirs(
+                    path.parent()
+                        .map_or_else(|| root.to_path_buf(), Path::to_path_buf),
+                    root,
+                    None,
+                );
+            }
+        }
+        for relative in &removable {
+            let path = root.join(relative);
+            if !path.exists()
+                && let Ok(bytes) = fs::read(rollback_dir.join("bru").join(relative))
+            {
+                if let Some(parent) = path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let _ = atomic_write_bytes(&path, &bytes);
+            }
+        }
+    };
+    // Swap: every YAML file, the marker last, so the folder reads
+    // as legacy until the tree is whole. Cancel/error rolls back.
+    let mut ordered: Vec<&(String, String)> = tree.iter().collect();
+    ordered.sort_by_key(|(relative, _)| relative == OPENCOLLECTION_YML);
+    let mut written = 0usize;
+    let swap = (|| -> Result<()> {
+        for (relative, text) in &ordered {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(cancelled());
+            }
+            let path = root.join(relative);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| CollectionFolderError::io("create", parent, e))?;
+            }
+            atomic_write(&path, text)?;
+            written += 1;
+            if let Some(progress) = progress.as_deref_mut() {
+                progress(relative, false);
+            }
+        }
+        atomic_write(&root.join(MIGRATION_JOURNAL), &journal("swapped"))?;
+        Ok(())
+    })();
+    if let Err(e) = swap {
+        rollback_swap(root);
+        cleanup(root);
+        return Err(e);
+    }
+    // Remove the replaced `.bru` files. A cancel here stops
+    // removing and leaves the journal: the next migration call
+    // resumes exactly here instead of finding a mixed folder.
+    let mut removed = 0usize;
+    for relative in &removable {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            let _ = atomic_write(&root.join(MIGRATION_JOURNAL), &journal("removing"));
+            return Err(CollectionFolderError::Unreadable {
+                path: root.display().to_string(),
+                why: "migration cancelled during .bru removal; run migration again to resume from the journal"
+                    .to_owned(),
+            });
+        }
+        let path = root.join(relative);
+        match fs::remove_file(&path) {
+            Ok(()) => {
+                removed += 1;
+                if let Some(progress) = progress.as_deref_mut() {
+                    progress(relative, true);
+                }
+                prune_empty_dirs(
+                    path.parent()
+                        .map_or_else(|| root.to_path_buf(), Path::to_path_buf),
+                    root,
+                    None,
+                );
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                let _ = atomic_write(&root.join(MIGRATION_JOURNAL), &journal("removing"));
+                return Err(CollectionFolderError::io("remove", &path, e));
+            }
+        }
+    }
+    // Full read-back and count check before the journal drops: a
+    // mismatch rolls everything back, `.bru` files included.
+    let verify = (|| -> Result<()> {
+        // Kept files are recorded first, so the read-back does not
+        // quarantine the folder for the files we chose to keep.
+        write_migration_status(root, &kept)?;
+        let read_back = read(root)?;
+        if let Some((want_requests, want_groups, want_envs)) = expected {
+            let imported = read_back.collections.first();
+            let got = (
+                imported.map_or(0, |c| c.all_requests().len()),
+                imported.map_or(0, |c| c.all_groups().len()),
+                read_back.environments.len(),
+            );
+            if got != (want_requests, want_groups, want_envs) {
+                return Err(CollectionFolderError::Unreadable {
+                    path: root.display().to_string(),
+                    why: format!(
+                        "migrated folder holds {} requests, {} folders, {} environments; expected {want_requests}, {want_groups}, {want_envs} — rolled back",
+                        got.0, got.1, got.2
+                    ),
+                });
+            }
+        }
+        Ok(())
+    })();
+    if let Err(e) = verify {
+        rollback_swap(root);
+        let _ = fs::remove_file(root.join(MIGRATION_STATUS));
+        cleanup(root);
+        return Err(e);
+    }
+    cleanup(root);
+    let warnings = if kept.is_empty() {
+        Vec::new()
+    } else {
+        vec![format!(
+            "migration incomplete: {} .bru file(s) could not be imported and stay on disk untouched ({})",
+            kept.len(),
+            kept.join(", ")
+        )]
+    };
+    Ok(BruReplaceOutcome {
+        written,
+        removed,
+        kept_bru_files: kept,
+        warnings,
+    })
+}
+
+/// Records (or clears, when `kept` is empty) the persistent
+/// incomplete-migration status.
+fn write_migration_status(root: &Path, kept: &[String]) -> Result<()> {
+    let path = root.join(MIGRATION_STATUS);
+    if kept.is_empty() {
+        let _ = fs::remove_file(&path);
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| CollectionFolderError::io("create", parent, e))?;
+        make_private(parent, true);
+    }
+    let text = serde_json::json!({
+        "complete": false,
+        "kept_bru_files": kept,
+    })
+    .to_string();
+    atomic_write(&path, &text)?;
+    make_private(&path, false);
+    Ok(())
+}
+
+/// Resumes or rolls back a journaled migration. `Ok(Some(outcome))`
+/// when a swapped migration was finished; `Ok(None)` when there is
+/// no journal, or a staged one was rolled back and the caller
+/// should migrate fresh.
+fn resume_migration_journal(
+    root: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+    mut progress: Option<&mut WriteProgress<'_>>,
+) -> Result<Option<BruReplaceOutcome>> {
+    let journal_path = root.join(MIGRATION_JOURNAL);
+    let Ok(text) = fs::read_to_string(&journal_path) else {
+        return Ok(None);
+    };
+    let Ok(doc) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Err(CollectionFolderError::Unreadable {
+            path: journal_path.display().to_string(),
+            why: "the migration journal does not parse; resolve the folder by hand".to_owned(),
+        });
+    };
+    let staging_rel = doc
+        .get("staging")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_owned();
+    let rollback_rel = doc
+        .get("rollback")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_owned();
+    // Journal paths must stay inside `.nyawit/`: a planted journal
+    // must not aim the resume at arbitrary files.
+    for rel in [&staging_rel, &rollback_rel] {
+        if !rel.starts_with(".nyawit/migration-") || rel.contains("..") {
+            return Err(CollectionFolderError::Unreadable {
+                path: journal_path.display().to_string(),
+                why: "the migration journal points outside .nyawit; refusing to resume it"
+                    .to_owned(),
+            });
+        }
+    }
+    let staging = root.join(&staging_rel);
+    let rollback_dir = root.join(&rollback_rel);
+    let tree_entries: Vec<(String, String, bool)> = doc
+        .get("tree")
+        .and_then(|v| v.as_array())
+        .map_or_else(Vec::new, |list| {
+            list.iter()
+                .filter_map(|entry| {
+                    Some((
+                        entry.get("path")?.as_str()?.to_owned(),
+                        entry.get("hash")?.as_str()?.to_owned(),
+                        entry.get("existed")?.as_bool()?,
+                    ))
+                })
+                .collect()
+        });
+    let bru: Vec<String> =
+        doc.get("bru")
+            .and_then(|v| v.as_array())
+            .map_or_else(Vec::new, |list| {
+                list.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            });
+    let kept: Vec<String> =
+        doc.get("kept")
+            .and_then(|v| v.as_array())
+            .map_or_else(Vec::new, |list| {
+                list.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            });
+    let state = doc.get("state").and_then(|v| v.as_str()).unwrap_or("");
+    let cleanup = |root: &Path| {
+        let _ = fs::remove_dir_all(&staging);
+        let _ = fs::remove_dir_all(&rollback_dir);
+        let _ = fs::remove_file(root.join(MIGRATION_JOURNAL));
+    };
+    if state == "staged" {
+        // The swap never finished: restore overwritten files,
+        // remove created ones, drop the journal, migrate fresh.
+        for (relative, _, existed) in &tree_entries {
+            let path = root.join(relative);
+            if *existed {
+                if let Ok(bytes) = fs::read(rollback_dir.join("tree").join(relative)) {
+                    let _ = atomic_write_bytes(&path, &bytes);
+                }
+            } else if fs::read(&path).is_ok_and(|bytes| {
+                content_hash(&bytes) == tree_entries_hash(&tree_entries, relative)
+            }) {
+                let _ = fs::remove_file(&path);
+            }
+        }
+        cleanup(root);
+        return Ok(None);
+    }
+    // Swapped/removing: rewrite any tree file that does not match
+    // its journal hash from staging, remove the remaining `.bru`
+    // files, verify, and finish.
+    let mut written = 0usize;
+    for (relative, hash, _) in &tree_entries {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(CollectionFolderError::Unreadable {
+                path: root.display().to_string(),
+                why: "migration resume cancelled; the journal stays for the next attempt"
+                    .to_owned(),
+            });
+        }
+        let path = root.join(relative);
+        let current_ok = fs::read(&path).is_ok_and(|bytes| content_hash(&bytes) == *hash);
+        if !current_ok {
+            let bytes = fs::read(staging.join(relative))
+                .map_err(|e| CollectionFolderError::io("read", &staging.join(relative), e))?;
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| CollectionFolderError::io("create", parent, e))?;
+            }
+            atomic_write_bytes(&path, &bytes)?;
+            written += 1;
+            if let Some(progress) = progress.as_deref_mut() {
+                progress(relative, false);
+            }
+        }
+    }
+    let mut removed = 0usize;
+    for relative in &bru {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(CollectionFolderError::Unreadable {
+                path: root.display().to_string(),
+                why: "migration resume cancelled; the journal stays for the next attempt"
+                    .to_owned(),
+            });
+        }
+        match fs::remove_file(root.join(relative)) {
+            Ok(()) => {
+                removed += 1;
+                if let Some(progress) = progress.as_deref_mut() {
+                    progress(relative, true);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(CollectionFolderError::io("remove", &root.join(relative), e)),
+        }
+    }
+    write_migration_status(root, &kept)?;
+    read(root)?;
+    cleanup(root);
+    let warnings = if kept.is_empty() {
+        vec!["resumed and finished an interrupted .bru migration".to_owned()]
+    } else {
+        vec![format!(
+            "resumed an interrupted .bru migration; {} .bru file(s) stay on disk untouched ({})",
+            kept.len(),
+            kept.join(", ")
+        )]
+    };
+    Ok(Some(BruReplaceOutcome {
+        written,
+        removed,
+        kept_bru_files: kept,
+        warnings,
+    }))
+}
+
+fn tree_entries_hash(entries: &[(String, String, bool)], relative: &str) -> String {
+    entries
+        .iter()
+        .find(|(path, _, _)| path == relative)
+        .map_or_else(String::new, |(_, hash, _)| hash.clone())
+}
+
 /// Copies every `.bru` file under `root` (plus the root `bruno.json`)
-/// into a timestamped sibling folder, preserving relative paths, so
-/// the pre-migration folder can be restored by copying it back.
-/// Returns the backup folder and how many files it holds.
+/// into a timestamped backup folder inside `.nyawit/`, preserving
+/// relative paths. `.gitignore` covers `.nyawit/` before the first
+/// byte is copied and the backup is owner-private: it holds
+/// plaintext credentials and must never be committed. Returns the
+/// backup folder and how many files it holds.
 fn backup_bru_files(
     root: &Path,
     bru_total: usize,
     cancel: &std::sync::atomic::AtomicBool,
     progress: &mut dyn FnMut(BruMigrationProgress),
 ) -> Result<(PathBuf, usize)> {
-    let mut files: Vec<PathBuf> = Vec::new();
-    collect_bru_files(root, root, &mut files);
-    files.sort();
+    ensure_gitignore_entries(root, &[".nyawit/", ".env*"])?;
+    let files = bru_files_relative(root);
+    // A symlinked `.bru` file leaving the collection would copy a
+    // foreign file into the backup (and migration would later
+    // delete the link): refuse before copying anything.
+    for relative in &files {
+        let from = root.join(relative);
+        let inside = fs::canonicalize(&from)
+            .is_ok_and(|canonical| canonical.starts_with(canonical_root(root)));
+        if !inside {
+            return Err(CollectionFolderError::Unreadable {
+                path: from.display().to_string(),
+                why: "a .bru symlink points outside the collection; refusing to back up or migrate through it"
+                    .to_owned(),
+            });
+        }
+    }
     let marker = root.join(BRUNO_JSON);
     let total = files.len() + usize::from(marker.is_file());
     let dest = backup_destination(root);
@@ -1332,6 +2024,8 @@ fn backup_bru_files(
             source,
         };
     fs::create_dir_all(&dest).map_err(|e| io_err("create the backup folder", &dest, e))?;
+    make_private(&root.join(".nyawit"), true);
+    make_private(&dest, true);
     let mut copied = 0usize;
     let mut copy_one = |from: &Path, relative: &Path| -> Result<()> {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1344,8 +2038,11 @@ fn backup_bru_files(
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| io_err("create a backup subfolder", parent, e))?;
+            make_private(parent, true);
         }
-        fs::copy(from, &to).map_err(|e| io_err("back up", from, e))?;
+        let bytes = fs::read(from).map_err(|e| io_err("back up", from, e))?;
+        atomic_write_bytes(&to, &bytes)?;
+        make_private(&to, false);
         copied += 1;
         progress(BruMigrationProgress {
             stage: BruMigrationStage::BackingUp,
@@ -1359,9 +2056,8 @@ fn backup_bru_files(
         if marker.is_file() {
             copy_one(&marker, Path::new(BRUNO_JSON))?;
         }
-        for file in &files {
-            let relative = file.strip_prefix(root).unwrap_or(file);
-            copy_one(file, relative)?;
+        for relative in &files {
+            copy_one(&root.join(relative), Path::new(relative))?;
         }
         Ok(())
     })();
@@ -1373,33 +2069,10 @@ fn backup_bru_files(
     Ok((dest, copied))
 }
 
-fn collect_bru_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_dir() {
-            let name = entry.file_name();
-            if !SKIP_DIRS.iter().any(|skip| name == *skip) {
-                collect_bru_files(root, &path, out);
-            }
-        } else if kind.is_file()
-            && path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("bru"))
-        {
-            out.push(path);
-        }
-    }
-}
-
 /// `<root>/.nyawit/bru-backup-YYYYMMDD-HHMMSS`: inside the folder's
-/// own local-state directory, which scanning always skips, so the
-/// backup itself is never detected as a legacy collection. A numeric
+/// own local-state directory, which scanning always skips and
+/// `.gitignore` now always covers, so the backup itself is never
+/// detected as a legacy collection and never committed. A numeric
 /// suffix is added when that name is already taken.
 fn backup_destination(root: &Path) -> PathBuf {
     let stamp = backup_stamp();
@@ -1493,7 +2166,16 @@ struct ScannedGroup {
 struct DirScan {
     groups: Vec<ScannedGroup>,
     requests: Vec<ScannedRequest>,
+    /// Files skipped with a reason (oversized, escaping symlink):
+    /// a lazy listing reports these instead of hiding a request a
+    /// later save could delete as stale.
+    skipped: Vec<String>,
 }
+
+/// A request file past this size is not light-scanned for a stub:
+/// reading it whole to show a tree row would defeat lazy loading.
+/// It is reported as skipped, and a full [`read`] still loads it.
+const MAX_STUB_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Maps `items` in parallel when there are enough of them to pay for
 /// the threads, preserving input order: reading and light-scanning a
@@ -1692,6 +2374,8 @@ fn scan_dir(root: &Path, chain: &[String], legacy_bru: bool, group_seqs: bool) -
         .collect();
     entries.sort();
     let ignore = ignore_entries(root);
+    let root_canonical = canonical_root(root);
+    let mut skipped: Vec<String> = Vec::new();
     let mut group_names: Vec<String> = Vec::new();
     let mut request_paths: Vec<PathBuf> = Vec::new();
     for (path, is_dir) in entries {
@@ -1711,7 +2395,37 @@ fn scan_dir(root: &Path, chain: &[String], legacy_bru: bool, group_seqs: bool) -
                 continue;
             }
             if !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
-                group_names.push(name);
+                // A symlinked folder that leaves the collection (or
+                // points back at an ancestor, a cycle) is not a
+                // group: following it would index — and a save
+                // could delete — files outside the folder.
+                let canonical = fs::canonicalize(&path).ok();
+                let escapes = canonical
+                    .as_ref()
+                    .is_none_or(|c| !c.starts_with(&root_canonical));
+                let cycle = canonical.as_ref().is_some_and(|c| {
+                    let mut ancestor = chain_dir(root, chain);
+                    loop {
+                        if canonical_root(&ancestor) == *c {
+                            break true;
+                        }
+                        if ancestor == root || !ancestor.pop() {
+                            break false;
+                        }
+                    }
+                });
+                if escapes || cycle {
+                    skipped.push(format!(
+                        "{relative}: symlinked folder {} is not followed",
+                        if cycle {
+                            "forms a cycle"
+                        } else {
+                            "leaves the collection"
+                        }
+                    ));
+                } else {
+                    group_names.push(name);
+                }
             }
         } else if is_request_file(&name, chain, legacy_bru) {
             request_paths.push(path);
@@ -1760,6 +2474,23 @@ fn scan_dir(root: &Path, chain: &[String], legacy_bru: bool, group_seqs: bool) -
         .collect();
 
     let scanned = parallel_scan(&request_paths, |path| {
+        if fs::metadata(path).is_ok_and(|meta| meta.len() > MAX_STUB_BYTES) {
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            let rel_path = if chain.is_empty() {
+                name
+            } else {
+                format!("{}/{name}", chain.join("/"))
+            };
+            return Some(Err(CollectionFolderError::Unreadable {
+                path: rel_path,
+                why: format!(
+                    "request file is larger than {} MiB; it loads on a full read, not in the lazy tree",
+                    MAX_STUB_BYTES / (1024 * 1024)
+                ),
+            }));
+        }
         let text = fs::read_to_string(path).ok()?;
         let name = path
             .file_name()
@@ -1769,7 +2500,44 @@ fn scan_dir(root: &Path, chain: &[String], legacy_bru: bool, group_seqs: bool) -
         } else {
             format!("{}/{name}", chain.join("/"))
         };
-        let stub = scan_stub_file(&text, legacy_bru);
+        let stub = scan_stub_file(&text, legacy_bru).or_else(|| {
+            // The light scan and the importer must agree on what a
+            // request is: a file the stub scan cannot classify but
+            // the real importer reads is a request, with the
+            // importer's own name/method/URL.
+            if legacy_bru {
+                let mut warnings = Vec::new();
+                let request =
+                    bru::request_of(&text, "", None, &bru::Defaults::default(), &mut warnings)?;
+                Some(StubFile {
+                    name: request.name,
+                    method: request.method,
+                    url: request.url,
+                    seq_key: request.sort_order,
+                    example_names: request.examples.iter().map(|e| e.name.clone()).collect(),
+                    tags: request.tags,
+                    path: PathBuf::new(),
+                    rel_path: String::new(),
+                })
+            } else {
+                let outcome = bruno::import_yaml(&text).ok()?;
+                let request = outcome
+                    .collections
+                    .into_iter()
+                    .flat_map(|c| c.requests)
+                    .next()?;
+                Some(StubFile {
+                    name: request.name,
+                    method: request.method,
+                    url: request.url,
+                    seq_key: (request.sort_order - 1).max(0),
+                    example_names: request.examples.iter().map(|e| e.name.clone()).collect(),
+                    tags: request.tags,
+                    path: PathBuf::new(),
+                    rel_path: String::new(),
+                })
+            }
+        });
         if stub.is_none() && !legacy_bru {
             // A YAML file the light scan cannot classify may be a
             // broken request: the full read refuses the whole folder
@@ -1791,7 +2559,16 @@ fn scan_dir(root: &Path, chain: &[String], legacy_bru: bool, group_seqs: bool) -
     });
     let mut stubs: Vec<StubFile> = Vec::new();
     for stub in scanned.into_iter().flatten() {
-        stubs.push(stub?);
+        match stub {
+            Ok(stub) => stubs.push(stub),
+            // An oversized file is reported and skipped; a broken
+            // YAML file still fails the level, as before, so a save
+            // cannot delete what the listing hid.
+            Err(CollectionFolderError::Unreadable { path, why }) if why.contains("larger than") => {
+                skipped.push(format!("{path}: {why}"));
+            }
+            Err(e) => return Err(e),
+        }
     }
     // The full importer's sibling order: YAML by `seq` then name (file
     // order breaking exact ties, as its stable sort does), `.bru` by
@@ -1822,7 +2599,11 @@ fn scan_dir(root: &Path, chain: &[String], legacy_bru: bool, group_seqs: bool) -
             }
         })
         .collect();
-    Ok(DirScan { groups, requests })
+    Ok(DirScan {
+        groups,
+        requests,
+        skipped,
+    })
 }
 
 /// A stub [`SavedRequest`] from a scanned file: identity, name, method,
@@ -1872,7 +2653,10 @@ fn shallow_outcome(root: &Path, legacy_bru: bool) -> ImportOutcome {
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
             if path.is_dir() {
-                if !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {
+                if !SKIP_DIRS.contains(&name.as_str())
+                    && !name.starts_with('.')
+                    && fs::symlink_metadata(&path).is_ok_and(|meta| !meta.file_type().is_symlink())
+                {
                     collect_envs(&path, &format!("{prefix}{name}/"), out);
                 }
             } else if matches!(
@@ -1940,7 +2724,10 @@ pub fn read_shallow(root: &Path) -> Result<ShallowRead> {
             root.to_path_buf(),
         ));
     }
-    let legacy_bru = is_legacy_bru(root);
+    if let Some(quarantine) = mixed_quarantine(root) {
+        return Err(quarantine);
+    }
+    let legacy_bru = bru_folder_state(root) == BruFolderState::Legacy;
     let mut outcome = shallow_outcome(root, legacy_bru);
     let collection_id = outcome.collections[0].collection.id.clone();
     let scan = scan_dir(root, &[], legacy_bru, true)?;
@@ -1960,6 +2747,14 @@ pub fn read_shallow(root: &Path) -> Result<ShallowRead> {
         .iter()
         .map(|request| stub_request(request, &collection_id, None))
         .collect();
+    outcome.warnings.extend(scan.skipped.clone());
+    if let BruFolderState::Incomplete { kept_bru_files } = bru_folder_state(root) {
+        outcome.warnings.push(format!(
+            "migration incomplete: {} .bru file(s) stay on disk untouched ({})",
+            kept_bru_files.len(),
+            kept_bru_files.join(", ")
+        ));
+    }
     outcome.collections[0].groups = scan
         .groups
         .into_iter()
@@ -1978,6 +2773,7 @@ pub fn read_shallow(root: &Path) -> Result<ShallowRead> {
             groups: Vec::new(),
         })
         .collect();
+    capture_baseline(root, Some(&BTreeSet::from([String::new()])));
     Ok(ShallowRead {
         outcome,
         unloaded_groups,
@@ -2009,8 +2805,12 @@ pub fn read_level(
             ),
         });
     }
-    let legacy_bru = is_legacy_bru(root);
+    if let Some(quarantine) = mixed_quarantine(root) {
+        return Err(quarantine);
+    }
+    let legacy_bru = bru_folder_state(root) == BruFolderState::Legacy;
     let scan = scan_dir(root, chain, legacy_bru, true)?;
+    let warnings = scan.skipped.clone();
     let unloaded_groups: Vec<String> = scan.groups.iter().map(|group| group.id.clone()).collect();
     let stub_requests: Vec<String> = scan
         .requests
@@ -2043,12 +2843,14 @@ pub fn read_level(
         .iter()
         .map(|request| stub_request(request, collection_id, parent_group_id))
         .collect();
+    capture_baseline(root, Some(&BTreeSet::from([chain.join("/")])));
     Ok(LazyLevel {
         groups,
         requests,
         unloaded_groups,
         stub_requests,
         stub_paths,
+        warnings,
     })
 }
 
@@ -2070,7 +2872,10 @@ pub fn read_request_full(
     if !valid_chain(chain) {
         return Ok(None);
     }
-    let legacy_bru = is_legacy_bru(root);
+    if mixed_quarantine(root).is_some() {
+        return Ok(None);
+    }
+    let legacy_bru = bru_folder_state(root) == BruFolderState::Legacy;
     let Ok(scan) = scan_dir(root, chain, legacy_bru, false) else {
         return Ok(None);
     };
@@ -2137,11 +2942,31 @@ pub fn read_request_full(
 /// [`read`] and [`read_request_full`] use, so an index hit loads
 /// directly. An unreadable folder (no marker, missing, not a
 /// directory) indexes as empty; an unreadable subfolder is skipped.
+/// [`index_metadata`] with what the index skipped and why:
+/// oversized or unreadable request files are named, so a search
+/// that cannot see a request says so instead of silently missing it.
+#[derive(Debug, Clone, Default)]
+pub struct IndexReport {
+    pub metas: Vec<RequestMeta>,
+    pub skipped: Vec<String>,
+}
+
 pub fn index_metadata(root: &Path) -> Vec<RequestMeta> {
-    fn walk(root: &Path, chain: &[String], legacy_bru: bool, out: &mut Vec<RequestMeta>) {
+    index_metadata_reported(root).metas
+}
+
+pub fn index_metadata_reported(root: &Path) -> IndexReport {
+    fn walk(
+        root: &Path,
+        chain: &[String],
+        legacy_bru: bool,
+        out: &mut Vec<RequestMeta>,
+        skipped: &mut Vec<String>,
+    ) {
         let Ok(scan) = scan_dir(root, chain, legacy_bru, false) else {
             return;
         };
+        skipped.extend(scan.skipped.iter().cloned());
         for request in &scan.requests {
             out.push(RequestMeta {
                 id: request.id.clone(),
@@ -2155,16 +2980,20 @@ pub fn index_metadata(root: &Path) -> Vec<RequestMeta> {
         for group in &scan.groups {
             let mut child = chain.to_vec();
             child.push(group.name.clone());
-            walk(root, &child, legacy_bru, out);
+            walk(root, &child, legacy_bru, out, skipped);
         }
     }
-    if !is_collection_folder(root) {
-        return Vec::new();
+    if !is_collection_folder(root) || mixed_quarantine(root).is_some() {
+        return IndexReport::default();
     }
-    let legacy_bru = is_legacy_bru(root);
+    let legacy_bru = bru_folder_state(root) == BruFolderState::Legacy;
     let mut out = Vec::new();
-    walk(root, &[], legacy_bru, &mut out);
-    out
+    let mut skipped = Vec::new();
+    walk(root, &[], legacy_bru, &mut out, &mut skipped);
+    IndexReport {
+        metas: out,
+        skipped,
+    }
 }
 
 /// The light metadata scan of one request file's text: name, method,
@@ -2781,14 +3610,22 @@ fn flow_example_names(rest: &str) -> Option<Vec<String>> {
 /// with `None` so it can never delete environment files it does not
 /// own).
 ///
-/// The tree carries `opencollection.yml`, so a legacy `.bru` folder is
-/// migrated to YAML by this write (its `.bru` files are removed as
-/// stale). Secrets follow the normal
-/// export rule: credential values are blanked unless
-/// `options.include_secrets` — a folder meant to be committed must not
-/// leak them, so callers writing to a shared folder keep the default.
-/// Environment secret values are the exception: they never enter the
-/// folder at all, whatever the options say.
+/// A legacy `.bru` folder is migrated by this write through the
+/// same staging/journal transaction as [`migrate_legacy_bru`], never
+/// file-by-file. A mixed YAML+`.bru` folder is quarantined and the
+/// write refuses. When this process has read the folder before, the
+/// save checks the baseline hashes from that read: a file changed
+/// on disk since is a [`CollectionFolderError::Conflict`] and
+/// nothing is written; a file that appeared since the read is
+/// foreign and preserved, never deleted as stale.
+///
+/// Secrets follow the normal export rule: credential values are
+/// blanked unless `options.include_secrets` — a folder meant to be
+/// committed must not leak them, so callers writing to a shared
+/// folder keep the default. Environment secret values are the
+/// exception: they never enter the folder at all, whatever the
+/// options say. [`write_report`] names the files a write put
+/// literal auth secrets into, for the commit/push warning.
 pub fn write(
     root: &Path,
     collection: &Collection,
@@ -2797,7 +3634,20 @@ pub fn write(
     environments: Option<&[AppEnvironment]>,
     options: ExportOptions,
 ) -> Result<usize> {
-    write_scoped(
+    Ok(write_report(root, collection, groups, requests, environments, options)?.changed)
+}
+
+/// [`write`] with the full [`WriteReport`]: preserved foreign files
+/// and files now holding literal auth secrets included.
+pub fn write_report(
+    root: &Path,
+    collection: &Collection,
+    groups: &[Group],
+    requests: &[SavedRequest],
+    environments: Option<&[AppEnvironment]>,
+    options: ExportOptions,
+) -> Result<WriteReport> {
+    write_scoped_report(
         root,
         collection,
         groups,
@@ -2844,6 +3694,31 @@ pub fn write_scoped(
     loaded_dirs: Option<&BTreeSet<String>>,
     preserve_paths: &BTreeSet<String>,
 ) -> Result<usize> {
+    Ok(write_scoped_report(
+        root,
+        collection,
+        groups,
+        requests,
+        environments,
+        options,
+        loaded_dirs,
+        preserve_paths,
+    )?
+    .changed)
+}
+
+/// [`write_scoped`] with the full [`WriteReport`].
+#[allow(clippy::too_many_arguments)]
+pub fn write_scoped_report(
+    root: &Path,
+    collection: &Collection,
+    groups: &[Group],
+    requests: &[SavedRequest],
+    environments: Option<&[AppEnvironment]>,
+    options: ExportOptions,
+    loaded_dirs: Option<&BTreeSet<String>>,
+    preserve_paths: &BTreeSet<String>,
+) -> Result<WriteReport> {
     write_scoped_inner(
         root,
         collection,
@@ -2860,42 +3735,31 @@ pub fn write_scoped(
 /// Per-file progress callback of [`write_scoped_inner`].
 type WriteProgress<'a> = dyn FnMut(&str, bool) + 'a;
 
-/// [`write_scoped`] with a per-file progress callback: `(relative
-/// path, removed)` for every tree file processed and every stale file
-/// removed, in the order they are handled. The `.bru` migration uses
-/// it so its loading dialog can show real counts, not a spinner.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn write_scoped_inner(
+/// The YAML tree a write puts in `root`: exporter output with
+/// environment secrets blanked, `extends` de-flattened back to the
+/// child's own variables, the marker's ignore extras and every
+/// file's unknown fields carried over from disk. A corrupt existing
+/// marker is refused, never regenerated over.
+fn render_tree(
     root: &Path,
     collection: &Collection,
     groups: &[Group],
     requests: &[SavedRequest],
     environments: Option<&[AppEnvironment]>,
     options: ExportOptions,
-    loaded_dirs: Option<&BTreeSet<String>>,
-    preserve_paths: &BTreeSet<String>,
-    mut progress: Option<&mut WriteProgress<'_>>,
-) -> Result<usize> {
-    if !root.is_dir() {
-        return Err(CollectionFolderError::NotCollectionFolder(
-            root.to_path_buf(),
-        ));
-    }
-    // Relative paths are compared with `/` separators and no trailing
-    // slash, whatever spelling the caller collected them in.
-    let normalize = |path: &String| path.replace('\\', "/").trim_end_matches('/').to_owned();
-    let loaded_dirs: Option<BTreeSet<String>> =
-        loaded_dirs.map(|dirs| dirs.iter().map(normalize).collect());
-    let preserve_paths: BTreeSet<String> = preserve_paths.iter().map(normalize).collect();
-    let in_scope = |relative: &str| match &loaded_dirs {
-        None => true,
-        Some(dirs) => {
-            relative == OPENCOLLECTION_YML
-                || (environments.is_some() && relative.starts_with("environments/"))
-                || dirs.contains(relative.rsplit_once('/').map_or("", |(parent, _)| parent))
+) -> Result<Vec<(String, String)>> {
+    let marker_path = root.join(OPENCOLLECTION_YML);
+    if marker_path.is_file() {
+        let text = fs::read_to_string(&marker_path)
+            .map_err(|e| CollectionFolderError::io("read", &marker_path, e))?;
+        if crate::yaml_from_str::<serde_json::Value>(&text).is_err() {
+            return Err(CollectionFolderError::Unreadable {
+                path: marker_path.display().to_string(),
+                why: "the marker does not parse; refusing to regenerate it over the broken file"
+                    .to_owned(),
+            });
         }
-    };
-
+    }
     let owned_requests: Vec<SavedRequest> = requests
         .iter()
         .filter(|request| request.collection_id == collection.id)
@@ -2911,7 +3775,7 @@ fn write_scoped_inner(
         .unwrap_or(&[])
         .iter()
         .map(|env| {
-            let mut env = env.clone();
+            let mut env = deflattened_env(root, env, environments.unwrap_or(&[]));
             let secrets: Vec<String> = env
                 .variables
                 .iter()
@@ -2936,26 +3800,237 @@ fn write_scoped_inner(
             .collect()
     };
     // The regenerated marker must not drop Ignore entries beyond
-    // the defaults. Collection docs/tags now live in the model and
-    // are regenerated from it, so deleting them in the UI deletes
-    // them here too.
+    // the defaults, and no file may drop fields this build does not
+    // model. Collection docs/tags now live in the model and are
+    // regenerated from it, so deleting them in the UI deletes them
+    // here too.
     let tree: Vec<(String, String)> = tree
         .into_iter()
         .map(|(path, text)| {
-            if path == OPENCOLLECTION_YML {
-                (path, merge_marker_extras(root, &text))
+            let text = if path == OPENCOLLECTION_YML {
+                merge_marker_extras(root, &text)
             } else {
-                (path, text)
-            }
+                text
+            };
+            let text = match fs::read_to_string(root.join(&path)) {
+                Ok(existing) if existing != text => merge_unknown_fields(&path, &existing, &text),
+                _ => text,
+            };
+            (path, text)
         })
         .collect();
+    // Case-insensitive path collisions (`Auth/folder.yml` beside
+    // `auth/folder.yml`, a request slugging to `folder.yml`) would
+    // silently overwrite each other on Windows/macOS: refuse the
+    // whole write and name them.
+    let mut seen: HashMap<String, String> = HashMap::new();
+    let mut collisions: Vec<String> = Vec::new();
+    for (path, _) in &tree {
+        let key = path.to_ascii_lowercase();
+        if let Some(first) = seen.get(&key) {
+            if first != path {
+                collisions.push(format!("{first} / {path}"));
+            }
+        } else {
+            seen.insert(key, path.clone());
+        }
+        if path.starts_with("environments/") && path.ends_with("/folder.yml") {
+            collisions.push(format!("{path} (a group named \"environments\")"));
+        }
+    }
+    if !collisions.is_empty() {
+        return Err(CollectionFolderError::Unreadable {
+            path: root.display().to_string(),
+            why: format!(
+                "file names collide on a case-insensitive filesystem: {}",
+                collisions.join(", ")
+            ),
+        });
+    }
+    Ok(tree)
+}
+
+/// `env` reduced to its own variables when it `extends` a parent in
+/// `siblings`: boot flattens inheritance for runtime, and writing
+/// the flattened copy back would bake the parent's variables into
+/// the child and lose the link. A variable the parent also holds
+/// with the same value is inherited, unless the child's file on
+/// disk already declared it (an explicit override).
+fn deflattened_env(
+    root: &Path,
+    env: &AppEnvironment,
+    siblings: &[AppEnvironment],
+) -> AppEnvironment {
+    let Some(parent_name) = &env.extends else {
+        return env.clone();
+    };
+    let Some(parent) = siblings.iter().find(|s| &s.name == parent_name) else {
+        return env.clone();
+    };
+    // The child's own keys as its file on disk declares them.
+    let mut own_keys: BTreeSet<String> = BTreeSet::new();
+    if let Ok(entries) = fs::read_dir(root.join("environments")) {
+        for entry in entries.flatten() {
+            let Ok(text) = fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            let Ok(doc) = crate::yaml_from_str::<serde_json::Value>(&text) else {
+                continue;
+            };
+            if doc.get("name").and_then(|n| n.as_str()) != Some(env.name.as_str()) {
+                continue;
+            }
+            if let Some(vars) = doc.get("variables").and_then(|v| v.as_array()) {
+                for var in vars {
+                    if let Some(name) = var.get("name").and_then(|n| n.as_str()) {
+                        own_keys.insert(name.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    let mut out = env.clone();
+    out.variables.retain(|name, value| {
+        own_keys.contains(name)
+            || parent
+                .variables
+                .get(name)
+                .is_none_or(|parent_value| parent_value != value)
+    });
+    out.var_meta
+        .retain(|name, _| out.variables.contains_key(name));
+    out
+}
+
+/// [`write_scoped`] with a per-file progress callback: `(relative
+/// path, removed)` for every tree file processed and every stale file
+/// removed, in the order they are handled.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn write_scoped_inner(
+    root: &Path,
+    collection: &Collection,
+    groups: &[Group],
+    requests: &[SavedRequest],
+    environments: Option<&[AppEnvironment]>,
+    options: ExportOptions,
+    loaded_dirs: Option<&BTreeSet<String>>,
+    preserve_paths: &BTreeSet<String>,
+    mut progress: Option<&mut WriteProgress<'_>>,
+) -> Result<WriteReport> {
+    if !root.is_dir() {
+        return Err(CollectionFolderError::NotCollectionFolder(
+            root.to_path_buf(),
+        ));
+    }
+    if let Some(quarantine) = mixed_quarantine(root) {
+        return Err(quarantine);
+    }
+    // Relative paths are compared with `/` separators and no trailing
+    // slash, whatever spelling the caller collected them in.
+    let normalize = |path: &String| path.replace('\\', "/").trim_end_matches('/').to_owned();
+    let loaded_dirs: Option<BTreeSet<String>> =
+        loaded_dirs.map(|dirs| dirs.iter().map(normalize).collect());
+    let preserve_paths: BTreeSet<String> = preserve_paths.iter().map(normalize).collect();
+    let in_scope = |relative: &str| match &loaded_dirs {
+        None => true,
+        Some(dirs) => {
+            relative == OPENCOLLECTION_YML
+                || (environments.is_some() && relative.starts_with("environments/"))
+                || dirs.contains(relative.rsplit_once('/').map_or("", |(parent, _)| parent))
+        }
+    };
+
+    let tree = render_tree(root, collection, groups, requests, environments, options)?;
+
+    // A legacy folder migrates through the staging transaction,
+    // with the model being saved as the tree that lands. A scoped
+    // (lazy) write cannot prove the whole tree, so it refuses
+    // instead of half-migrating.
+    if bru_folder_state(root) == BruFolderState::Legacy {
+        if loaded_dirs.is_some() {
+            return Err(CollectionFolderError::Unreadable {
+                path: root.display().to_string(),
+                why: "a legacy .bru folder must be fully loaded and migrated before a scoped save"
+                    .to_owned(),
+            });
+        }
+        let never = std::sync::atomic::AtomicBool::new(false);
+        let outcome = transactional_bru_replace(root, &tree, &never, progress.as_deref_mut())?;
+        capture_baseline(root, None);
+        return Ok(WriteReport {
+            changed: outcome.written + outcome.removed,
+            preserved_foreign: outcome.kept_bru_files.clone(),
+            secret_files: secret_files_in_tree(&tree, options),
+            warnings: outcome.warnings,
+        });
+    }
+
     let new_set: BTreeSet<String> = tree.iter().map(|(path, _)| path.clone()).collect();
     let mut old_set = managed_yaml_files(root);
     if environments.is_none() {
         old_set.retain(|path| !path.starts_with("environments/"));
     }
-
     let ignore = ignore_entries(root);
+    let baseline = baseline_of(root);
+
+    // Baseline preflight: every file this write would overwrite or
+    // delete is checked against the hash from the last read. One
+    // conflict refuses the whole save — a partial save over an
+    // external edit is how work disappears.
+    let mut conflicts: Vec<String> = Vec::new();
+    let mut preserved_foreign: Vec<String> = Vec::new();
+    if let Some(baseline) = &baseline {
+        for (relative, text) in &tree {
+            if !in_scope(relative)
+                || preserve_paths.contains(relative)
+                || (relative != OPENCOLLECTION_YML && is_ignored(&ignore, relative))
+            {
+                continue;
+            }
+            let path = root.join(relative);
+            let Ok(current) = fs::read(&path) else {
+                continue;
+            };
+            if current == text.as_bytes() {
+                continue;
+            }
+            match baseline.get(relative) {
+                Some(hash) if *hash == content_hash(&current) => {}
+                _ => conflicts.push(relative.clone()),
+            }
+        }
+        for stale in old_set.difference(&new_set) {
+            if !in_scope(stale) || preserve_paths.contains(stale) {
+                continue;
+            }
+            match baseline.get(stale) {
+                None => preserved_foreign.push(stale.clone()),
+                Some(hash) => {
+                    let current = fs::read(root.join(stale)).unwrap_or_default();
+                    if content_hash(&current) != *hash {
+                        conflicts.push(stale.clone());
+                    }
+                }
+            }
+        }
+    }
+    if !conflicts.is_empty() {
+        conflicts.sort();
+        conflicts.dedup();
+        return Err(CollectionFolderError::Conflict {
+            path: root.display().to_string(),
+            files: conflicts,
+        });
+    }
+    // `.bru` files a migration kept stay kept: a plain save never
+    // deletes them as stale, even once they parse again.
+    for kept in kept_bru_files(root) {
+        if !preserved_foreign.contains(&kept) {
+            preserved_foreign.push(kept);
+        }
+    }
+    let preserved: BTreeSet<String> = preserved_foreign.iter().cloned().collect();
+
     let mut changed = 0;
     for (relative, text) in &tree {
         if !in_scope(relative)
@@ -2979,7 +4054,7 @@ fn write_scoped_inner(
         }
     }
     for stale in old_set.difference(&new_set) {
-        if !in_scope(stale) || preserve_paths.contains(stale) {
+        if !in_scope(stale) || preserve_paths.contains(stale) || preserved.contains(stale) {
             continue;
         }
         let path = root.join(stale);
@@ -2995,10 +4070,49 @@ fn write_scoped_inner(
             loaded_dirs.as_ref(),
         );
     }
-    // The tree always carries `opencollection.yml`, so the folder is
-    // marked in the current format even when it arrived as a legacy
-    // `bruno.json` + `.bru` folder; the old manifest is left in place.
-    Ok(changed)
+    // Re-baseline on what was just written, in scope only: foreign
+    // preserved files stay unbaselined, so the next save preserves
+    // them again instead of adopting and later deleting them.
+    if let Ok(mut map) = baselines().lock() {
+        let entry = map.entry(canonical_root(root)).or_default();
+        for (relative, text) in &tree {
+            if in_scope(relative) && !preserve_paths.contains(relative) {
+                entry.insert(relative.clone(), content_hash(text.as_bytes()));
+            }
+        }
+        for stale in old_set.difference(&new_set) {
+            if in_scope(stale) && !preserved.contains(stale) {
+                entry.remove(stale);
+            }
+        }
+    }
+    let secret_files = secret_files_in_tree(&tree, options);
+    let mut warnings = Vec::new();
+    if !secret_files.is_empty() {
+        warnings.push(format!(
+            "literal auth secrets are stored in plaintext in {} — do not commit or push them; use {{{{variables}}}} with secret environment values instead",
+            secret_files.join(", ")
+        ));
+        log::warn!("collection folder {}: {}", root.display(), warnings[0]);
+    }
+    Ok(WriteReport {
+        changed,
+        preserved_foreign,
+        secret_files,
+        warnings,
+    })
+}
+
+/// Tree files holding literal auth secrets, when the write kept
+/// secrets at all.
+fn secret_files_in_tree(tree: &[(String, String)], options: ExportOptions) -> Vec<String> {
+    if !options.include_secrets {
+        return Vec::new();
+    }
+    tree.iter()
+        .filter(|(_, text)| text_has_secret_literal(text))
+        .map(|(path, _)| path.clone())
+        .collect()
 }
 
 /// Carries the existing marker's extra `ignore` entries into the
@@ -3064,18 +4178,713 @@ fn prune_empty_dirs(mut dir: PathBuf, root: &Path, loaded_dirs: Option<&BTreeSet
     }
 }
 
-/// Writes `text` to `path` via a temp file in the same directory and a
-/// rename, so a crash mid-write never leaves a torn YAML file behind.
-fn atomic_write(path: &Path, text: &str) -> Result<()> {
+/// Writes `text` to `path` via a uniquely named temp file in the
+/// same directory, fsynced before an atomic rename (and the
+/// directory fsynced after, on Unix), so a crash mid-write never
+/// leaves a torn or vanished YAML file behind, and two writers in
+/// one process never share a temp name.
+pub(crate) fn atomic_write(path: &Path, text: &str) -> Result<()> {
+    atomic_write_bytes(path, text.as_bytes())
+}
+
+fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let tmp = dir.join(format!(
-        ".{}.tmp-{}",
-        path.file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-        std::process::id()
-    ));
-    fs::write(&tmp, text).map_err(|e| CollectionFolderError::io("write", &tmp, e))?;
-    fs::rename(&tmp, path).map_err(|e| CollectionFolderError::io("replace", path, e))
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mut last_error = None;
+    for _ in 0..16 {
+        let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = dir.join(format!(
+            ".{}.tmp-{}-{nanos}-{unique}",
+            path.file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+            std::process::id()
+        ));
+        let mut file = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(CollectionFolderError::io("write", &tmp, e)),
+        };
+        let written = file
+            .write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|e| CollectionFolderError::io("write", &tmp, e));
+        drop(file);
+        if let Err(e) = written {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+        // Keep the replaced file's permissions where the platform
+        // has them; a save must not widen a private file.
+        #[cfg(unix)]
+        if let Ok(meta) = fs::metadata(path) {
+            let _ = fs::set_permissions(&tmp, meta.permissions());
+        }
+        match fs::rename(&tmp, path) {
+            Ok(()) => {
+                #[cfg(unix)]
+                if let Ok(dir_file) = fs::File::open(dir) {
+                    let _ = dir_file.sync_all();
+                }
+                return Ok(());
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&tmp);
+                last_error = Some(CollectionFolderError::io("replace", path, e));
+            }
+        }
+    }
+    Err(
+        last_error.unwrap_or_else(|| CollectionFolderError::Unreadable {
+            path: path.display().to_string(),
+            why: "could not create a unique temp file".to_owned(),
+        }),
+    )
+}
+
+// ── Canonical identity, baselines, and folder-state guards ────────────────
+
+/// `root` as identity sees it: canonicalized when it exists (symlinks
+/// resolved, `.`/`..` gone, the Windows `\\?\` prefix stripped), else
+/// made absolute and normalized lexically. Two spellings of one
+/// folder — a symlink, a relative path, a `a/../a` detour — are one
+/// collection with one set of ids, tabs and secrets.
+pub fn canonical_root(root: &Path) -> PathBuf {
+    if let Ok(canonical) = fs::canonicalize(root) {
+        let text = canonical.to_string_lossy();
+        if let Some(stripped) = text.strip_prefix(r"\\?\") {
+            return PathBuf::from(stripped);
+        }
+        return canonical;
+    }
+    let absolute = if root.is_absolute() {
+        root.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(root)
+    };
+    let mut out = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Whether `path` (a directory about to be descended into) stays
+/// inside `root_canonical` and is not a directory already visited:
+/// a symlink cycle or a link out of the collection is never followed,
+/// so a cloned folder cannot make a scan loop forever or read (and
+/// later delete) files outside itself.
+fn descendable(path: &Path, root_canonical: &Path, visited: &mut HashSet<PathBuf>) -> bool {
+    let Ok(canonical) = fs::canonicalize(path) else {
+        return false;
+    };
+    if !canonical.starts_with(root_canonical) {
+        return false;
+    }
+    visited.insert(canonical)
+}
+
+/// Every `.bru` file under `root`, `/`-separated relative paths,
+/// sorted. Symlinked directories are not followed (see
+/// [`descendable`]); a symlinked `.bru` file is listed, its target
+/// judged by the caller.
+fn bru_files_relative(root: &Path) -> Vec<String> {
+    fn walk(
+        dir: &Path,
+        root: &Path,
+        root_canonical: &Path,
+        ignore: &[String],
+        visited: &mut HashSet<PathBuf>,
+        out: &mut Vec<String>,
+    ) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if is_ignored(ignore, &relative) {
+                continue;
+            }
+            let is_dir = path.is_dir();
+            if is_dir {
+                if !SKIP_DIRS.contains(&name.as_str())
+                    && !name.starts_with('.')
+                    && descendable(&path, root_canonical, visited)
+                {
+                    walk(&path, root, root_canonical, ignore, visited, out);
+                }
+            } else if name.to_ascii_lowercase().ends_with(".bru") {
+                out.push(relative);
+            }
+        }
+    }
+    let root_canonical = canonical_root(root);
+    let mut visited = HashSet::from([root_canonical.clone()]);
+    let mut out = Vec::new();
+    walk(
+        root,
+        root,
+        &root_canonical,
+        &ignore_entries(root),
+        &mut visited,
+        &mut out,
+    );
+    out.sort();
+    out
+}
+
+/// The persistent record a migration leaves when some `.bru` files
+/// could not be imported and stay on disk: which files they are, so
+/// the folder reads as "migrated, with these kept" instead of a
+/// mixed folder nobody can tell apart from a half-finished crash.
+const MIGRATION_STATUS: &str = ".nyawit/migration-status.json";
+/// The in-flight migration journal: written before the swap, removed
+/// only after verification, so a crash or cancel mid-migration is
+/// resumable/rollable-back instead of a silent half-state.
+const MIGRATION_JOURNAL: &str = ".nyawit/migration-journal.json";
+
+fn kept_bru_files(root: &Path) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(root.join(MIGRATION_STATUS)) else {
+        return Vec::new();
+    };
+    let Ok(doc) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    doc.get("kept_bru_files")
+        .and_then(|v| v.as_array())
+        .map_or_else(Vec::new, |list| {
+            list.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+}
+
+/// What format state a collection folder is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BruFolderState {
+    /// Plain `OpenCollection` YAML (or no `.bru` at all).
+    Yaml,
+    /// Legacy `.bru`, not yet migrated: the migration-dialog case.
+    Legacy,
+    /// YAML marker beside `.bru` files no migration recorded: a
+    /// half-finished migration or files copied in by hand. The
+    /// folder is quarantined — reads and saves refuse — until the
+    /// user migrates/resolves it, so the `.bru` requests can never
+    /// silently vanish from the tree or be deleted as stale.
+    Mixed { bru_files: Vec<String> },
+    /// Migrated, with `.bru` files the importer could not read kept
+    /// on disk and recorded in `.nyawit/migration-status.json`.
+    Incomplete { kept_bru_files: Vec<String> },
+}
+
+/// The format state of the folder at `root` (see [`BruFolderState`]).
+pub fn bru_folder_state(root: &Path) -> BruFolderState {
+    let bru = bru_files_relative(root);
+    if bru.is_empty() {
+        return BruFolderState::Yaml;
+    }
+    if !root.join(OPENCOLLECTION_YML).is_file() {
+        return BruFolderState::Legacy;
+    }
+    let kept = kept_bru_files(root);
+    let unrecorded: Vec<String> = bru
+        .iter()
+        .filter(|file| !kept.contains(file))
+        .cloned()
+        .collect();
+    if unrecorded.is_empty() {
+        BruFolderState::Incomplete {
+            kept_bru_files: kept,
+        }
+    } else {
+        BruFolderState::Mixed {
+            bru_files: unrecorded,
+        }
+    }
+}
+
+/// The quarantine refusal for a mixed folder, when it is one.
+fn mixed_quarantine(root: &Path) -> Option<CollectionFolderError> {
+    match bru_folder_state(root) {
+        BruFolderState::Mixed { bru_files } => Some(CollectionFolderError::Unreadable {
+            path: root.display().to_string(),
+            why: format!(
+                "this folder mixes OpenCollection YAML with legacy .bru files ({}), so it is quarantined: nothing is read or saved over it until the .bru files are migrated or removed",
+                bru_files.join(", ")
+            ),
+        }),
+        _ => None,
+    }
+}
+
+/// Ensures `root/.gitignore` carries every line in `entries`
+/// (creating the file when absent), so local state and migration
+/// backups under `.nyawit/` — plaintext `.bru` copies included —
+/// can never be committed by an add-everything commit, even in a
+/// collection-level repository Bruno created without one.
+fn ensure_gitignore_entries(root: &Path, entries: &[&str]) -> Result<()> {
+    let path = root.join(".gitignore");
+    let existing = fs::read_to_string(&path).unwrap_or_default();
+    let missing: Vec<&str> = entries
+        .iter()
+        .copied()
+        .filter(|entry| {
+            !existing
+                .lines()
+                .any(|line| line.trim() == *entry || line.trim() == entry.trim_end_matches('/'))
+        })
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let mut text = existing;
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str("# Local app state and migration backups (may hold secrets)\n");
+    for entry in missing {
+        text.push_str(entry);
+        text.push('\n');
+    }
+    atomic_write(&path, &text)
+}
+
+/// Makes `path` private to the owner on Unix (0700 directory /
+/// 0600 file): migration backups hold plaintext credentials.
+fn make_private(path: &Path, is_dir: bool) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = if is_dir { 0o700 } else { 0o600 };
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    }
+    #[cfg(not(unix))]
+    let _ = (path, is_dir);
+}
+
+/// Content hash of one file's bytes, for baselines and journals.
+fn content_hash(bytes: &[u8]) -> String {
+    nyawit_core::auth_sign::sha256_hex(bytes)
+}
+
+/// The last-read content hash of every managed file in a folder,
+/// keyed by canonical root: the baseline a save checks against, so
+/// an external edit (Bruno, an editor, a `git pull`) between read
+/// and save is a named conflict, never a silent overwrite, and a
+/// file that appeared since the read is foreign — preserved, never
+/// deleted as stale. Process-local by design: a fresh process
+/// baselines on its first read, exactly when its model is built.
+fn baselines() -> &'static Mutex<HashMap<PathBuf, BTreeMap<String, String>>> {
+    static MAP: std::sync::OnceLock<Mutex<HashMap<PathBuf, BTreeMap<String, String>>>> =
+        std::sync::OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Hashes the managed files of `root` whose parent directory is in
+/// `scope` (all of them when `scope` is `None`) into the baseline,
+/// replacing entries in that scope and keeping deeper ones a lazy
+/// load has not reached yet.
+fn capture_baseline(root: &Path, scope: Option<&BTreeSet<String>>) {
+    let mut fresh: BTreeMap<String, String> = BTreeMap::new();
+    for relative in managed_yaml_files(root) {
+        let parent = relative.rsplit_once('/').map_or("", |(parent, _)| parent);
+        let in_scope = match scope {
+            None => true,
+            Some(dirs) => {
+                relative == OPENCOLLECTION_YML
+                    || relative.starts_with("environments/")
+                    || dirs.contains(parent)
+            }
+        };
+        if !in_scope {
+            continue;
+        }
+        if let Ok(bytes) = fs::read(root.join(&relative)) {
+            fresh.insert(relative, content_hash(&bytes));
+        }
+    }
+    if let Ok(mut map) = baselines().lock() {
+        let entry = map.entry(canonical_root(root)).or_default();
+        match scope {
+            None => *entry = fresh,
+            Some(_) => entry.extend(fresh),
+        }
+    }
+}
+
+/// Re-baselines `root` from disk in full. Direct file operations
+/// that change a collection folder outside [`write`] (rename,
+/// delete, ignore) call this afterwards, so the next save does not
+/// mistake the app's own operation for an external edit.
+pub fn refresh_baseline(root: &Path) {
+    capture_baseline(root, None);
+}
+
+/// Forgets `root`'s baseline (the folder was removed or replaced):
+/// the next save writes without a conflict check, as a first save
+/// into a folder this process never read does.
+pub fn forget_baseline(root: &Path) {
+    if let Ok(mut map) = baselines().lock() {
+        map.remove(&canonical_root(root));
+    }
+}
+
+fn baseline_of(root: &Path) -> Option<BTreeMap<String, String>> {
+    baselines()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&canonical_root(root)).cloned())
+}
+
+/// What one [`write_report`] did, beyond the changed-file count:
+/// foreign files preserved instead of deleted as stale, and files
+/// the write put literal auth secrets into (plaintext in YAML —
+/// the caller warns before commit/push; the values never appear
+/// here, only the file names).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WriteReport {
+    pub changed: usize,
+    pub preserved_foreign: Vec<String>,
+    pub secret_files: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Whether `text` (a YAML request/folder/marker document) carries a
+/// literal credential: an auth-ish key with a non-empty value that
+/// is not a `{{variable}}` placeholder, `inherit`, or `none`.
+fn text_has_secret_literal(text: &str) -> bool {
+    const KEYS: [&str; 14] = [
+        "token",
+        "password",
+        "passwd",
+        "secret",
+        "clientsecret",
+        "client_secret",
+        "apikey",
+        "api_key",
+        "api-key",
+        "authorization",
+        "cookie",
+        "privatekey",
+        "private_key",
+        "access_token",
+    ];
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key
+            .trim()
+            .trim_start_matches('-')
+            .trim()
+            .trim_matches('"')
+            .to_ascii_lowercase();
+        if !KEYS.contains(&key.as_str()) {
+            continue;
+        }
+        let value = value.trim().trim_matches('"').trim_matches('\'');
+        if value.is_empty()
+            || value == "inherit"
+            || value == "none"
+            || value == "null"
+            || value == "~"
+            || value == "true"
+            || value == "false"
+            || (value.starts_with("{{") && value.ends_with("}}"))
+            || value.starts_with('{')
+            || value.starts_with('[')
+        {
+            continue;
+        }
+        if nyawit_core::secrets::is_secret_value(value) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The YAML files under `root` holding literal auth secrets in
+/// plaintext — what a commit/push warning names. File names only,
+/// never values.
+pub fn secret_auth_files(root: &Path) -> Vec<String> {
+    managed_yaml_files(root)
+        .into_iter()
+        .filter(|relative| {
+            fs::read_to_string(root.join(relative)).is_ok_and(|text| text_has_secret_literal(&text))
+        })
+        .collect()
+}
+
+/// Unknown top-level (and `info`/`http`) keys of the existing
+/// document carried into the regenerated one: a field a newer
+/// Bruno (or a hand edit) added survives a Nyawit save instead of
+/// vanishing, while known keys the model deleted stay deleted.
+fn merge_unknown_fields(relative: &str, existing: &str, regenerated: &str) -> String {
+    const KNOWN: [&str; 16] = [
+        "opencollection",
+        "bundled",
+        "info",
+        "http",
+        "graphql",
+        "request",
+        "runtime",
+        "docs",
+        "examples",
+        "settings",
+        "extensions",
+        "name",
+        "variables",
+        "extends",
+        "specs",
+        "collections",
+    ];
+    const KNOWN_INFO: [&str; 6] = ["name", "type", "seq", "tags", "description", "summary"];
+    let (Ok(old), Ok(mut new)) = (
+        crate::yaml_from_str::<serde_json::Value>(existing),
+        crate::yaml_from_str::<serde_json::Value>(regenerated),
+    ) else {
+        return regenerated.to_owned();
+    };
+    let (Some(old_map), Some(new_map)) = (old.as_object(), new.as_object_mut()) else {
+        return regenerated.to_owned();
+    };
+    let mut changed = false;
+    for (key, value) in old_map {
+        if !KNOWN.contains(&key.as_str()) && !new_map.contains_key(key) {
+            new_map.insert(key.clone(), value.clone());
+            changed = true;
+        }
+    }
+    for section in ["info", "http", "graphql"] {
+        let (Some(old_section), Some(new_section)) = (
+            old_map.get(section).and_then(|v| v.as_object()),
+            new_map.get_mut(section).and_then(|v| v.as_object_mut()),
+        ) else {
+            continue;
+        };
+        for (key, value) in old_section {
+            let known = section == "info" && KNOWN_INFO.contains(&key.as_str());
+            if !known && !new_section.contains_key(key) {
+                // For http/graphql only truly unknown keys ride
+                // along; a known key absent from the regenerated
+                // document was deleted in the model. The known set
+                // is the exporter's vocabulary.
+                const KNOWN_HTTP: [&str; 10] = [
+                    "method",
+                    "url",
+                    "headers",
+                    "params",
+                    "auth",
+                    "body",
+                    "query",
+                    "variables",
+                    "operationName",
+                    "extensions",
+                ];
+                if section != "info" && KNOWN_HTTP.contains(&key.as_str()) {
+                    continue;
+                }
+                new_section.insert(key.clone(), value.clone());
+                changed = true;
+            }
+        }
+    }
+    let _ = relative;
+    if changed {
+        serde_yaml_bw::to_string(&new).unwrap_or_else(|_| regenerated.to_owned())
+    } else {
+        regenerated.to_owned()
+    }
+}
+
+/// Compatibility warnings for opening `root`: unknown fields a save
+/// preserves but this build does not model, and comments / key
+/// order a save does not preserve. Capped, with a summary line.
+fn compatibility_warnings(root: &Path, files: &[(String, String)]) -> Vec<String> {
+    const KNOWN: [&str; 16] = [
+        "opencollection",
+        "bundled",
+        "info",
+        "http",
+        "graphql",
+        "request",
+        "runtime",
+        "docs",
+        "examples",
+        "settings",
+        "extensions",
+        "name",
+        "variables",
+        "extends",
+        "specs",
+        "collections",
+    ];
+    let mut warnings = Vec::new();
+    let mut commented = 0usize;
+    for (relative, text) in files {
+        if !(relative.ends_with(".yml") || relative.ends_with(".yaml")) {
+            continue;
+        }
+        if text.lines().any(|line| line.trim_start().starts_with('#')) {
+            commented += 1;
+        }
+        if let Ok(doc) = crate::yaml_from_str::<serde_json::Value>(text)
+            && let Some(map) = doc.as_object()
+        {
+            for key in map.keys() {
+                if !KNOWN.contains(&key.as_str()) && warnings.len() < 20 {
+                    warnings.push(format!(
+                        "{relative}: field \"{key}\" is not modelled by this build; it is preserved on save"
+                    ));
+                }
+            }
+        }
+    }
+    if commented > 0 {
+        warnings.push(format!(
+            "{commented} YAML file(s) in {} carry comments; a save preserves unknown fields but not comments or key order",
+            root.display()
+        ));
+    }
+    warnings
+}
+
+/// Copies a collection folder tree for Clone: everything except
+/// `.git`, `.nyawit/` (migration backups and local state),
+/// `.env*` (secrets), `node_modules`, and symlinks that leave the
+/// source. Returns how many files were copied. The copy is
+/// verified file-by-file against the source hashes; a mismatch
+/// removes the partial target and errors.
+pub fn clone_collection_tree(source: &Path, target: &Path) -> Result<usize> {
+    copy_tree_filtered(source, target, true)
+}
+
+/// Moves a directory, across filesystems when `rename` cannot:
+/// copy, verify every file's hash, then remove the source. A
+/// failure leaves the source untouched and removes the partial
+/// target. Everything moves, `.git` included — a move is a
+/// relocation, not a clone.
+pub fn move_dir(from: &Path, to: &Path) -> Result<()> {
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent).map_err(|e| CollectionFolderError::io("create", parent, e))?;
+    }
+    if fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    // Cross-device (or a rename the OS refused): copy-verify-delete.
+    copy_tree_filtered(from, to, false)?;
+    fs::remove_dir_all(from).map_err(|e| CollectionFolderError::io("remove", from, e))
+}
+
+fn copy_tree_filtered(source: &Path, target: &Path, for_clone: bool) -> Result<usize> {
+    fn collect(
+        dir: &Path,
+        source: &Path,
+        for_clone: bool,
+        out: &mut Vec<(String, PathBuf)>,
+    ) -> Result<()> {
+        let entries = fs::read_dir(dir).map_err(|e| CollectionFolderError::io("read", dir, e))?;
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            let relative = path
+                .strip_prefix(source)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if for_clone
+                && (name == ".git"
+                    || name == ".nyawit"
+                    || name == "node_modules"
+                    || name.starts_with(".env"))
+            {
+                continue;
+            }
+            let meta = fs::symlink_metadata(&path)
+                .map_err(|e| CollectionFolderError::io("read", &path, e))?;
+            if meta.file_type().is_symlink() {
+                // A link is copied as its target's content only
+                // when the target stays inside the source; an
+                // escaping link is skipped for a clone and refused
+                // for a move (deleting the source would orphan it).
+                let inside = fs::canonicalize(&path)
+                    .is_ok_and(|canonical| canonical.starts_with(canonical_root(source)));
+                if !inside {
+                    if for_clone {
+                        continue;
+                    }
+                    return Err(CollectionFolderError::Unreadable {
+                        path: path.display().to_string(),
+                        why: "a symlink points outside the folder; move it by hand first"
+                            .to_owned(),
+                    });
+                }
+                if path.is_dir() {
+                    collect(&path, source, for_clone, out)?;
+                } else {
+                    out.push((relative, path));
+                }
+            } else if meta.is_dir() {
+                collect(&path, source, for_clone, out)?;
+            } else if meta.is_file() {
+                out.push((relative, path));
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    collect(source, source, for_clone, &mut files)?;
+    let result = (|| -> Result<usize> {
+        fs::create_dir_all(target).map_err(|e| CollectionFolderError::io("create", target, e))?;
+        for (relative, from) in &files {
+            let to = target.join(relative);
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| CollectionFolderError::io("create", parent, e))?;
+            }
+            let bytes = fs::read(from).map_err(|e| CollectionFolderError::io("read", from, e))?;
+            atomic_write_bytes(&to, &bytes)?;
+            let copied = fs::read(&to).map_err(|e| CollectionFolderError::io("read", &to, e))?;
+            if content_hash(&copied) != content_hash(&bytes) {
+                return Err(CollectionFolderError::Unreadable {
+                    path: to.display().to_string(),
+                    why: "the copy does not match the source; the partial copy was removed"
+                        .to_owned(),
+                });
+            }
+        }
+        Ok(files.len())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_dir_all(target);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -4632,5 +6441,301 @@ mod tests {
             "and stays on disk untouched"
         );
         assert!(!root.join("ping.bru").exists(), "the migrated one goes");
+    }
+
+    #[test]
+    fn mixed_yaml_and_bru_folder_is_quarantined() {
+        let dir = TempDir::new("collection-folder-mixed");
+        let root = dir.path().join("mixed");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join(OPENCOLLECTION_YML),
+            "opencollection: 1.0.0\ninfo:\n  name: Mixed\nbundled: false\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("ping.yml"),
+            "info:\n  name: Ping\n  type: http\n  seq: 1\nhttp:\n  method: GET\n  url: https://x.io/ping\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("pong.bru"),
+            "meta {\n  name: Pong\n  type: http\n  seq: 2\n}\n\nget {\n  url: https://x.io/pong\n}\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            bru_folder_state(&root),
+            BruFolderState::Mixed { .. }
+        ));
+        assert!(is_legacy_bru_folder(&root), "mixed gates like legacy");
+        assert!(legacy_bru_info(&root).is_some_and(|info| info.mixed));
+        let err = read(&root).expect_err("mixed folder must not read as plain YAML");
+        assert!(err.to_string().contains("quarantined"), "{err}");
+        assert!(read_shallow(&root).is_err());
+        assert!(migrate_legacy_bru(&root, &mut |_| {}).is_err());
+        // Nothing was touched.
+        assert!(root.join("pong.bru").is_file());
+        assert!(root.join("ping.yml").is_file());
+    }
+
+    #[test]
+    fn save_refuses_external_edit_and_preserves_foreign_file() {
+        let dir = TempDir::new("collection-folder-baseline");
+        let root = dir.path().join("api");
+        create(&root, "Api").unwrap();
+        let outcome = read(&root).unwrap();
+        let collection = outcome.collections[0].collection.clone();
+        let request = sample_request();
+        let mut request = request;
+        request.collection_id.clone_from(&collection.id);
+        write(
+            &root,
+            &collection,
+            &[],
+            std::slice::from_ref(&request),
+            None,
+            ExportOptions::default(),
+        )
+        .unwrap();
+        // A foreign request appears on disk (Bruno/editor), and the
+        // saved request is edited externally.
+        fs::write(
+            root.join("foreign.yml"),
+            "info:\n  name: Foreign\n  type: http\n  seq: 9\nhttp:\n  method: GET\n  url: https://x.io/foreign\n",
+        )
+        .unwrap();
+        let login = root.join("login.yml");
+        let edited = fs::read_to_string(&login)
+            .unwrap()
+            .replace("https://x.io/login", "https://x.io/changed-elsewhere");
+        fs::write(&login, &edited).unwrap();
+        let err = write(
+            &root,
+            &collection,
+            &[],
+            std::slice::from_ref(&request),
+            None,
+            ExportOptions::default(),
+        )
+        .expect_err("external edit must conflict, not be overwritten");
+        assert!(
+            matches!(err, CollectionFolderError::Conflict { .. }),
+            "{err}"
+        );
+        assert_eq!(fs::read_to_string(&login).unwrap(), edited);
+        assert!(root.join("foreign.yml").is_file(), "foreign file preserved");
+        // Reload, then save: the foreign file is known now and the
+        // model that does not contain it still must not delete it
+        // in the same save that first sees it as foreign... after a
+        // full read it is part of the collection, so use a fresh
+        // foreign file for the preserve check.
+        let _ = read(&root).unwrap();
+        fs::write(
+            root.join("foreign2.yml"),
+            "info:\n  name: Foreign2\n  type: http\n  seq: 10\nhttp:\n  method: GET\n  url: https://x.io/foreign2\n",
+        )
+        .unwrap();
+        let report = write_report(
+            &root,
+            &collection,
+            &[],
+            std::slice::from_ref(&request),
+            None,
+            ExportOptions::default(),
+        )
+        .unwrap();
+        assert!(
+            report
+                .preserved_foreign
+                .contains(&"foreign2.yml".to_owned()),
+            "{report:?}"
+        );
+        assert!(root.join("foreign2.yml").is_file());
+    }
+
+    #[test]
+    fn migration_keeps_unreadable_bru_and_records_incomplete_status() {
+        let dir = TempDir::new("collection-folder-migrate-kept");
+        let root = dir.path().join("legacy");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("bruno.json"),
+            r#"{"version":"1","name":"Legacy","type":"collection"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("ping.bru"),
+            "meta {\n  name: Ping\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://x.io/ping\n}\n",
+        )
+        .unwrap();
+        fs::write(root.join("broken.bru"), "not a request at all {{{").unwrap();
+        let report = migrate_legacy_bru(&root, &mut |_| {}).unwrap();
+        assert!(!report.complete);
+        assert_eq!(report.kept_bru_files, ["broken.bru"]);
+        assert!(root.join("broken.bru").is_file());
+        assert!(root.join(".nyawit/migration-status.json").is_file());
+        assert!(!root.join(MIGRATION_JOURNAL).exists(), "journal dropped");
+        assert!(matches!(
+            bru_folder_state(&root),
+            BruFolderState::Incomplete { .. }
+        ));
+        // The migrated folder still opens, with the kept file named.
+        let outcome = read(&root).unwrap();
+        assert!(
+            outcome
+                .warnings
+                .iter()
+                .any(|w| w.contains("migration incomplete")),
+            "{:?}",
+            outcome.warnings
+        );
+        // And a plain save does not delete the kept file.
+        let imported = &outcome.collections[0];
+        let requests: Vec<SavedRequest> = imported.all_requests().into_iter().cloned().collect();
+        write(
+            &root,
+            &imported.collection,
+            &[],
+            &requests,
+            None,
+            ExportOptions::default(),
+        )
+        .unwrap();
+        assert!(root.join("broken.bru").is_file());
+    }
+
+    #[test]
+    fn migration_cancel_during_write_rolls_back() {
+        let dir = TempDir::new("collection-folder-migrate-cancel-write");
+        let root = dir.path().join("legacy");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("bruno.json"),
+            r#"{"version":"1","name":"Legacy","type":"collection"}"#,
+        )
+        .unwrap();
+        for name in ["a", "b", "c"] {
+            fs::write(
+                root.join(format!("{name}.bru")),
+                format!(
+                    "meta {{\n  name: {name}\n  type: http\n  seq: 1\n}}\n\nget {{\n  url: https://x.io/{name}\n}}\n"
+                ),
+            )
+            .unwrap();
+        }
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let mut progress = |p: BruMigrationProgress| {
+            if p.stage == BruMigrationStage::WritingYaml {
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        };
+        let err = migrate_legacy_bru_with_backup(&root, false, &cancel, &mut progress)
+            .expect_err("cancel during write must abort");
+        assert!(err.to_string().contains("cancelled"), "{err}");
+        // Rolled back: .bru files intact, no YAML tree, no journal.
+        for name in ["a", "b", "c"] {
+            assert!(root.join(format!("{name}.bru")).is_file());
+            assert!(!root.join(format!("{name}.yml")).exists());
+        }
+        assert!(!root.join(OPENCOLLECTION_YML).exists());
+        assert!(!root.join(MIGRATION_JOURNAL).exists());
+        assert_eq!(bru_folder_state(&root), BruFolderState::Legacy);
+    }
+
+    #[test]
+    fn backup_is_gitignored_and_secret_files_are_named() {
+        let dir = TempDir::new("collection-folder-backup-ignore");
+        let root = dir.path().join("legacy");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("bruno.json"),
+            r#"{"version":"1","name":"Legacy","type":"collection"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("ping.bru"),
+            "meta {\n  name: Ping\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://x.io/ping\n  auth: bearer\n}\n\nauth:bearer {\n  token: literal-secret-value\n}\n",
+        )
+        .unwrap();
+        let never = std::sync::atomic::AtomicBool::new(false);
+        let report = migrate_legacy_bru_with_backup(&root, true, &never, &mut |_| {}).unwrap();
+        let gitignore = fs::read_to_string(root.join(".gitignore")).unwrap();
+        assert!(
+            gitignore.lines().any(|l| l.trim() == ".nyawit/"),
+            "{gitignore}"
+        );
+        assert!(report.backup_path.is_some());
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.contains("plaintext") && w.contains("ping.yml")),
+            "{:?}",
+            report.warnings
+        );
+        assert_eq!(secret_auth_files(&root), ["ping.yml"]);
+    }
+
+    #[test]
+    fn create_refuses_the_bru_format() {
+        let dir = TempDir::new("collection-folder-create-bru");
+        let root = dir.path().join("nope");
+        assert!(create_with_format(&root, "Nope", CollectionFileFormat::Bru).is_err());
+        assert!(!root.join("bruno.json").exists());
+    }
+
+    #[test]
+    fn unknown_fields_survive_a_save() {
+        let dir = TempDir::new("collection-folder-unknown-fields");
+        let root = dir.path().join("api");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join(OPENCOLLECTION_YML),
+            "opencollection: 1.0.0\ninfo:\n  name: Api\nbundled: false\nfutureField: keep-me\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("ping.yml"),
+            "info:\n  name: Ping\n  type: http\n  seq: 1\n  futureInfo: yes\nhttp:\n  method: GET\n  url: https://x.io/ping\n  futureHttp: 42\nfutureTop:\n  nested: true\n",
+        )
+        .unwrap();
+        let outcome = read(&root).unwrap();
+        assert!(
+            outcome.warnings.iter().any(|w| w.contains("futureTop")),
+            "{:?}",
+            outcome.warnings
+        );
+        let imported = &outcome.collections[0];
+        let requests: Vec<SavedRequest> = imported.all_requests().into_iter().cloned().collect();
+        write(
+            &root,
+            &imported.collection,
+            &[],
+            &requests,
+            None,
+            ExportOptions::default(),
+        )
+        .unwrap();
+        let ping = fs::read_to_string(root.join("ping.yml")).unwrap();
+        assert!(ping.contains("futureTop"), "{ping}");
+        assert!(ping.contains("futureInfo"), "{ping}");
+        assert!(ping.contains("futureHttp"), "{ping}");
+        let marker = fs::read_to_string(root.join(OPENCOLLECTION_YML)).unwrap();
+        assert!(marker.contains("futureField"), "{marker}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_root_spellings_share_ids() {
+        let dir = TempDir::new("collection-folder-canonical");
+        let root = dir.path().join("real");
+        create(&root, "Real").unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        assert_eq!(collection_id(&root), collection_id(&link));
+        assert_eq!(
+            collection_id(&root),
+            collection_id(&dir.path().join("real/../real"))
+        );
     }
 }

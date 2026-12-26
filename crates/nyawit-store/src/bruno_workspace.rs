@@ -220,6 +220,17 @@ pub fn read_manifest(root: &Path) -> Result<WorkspaceManifest> {
 /// order and relative paths they were read with; a `remote` appears
 /// only when the collection has a separate repository.
 pub fn write_manifest(root: &Path, manifest: &WorkspaceManifest) -> Result<()> {
+    // A manifest that exists but does not parse as a workspace is
+    // never regenerated over: it may be a hand-edited or newer
+    // Bruno file, and overwriting it would erase its collections.
+    let manifest_path = root.join(WORKSPACE_YML);
+    if manifest_path.is_file() && !is_workspace(root) {
+        return Err(BrunoWorkspaceError::Unreadable {
+            path: manifest_path.display().to_string(),
+            why: "workspace.yml exists but does not parse as a Bruno workspace; refusing to overwrite it"
+                .to_owned(),
+        });
+    }
     let collections: Vec<Value> = manifest
         .collections
         .iter()
@@ -308,13 +319,23 @@ pub fn set_collection_remote(
     collection_path: &Path,
     remote: Option<&str>,
 ) -> Result<()> {
+    if let Some(remote) = remote
+        && (remote.trim().to_ascii_lowercase().starts_with("ext::")
+            || remote.chars().any(char::is_control))
+    {
+        return Err(BrunoWorkspaceError::Unreadable {
+            path: root.join(WORKSPACE_YML).display().to_string(),
+            why: "that remote URL uses a transport that runs a command (ext::); refusing to record it"
+                .to_owned(),
+        });
+    }
     let resolved = resolve(root, &collection_path.to_string_lossy());
+    let resolved_canonical = crate::collection_folder::canonical_root(&resolved);
     let mut manifest = read_manifest(root)?;
-    let Some(entry) = manifest
-        .collections
-        .iter_mut()
-        .find(|reference| reference.path == resolved)
-    else {
+    let Some(entry) = manifest.collections.iter_mut().find(|reference| {
+        reference.path == resolved
+            || crate::collection_folder::canonical_root(&reference.path) == resolved_canonical
+    }) else {
         return Err(BrunoWorkspaceError::Unreadable {
             path: root.join(WORKSPACE_YML).display().to_string(),
             why: format!(
@@ -399,13 +420,37 @@ pub fn create(root: &Path, name: &str) -> Result<()> {
 pub fn state_dir_for(data_dir: &Path, workspace: &Path) -> PathBuf {
     let key = stable_id(&format!(
         "workspace:{}",
-        normalize(workspace).to_string_lossy().replace('\\', "/")
+        crate::collection_folder::canonical_root(workspace)
+            .to_string_lossy()
+            .replace('\\', "/")
     ));
     data_dir.join("state").join(key)
 }
 
 fn root_seed(root: &Path) -> String {
-    root.to_string_lossy().replace('\\', "/")
+    crate::collection_folder::canonical_root(root)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// The legacy `.bru` global environment files under `root`, if any:
+/// they are migration-gated exactly like a `.bru` collection, and
+/// a global-environment save never deletes them silently.
+pub fn global_bru_environments(root: &Path) -> Vec<PathBuf> {
+    let dir = root.join("environments");
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension().and_then(|ext| ext.to_str()) == Some("bru")
+                && fs::symlink_metadata(path).is_ok_and(|meta| !meta.file_type().is_symlink())
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 /// Renames the manifest entry pointing at collection folder `path`
@@ -423,7 +468,11 @@ pub fn rename_collection_entry(root: &Path, path: &Path, name: &str) -> Result<(
         } else {
             root.join(&entry.path)
         };
-        if entry_path == path && entry.name != name {
+        if (entry_path == path
+            || crate::collection_folder::canonical_root(&entry_path)
+                == crate::collection_folder::canonical_root(path))
+            && entry.name != name
+        {
             name.clone_into(&mut entry.name);
             changed = true;
         }
@@ -450,7 +499,7 @@ pub fn global_environments(root: &Path) -> Vec<AppEnvironment> {
             matches!(
                 path.extension().and_then(|ext| ext.to_str()),
                 Some("yml" | "yaml" | "bru")
-            )
+            ) && fs::symlink_metadata(path).is_ok_and(|meta| !meta.file_type().is_symlink())
         })
         .collect();
     // YAML first: a legacy `.bru` environment beside its migrated YAML
@@ -551,11 +600,57 @@ fn is_environment_file(path: &Path) -> bool {
 pub fn write_global_environments(root: &Path, environments: &[AppEnvironment]) -> Result<()> {
     let dir = root.join("environments");
     fs::create_dir_all(&dir).map_err(|e| BrunoWorkspaceError::io("create", &dir, e))?;
+    // Existing documents by environment name: their own variable
+    // keys (for `extends` de-flattening) and unknown fields (which
+    // a save preserves) come from disk, not the flattened model.
+    let mut existing_docs: std::collections::HashMap<String, Value> =
+        std::collections::HashMap::new();
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if matches!(
+                path.extension().and_then(|ext| ext.to_str()),
+                Some("yml" | "yaml")
+            ) && let Ok(text) = fs::read_to_string(&path)
+                && let Ok(doc) = crate::yaml_from_str::<Value>(&text)
+                && let Some(name) = doc.get("name").and_then(|n| n.as_str())
+            {
+                existing_docs.insert(name.to_owned(), doc);
+            }
+        }
+    }
     let mut written: BTreeSet<String> = BTreeSet::new();
     for env in environments {
+        // De-flatten `extends`: a variable the parent holds with
+        // the same value is inherited, not the child's own, unless
+        // the child's file already declared it.
+        let parent = env
+            .extends
+            .as_ref()
+            .and_then(|name| environments.iter().find(|s| &s.name == name));
+        let own_keys: BTreeSet<String> = existing_docs
+            .get(&env.name)
+            .and_then(|doc| doc.get("variables"))
+            .and_then(|vars| vars.as_array())
+            .map_or_else(BTreeSet::new, |vars| {
+                vars.iter()
+                    .filter_map(|var| var.get("name").and_then(|n| n.as_str()))
+                    .map(str::to_owned)
+                    .collect()
+            });
         let variables: Vec<Value> = env
             .variables
             .iter()
+            .filter(|(name, value)| match parent {
+                None => true,
+                Some(parent) => {
+                    own_keys.contains(*name)
+                        || parent
+                            .variables
+                            .get(*name)
+                            .is_none_or(|parent_value| parent_value != *value)
+                }
+            })
             .map(|(name, value)| {
                 let meta = env.var_meta.get(name);
                 let is_secret = meta.is_some_and(|m| m.secret)
@@ -587,6 +682,16 @@ pub fn write_global_environments(root: &Path, environments: &[AppEnvironment]) -
         if let Some(parent) = &env.extends {
             document["extends"] = json!(parent);
         }
+        // Unknown fields of the existing document ride along.
+        if let Some(existing) = existing_docs.get(&env.name).and_then(|d| d.as_object()) {
+            for (key, value) in existing {
+                if !matches!(key.as_str(), "name" | "variables" | "extends")
+                    && document.get(key).is_none()
+                {
+                    document[key] = value.clone();
+                }
+            }
+        }
         let text = serde_yaml_bw::to_string(&document).expect("plain data always serializes");
         // Two names can slug alike ("Dev!" / "Dev?"): the second
         // takes a numbered file instead of overwriting the first.
@@ -609,12 +714,14 @@ pub fn write_global_environments(root: &Path, environments: &[AppEnvironment]) -
                 .extension()
                 .and_then(|ext| ext.to_str())
                 .is_some_and(|ext| {
-                    // A legacy `.bru` environment is stale once its YAML
-                    // twin is written: that removal is the migration.
-                    // Only a file that parses as an environment is
-                    // stale, though: a broken or foreign file here was
-                    // never loaded, so this write must not delete it.
-                    matches!(ext, "yml" | "yaml" | "bru")
+                    // A legacy `.bru` environment is never deleted
+                    // here: removing it is migration, which is
+                    // gated on the user's choice, not a side effect
+                    // of saving global environments. Only a YAML
+                    // file that parses as an environment is stale:
+                    // a broken or foreign file here was never
+                    // loaded, so this write must not delete it.
+                    matches!(ext, "yml" | "yaml")
                         && path
                             .file_name()
                             .is_none_or(|n| !written.contains(&n.to_string_lossy().into_owned()))
@@ -628,18 +735,16 @@ pub fn write_global_environments(root: &Path, environments: &[AppEnvironment]) -
     Ok(())
 }
 
-/// Writes `text` to `path` via a temp file in the same directory and a
-/// rename, so a crash mid-write never leaves a torn YAML file behind.
+/// Writes `text` to `path` atomically (unique temp, fsync, rename):
+/// the collection folder's writer, shared so every YAML file in a
+/// workspace gets the same crash behaviour.
 fn atomic_write(path: &Path, text: &str) -> Result<()> {
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let tmp = dir.join(format!(
-        ".{}.tmp-{}",
-        path.file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-        std::process::id()
-    ));
-    fs::write(&tmp, text).map_err(|e| BrunoWorkspaceError::io("write", &tmp, e))?;
-    fs::rename(&tmp, path).map_err(|e| BrunoWorkspaceError::io("replace", path, e))
+    crate::collection_folder::atomic_write(path, text).map_err(|e| {
+        BrunoWorkspaceError::Unreadable {
+            path: path.display().to_string(),
+            why: e.to_string(),
+        }
+    })
 }
 
 #[cfg(test)]

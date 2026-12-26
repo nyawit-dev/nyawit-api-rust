@@ -2326,6 +2326,19 @@ pub fn defaults_into(
         request["variables"] = json!(vars);
     }
     if request.as_object().is_some_and(|o| !o.is_empty()) {
+        // A folder whose defaults carry headers/variables but no
+        // auth of its own still inherits auth from its parent:
+        // replacing `request` wholesale used to drop the
+        // `auth: inherit` the folder document started with.
+        if defaults.auth.is_empty()
+            && owner
+                .get("request")
+                .and_then(|r| r.get("auth"))
+                .and_then(|a| a.as_str())
+                == Some("inherit")
+        {
+            request["auth"] = json!("inherit");
+        }
         owner["request"] = request;
     }
     let mut scripts = Vec::new();

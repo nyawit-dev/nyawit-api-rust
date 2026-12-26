@@ -1662,23 +1662,30 @@ fn yaml_text(value: &Value) -> String {
 }
 
 fn insert_file(files: &mut BTreeMap<String, String>, path: String, content: String) {
-    use std::collections::btree_map::Entry;
+    // Occupancy is case-insensitive: `Auth/login.yml` and
+    // `auth/login.yml` are one file on Windows/macOS, and the
+    // second must take a numbered name instead of overwriting.
+    let taken = |candidate: &str, files: &BTreeMap<String, String>| {
+        files
+            .keys()
+            .any(|existing| existing.eq_ignore_ascii_case(candidate))
+    };
+    if !taken(&path, files) {
+        files.insert(path, content);
+        return;
+    }
     let (stem, extension) = match path.rsplit_once('.') {
         Some((stem, extension)) => (stem.to_owned(), extension.to_owned()),
         None => (path.clone(), String::new()),
     };
-    if let Entry::Vacant(slot) = files.entry(path) {
-        slot.insert(content);
-        return;
-    }
     for n in 2_u32.. {
         let candidate = if extension.is_empty() {
             format!("{stem}-{n}")
         } else {
             format!("{stem}-{n}.{extension}")
         };
-        if let Entry::Vacant(slot) = files.entry(candidate) {
-            slot.insert(content);
+        if !taken(&candidate, files) {
+            files.insert(candidate, content);
             return;
         }
     }
@@ -1960,9 +1967,25 @@ fn opencollection_files(
     requests: &[SavedRequest],
     prefix: &str,
 ) {
+    // Sibling directory segments, case-insensitively: `Auth` and
+    // `auth` folders are one directory on Windows/macOS, and a
+    // root group named `environments` would vanish into the
+    // environments directory. Later siblings take a suffix; the
+    // folder.yml label keeps the real name.
+    let mut used_segments: std::collections::BTreeSet<String> = Default::default();
     for (seq, group, request) in bruno::ordered(groups, requests) {
         if let Some(group) = group {
-            let dir = format!("{prefix}{}/", folder_segment(&group.name));
+            let mut segment = folder_segment(&group.name);
+            if prefix.is_empty() && segment.eq_ignore_ascii_case("environments") {
+                segment = format!("{segment}-folder");
+            }
+            let base = segment.clone();
+            let mut suffix = 2;
+            while !used_segments.insert(segment.to_ascii_lowercase()) {
+                segment = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+            let dir = format!("{prefix}{segment}/");
             let mut folder = json!({
                 "info": bruno::info_value(
                     group.label(),
