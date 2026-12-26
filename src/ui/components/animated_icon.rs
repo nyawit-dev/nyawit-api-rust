@@ -149,13 +149,13 @@ impl State {
 
 /// Mild overshoot past 1.0 before settling, the "pop".
 fn ease_out_back(p: f32) -> f32 {
+    const S: f32 = 1.4;
     if p <= 0.0 {
         return 0.0;
     }
     if p >= 1.0 {
         return 1.0;
     }
-    const S: f32 = 1.4;
     let q = p - 1.0;
     1.0 + (S + 1.0) * q * q * q + S * q * q
 }
