@@ -289,8 +289,9 @@ pub fn repo_context(path: &Path) -> RepoContext {
 /// Stages everything (except forbidden secret/local-state paths,
 /// which the secret scan then refuses if they were already
 /// tracked) and commits it as `identity`; returns the commit id.
-/// A merge in progress or unresolved conflicts refuse: finishing
-/// a merge is the conflicts panel's commit, not this one.
+/// Unresolved conflicts refuse. A merge whose conflicts are all
+/// resolved commits as a real merge commit (both parents) and
+/// clears the merge state, as `git commit` does.
 pub fn commit(data_dir: &Path, identity: &GitIdentity, message: &str) -> Result<String, GitError> {
     if message.trim().is_empty() {
         return Err(GitError::Command("a commit message is required".to_owned()));
@@ -303,11 +304,6 @@ pub fn commit(data_dir: &Path, identity: &GitIdentity, message: &str) -> Result<
                 "unresolved conflicts; resolve them in the conflicts panel first".to_owned(),
             ));
         }
-    }
-    if repo.find_reference("MERGE_HEAD").is_ok() {
-        return Err(GitError::Command(
-            "a merge is in progress; finish it from the conflicts panel".to_owned(),
-        ));
     }
     let mut index = repo.index()?;
     index.add_all(
@@ -326,7 +322,16 @@ pub fn commit(data_dir: &Path, identity: &GitIdentity, message: &str) -> Result<
     let tree = repo.find_tree(index.write_tree()?)?;
     let signature = Signature::now(&identity.name, &identity.email)?;
     let parent = repo.head().ok().and_then(|h| h.peel_to_commit().ok());
-    let parents: Vec<&Commit<'_>> = parent.iter().collect();
+    let merge_parent = repo
+        .find_reference("MERGE_HEAD")
+        .ok()
+        .and_then(|r| r.peel_to_commit().ok());
+    let mut parents: Vec<&Commit<'_>> = parent.iter().collect();
+    if let Some(merge_parent) = &merge_parent
+        && parent.as_ref().is_none_or(|p| p.id() != merge_parent.id())
+    {
+        parents.push(merge_parent);
+    }
     let oid = repo.commit(
         Some("HEAD"),
         &signature,
@@ -335,6 +340,9 @@ pub fn commit(data_dir: &Path, identity: &GitIdentity, message: &str) -> Result<
         &tree,
         &parents,
     )?;
+    if merge_parent.is_some() {
+        repo.cleanup_state()?;
+    }
     Ok(oid.to_string())
 }
 
