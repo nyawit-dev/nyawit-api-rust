@@ -2,7 +2,7 @@
 //! detailed progress while it migrates to YAML, and the
 //! unsupported-extension refusal when the user says no.
 
-use iced::widget::{Space, column, container, row, text};
+use iced::widget::{Space, checkbox, column, container, row, text};
 use iced::{Alignment, Background, Border, Element, Length};
 
 use crate::i18n::t;
@@ -55,6 +55,7 @@ fn stage_label(stage: nyawit_store::collection_folder::BruMigrationStage) -> Str
     match stage {
         Stage::Scanning => t!("dialog.bru_stage_scanning").to_string(),
         Stage::Reading => t!("dialog.bru_stage_reading").to_string(),
+        Stage::BackingUp => t!("dialog.bru_stage_backup").to_string(),
         Stage::WritingYaml => t!("dialog.bru_stage_writing").to_string(),
         Stage::RemovingBru => t!("dialog.bru_stage_removing").to_string(),
         Stage::Verifying => t!("dialog.bru_stage_verifying").to_string(),
@@ -91,6 +92,43 @@ fn progress_bar<'a>(t: &'a Tokens, done: usize, total: usize) -> Element<'a, Mes
             ..Default::default()
         });
     row![filled, rest].width(Length::Fill).into()
+}
+
+fn backup_checkbox<'a>(t: &'static Tokens, backup: bool) -> Element<'a, Message> {
+    checkbox(backup)
+        .label(t!("dialog.bru_backup_label").to_string())
+        .on_toggle(|v| Message::Workspace(WorkspaceMsg::BruMigrationBackupToggled(v)))
+        .size(14)
+        .spacing(SPACE_MD)
+        .text_size(TEXT_SM)
+        .style(move |_, status| {
+            use iced::widget::checkbox::Status;
+            let checked = matches!(
+                status,
+                Status::Active { is_checked: true }
+                    | Status::Hovered { is_checked: true }
+                    | Status::Disabled { is_checked: true }
+            );
+            iced::widget::checkbox::Style {
+                background: Background::Color(if checked {
+                    crate::ui::components::button::BRUNO_ORANGE
+                } else {
+                    t.surface
+                }),
+                icon_color: iced::Color::WHITE,
+                border: Border {
+                    color: if checked {
+                        crate::ui::components::button::BRUNO_ORANGE
+                    } else {
+                        t.border_strong
+                    },
+                    width: if checked { 0.0 } else { HAIRLINE },
+                    radius: crate::ui::theme::RADIUS_XS.into(),
+                },
+                text_color: Some(t.text),
+            }
+        })
+        .into()
 }
 
 /// Compact non-blocking inline banner rendered for legacy `.bru` folders
@@ -156,7 +194,18 @@ pub(in crate::ui::layout) fn bru_workspace_banner<'a>(
     state: &'a AppState,
     t: &'static Tokens,
 ) -> Option<Element<'a, Message>> {
+    if state.bru_migration_detail_open {
+        return None;
+    }
     let dialog = state.bru_migration_dialog.as_ref()?;
+    // A finished report (success or failure) is a dialog, never a
+    // banner; see finish_bru_migration.
+    if matches!(
+        dialog,
+        BruMigrationDialog::Report { .. } | BruMigrationDialog::Failed { .. }
+    ) {
+        return None;
+    }
     let pending = dialog.pending();
     if !matches!(
         pending,
@@ -175,6 +224,9 @@ pub(in crate::ui::layout) fn bru_collection_banner<'a>(
     state: &'a AppState,
     t: &'static Tokens,
 ) -> Option<Element<'a, Message>> {
+    if state.bru_migration_detail_open {
+        return None;
+    }
     let dialog = state.bru_migration_dialog.as_ref()?;
     if !matches!(dialog.pending(), BruOpenAction::CollectionFolder(_)) {
         return None;
@@ -187,6 +239,9 @@ pub(in crate::ui::layout) fn bru_file_banner<'a>(
     state: &'a AppState,
     t: &'static Tokens,
 ) -> Option<Element<'a, Message>> {
+    if state.bru_migration_detail_open {
+        return None;
+    }
     let dialog = state.bru_migration_dialog.as_ref()?;
     if !matches!(dialog.pending(), BruOpenAction::SaveCollection(_)) {
         return None;
@@ -205,7 +260,11 @@ fn tier_banner<'a>(
         ..t.status.warning
     };
     match dialog {
-        BruMigrationDialog::Ask { folders, pending } => {
+        BruMigrationDialog::Ask {
+            folders,
+            pending,
+            backup,
+        } => {
             let count: usize = folders.iter().map(|f| f.bru_files).sum();
             let msg = match pending {
                 BruOpenAction::SaveCollection(_) => format!(
@@ -213,35 +272,25 @@ fn tier_banner<'a>(
                 ),
                 BruOpenAction::SwitchWorkspace(_)
                 | BruOpenAction::WorkspaceFolder(_)
-                | BruOpenAction::CollectionFolder(_) => format!(
-                    "Legacy .bru {scope} detected ({} folder(s), {count} files). Migrate to YAML or open without migrating to continue.",
-                    folders.len()
-                ),
-                BruOpenAction::Boot | BruOpenAction::Reload => format!(
-                    "Legacy .bru {scope} detected ({} folder(s), {count} files). Opened read-safe without changing disk.",
+                | BruOpenAction::CollectionFolder(_)
+                | BruOpenAction::Boot
+                | BruOpenAction::Detached
+                | BruOpenAction::Reload => format!(
+                    "Legacy .bru {scope} detected ({} folder(s), {count} files). Migrate to YAML to open this {scope}.",
                     folders.len()
                 ),
             };
-            Some(compact_banner(
-                t,
-                msg,
-                t.status.warning,
-                warn_bg,
-                vec![
-                    banner_button(
-                        t,
-                        "Migrate to YAML",
-                        true,
-                        send(WorkspaceMsg::BruMigrationAgreed),
-                    ),
-                    banner_button(
-                        t,
-                        "Dismiss",
-                        false,
-                        send(WorkspaceMsg::BruOpenWithoutMigration),
-                    ),
-                ],
-            ))
+            let actions = vec![
+                backup_checkbox(t, *backup),
+                banner_button(
+                    t,
+                    "Migrate to YAML",
+                    true,
+                    send(WorkspaceMsg::BruMigrationAgreed),
+                ),
+                banner_button(t, "Cancel", false, send(WorkspaceMsg::BruMigrationRefused)),
+            ];
+            Some(compact_banner(t, msg, t.status.warning, warn_bg, actions))
         }
         BruMigrationDialog::Progress { .. } => None, // Shown in bottom status bar
         BruMigrationDialog::Unsupported { .. } => Some(compact_banner(
@@ -256,18 +305,8 @@ fn tier_banner<'a>(
                 send(WorkspaceMsg::BruMigrationDialogClosed),
             )],
         )),
-        BruMigrationDialog::Failed { error, .. } => Some(compact_banner(
-            t,
-            format!(".bru migration failed: {error}"),
-            t.error_fill,
-            t.error_soft,
-            vec![banner_button(
-                t,
-                "Dismiss",
-                false,
-                send(WorkspaceMsg::BruMigrationDialogClosed),
-            )],
-        )),
+        // Finished reports are dialogs, never banners.
+        BruMigrationDialog::Report { .. } | BruMigrationDialog::Failed { .. } => None,
     }
 }
 
@@ -278,22 +317,24 @@ pub(in crate::ui::layout) fn bru_migration_dialog(state: &AppState) -> Element<'
     };
     let send = Message::Workspace;
     match dialog {
-        BruMigrationDialog::Ask { folders, pending } => {
+        BruMigrationDialog::Ask {
+            folders,
+            pending,
+            backup,
+        } => {
             // The same ask at open and at the first save of a folder
             // opened without migrating; only the wording differs.
             let saving = matches!(pending, BruOpenAction::SaveCollection(_));
-            let (title_key, body_key, without_key, yes_key) = if saving {
+            let (title_key, body_key, yes_key) = if saving {
                 (
                     "dialog.bru_save_title",
                     "dialog.bru_save_body",
-                    "dialog.bru_save_without",
                     "dialog.bru_save_yes",
                 )
             } else {
                 (
                     "dialog.bru_migrate_title",
                     "dialog.bru_migrate_body",
-                    "dialog.bru_migrate_without",
                     "dialog.bru_migrate_yes",
                 )
             };
@@ -301,6 +342,10 @@ pub(in crate::ui::layout) fn bru_migration_dialog(state: &AppState) -> Element<'
                 paragraph(t, t!(body_key).to_string()),
                 Space::new().height(SPACE_XL),
                 folder_lines(t, folders),
+                Space::new().height(SPACE_XL),
+                backup_checkbox(t, *backup),
+                Space::new().height(SPACE_XS),
+                paragraph(t, t!("dialog.bru_backup_hint").to_string()),
             ];
             Dialog {
                 width: WIDE,
@@ -313,18 +358,13 @@ pub(in crate::ui::layout) fn bru_migration_dialog(state: &AppState) -> Element<'
                         t!("dialog.bru_migrate_no").to_string(),
                         send(WorkspaceMsg::BruMigrationRefused),
                     ),
-                    cancel(
-                        t,
-                        t!(without_key).to_string(),
-                        send(WorkspaceMsg::BruOpenWithoutMigration),
-                    ),
                     confirm(
                         t,
                         t!(yes_key).to_string(),
                         send(WorkspaceMsg::BruMigrationAgreed),
                     ),
                 ],
-                dismiss: send(WorkspaceMsg::BruMigrationDetailClosed),
+                dismiss: send(WorkspaceMsg::BruMigrationRefused),
             }
             .view(t)
         }
@@ -463,6 +503,81 @@ pub(in crate::ui::layout) fn bru_migration_dialog(state: &AppState) -> Element<'
             Dialog {
                 width: MEDIUM,
                 title: title(t, t!("dialog.bru_failed_title").to_string()),
+                subtitle: None,
+                body: body.into(),
+                footer: vec![confirm(
+                    t,
+                    t!("dialog.close").to_string(),
+                    send(WorkspaceMsg::BruMigrationDialogClosed),
+                )],
+                dismiss: send(WorkspaceMsg::BruMigrationDialogClosed),
+            }
+            .view(t)
+        }
+        BruMigrationDialog::Report {
+            folders, report, ..
+        } => {
+            let mut body = column![
+                paragraph(
+                    t,
+                    t!(
+                        "dialog.bru_report_body",
+                        removed = report.bru_files_removed,
+                        requests = report.requests,
+                        yaml = report.yaml_files
+                    )
+                    .to_string(),
+                ),
+                Space::new().height(SPACE_XL),
+                folder_lines(t, folders),
+                Space::new().height(SPACE_XL),
+            ];
+            for result_line in &report.folder_results {
+                body = body.push(
+                    text(result_line.clone())
+                        .font(MONO)
+                        .size(TEXT_SM)
+                        .line_height(line(LINE_SM))
+                        .color(t.on_raised.text_muted),
+                );
+            }
+            if !report.folder_results.is_empty() {
+                body = body.push(Space::new().height(SPACE_XL));
+            }
+            if report.backups.is_empty() {
+                body = body.push(paragraph(t, t!("dialog.bru_report_no_backup").to_string()));
+            } else {
+                body = body.push(paragraph(
+                    t,
+                    t!("dialog.bru_report_backup", files = report.backup_files).to_string(),
+                ));
+                for path in &report.backups {
+                    body = body.push(
+                        text(path.display().to_string())
+                            .font(MONO)
+                            .size(TEXT_SM)
+                            .color(t.text),
+                    );
+                }
+            }
+            if !report.warnings.is_empty() {
+                body = body.push(Space::new().height(SPACE_XL));
+                body = body.push(paragraph(
+                    t,
+                    t!("dialog.bru_report_warnings", count = report.warnings.len()).to_string(),
+                ));
+                for warning in &report.warnings {
+                    body = body.push(
+                        text(warning.clone())
+                            .size(TEXT_SM)
+                            .line_height(line(LINE_SM))
+                            .color(t.on_raised.status.error),
+                    );
+                }
+            }
+            Dialog {
+                width: WIDE,
+                title: title(t, t!("dialog.bru_report_title").to_string()),
                 subtitle: None,
                 body: body.into(),
                 footer: vec![confirm(

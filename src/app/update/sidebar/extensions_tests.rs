@@ -1199,6 +1199,95 @@ fn workspace_ui_view_opens_renders_and_closes() {
 }
 
 #[test]
+fn contributed_views_dock_by_location_without_duplicates() {
+    let (mut state, _dir) = app();
+    state.sidebar.extension_views_schema.insert(
+        "dev.nyawit.panel-demo".into(),
+        vec![
+            nyawit_extensions::ContributedView {
+                id: "demo.sidebar".into(),
+                title: "Demo Sidebar".into(),
+                location: "sidebar".into(),
+            },
+            nyawit_extensions::ContributedView {
+                id: "demo.bottom".into(),
+                title: "Demo Bottom".into(),
+                location: "panel".into(),
+            },
+        ],
+    );
+    for (view_id, title) in [
+        ("demo.sidebar", "Demo Sidebar"),
+        ("demo.bottom", "Demo Bottom"),
+        ("demo.sidebar", "Demo Sidebar"),
+    ] {
+        let _ = handle(
+            &mut state,
+            SidebarMsg::ExtensionWorkspaceViewOpen {
+                extension_id: "dev.nyawit.panel-demo".into(),
+                view_id: view_id.into(),
+                title: title.into(),
+            },
+        );
+    }
+    assert!(state.sidebar.extension_workspace_view.is_none());
+    assert_eq!(state.sidebar.extension_panels.len(), 2);
+    assert_eq!(
+        state.sidebar.extension_panels[0].placement,
+        nyawit_extensions::ViewPlacement::Sidebar
+    );
+    assert_eq!(
+        state.sidebar.extension_panels[1].placement,
+        nyawit_extensions::ViewPlacement::Panel
+    );
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionUiLoaded(Ok((
+            "dev.nyawit.panel-demo".into(),
+            "demo.sidebar".into(),
+            nyawit_extensions::UiTree {
+                root: 0,
+                nodes: vec![nyawit_extensions::UiNode {
+                    kind: "heading".into(),
+                    text: Some("Halo panel".into()),
+                    action_id: None,
+                    direction: nyawit_extensions::UiDirection::Row,
+                    children: vec![],
+                }],
+            },
+        ))),
+    );
+    assert!(state.sidebar.extension_panels[0].tree.is_some());
+    assert!(state.sidebar.extension_panels[1].tree.is_none());
+    let t = crate::ui::theme::Tokens::for_theme(0);
+    assert!(
+        crate::ui::sidebar::extensions::docked_panels(
+            &state,
+            t,
+            nyawit_extensions::ViewPlacement::Sidebar
+        )
+        .is_some()
+    );
+    assert!(
+        crate::ui::sidebar::extensions::docked_panels(
+            &state,
+            t,
+            nyawit_extensions::ViewPlacement::Dialog
+        )
+        .is_none()
+    );
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionPanelClosed {
+            extension_id: "dev.nyawit.panel-demo".into(),
+            view_id: "demo.sidebar".into(),
+        },
+    );
+    assert_eq!(state.sidebar.extension_panels.len(), 1);
+    assert_eq!(state.sidebar.extension_panels[0].view_id, "demo.bottom");
+}
+
+#[test]
 fn opening_marketplace_tab_refreshes_cached_catalog() {
     let (mut state, _dir) = app();
     state.extension_ui.catalog_status = ext_ui::CatalogStatus::Cached;

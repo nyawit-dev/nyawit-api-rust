@@ -293,19 +293,33 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
             }
         }
         WorkspaceMsg::BruMigrationAgreed => start_bru_migration(state),
-        WorkspaceMsg::BruOpenWithoutMigration => open_without_migration(state),
+        WorkspaceMsg::BruMigrationBackupToggled(backup) => {
+            if let Some(BruMigrationDialog::Ask { backup: choice, .. }) =
+                &mut state.bru_migration_dialog
+            {
+                *choice = backup;
+            }
+            Task::none()
+        }
         WorkspaceMsg::BruMigrationRefused => {
-            if let Some(BruMigrationDialog::Ask { folders, pending }) =
-                state.bru_migration_dialog.take()
+            if let Some(BruMigrationDialog::Ask {
+                folders, pending, ..
+            }) = state.bru_migration_dialog.take()
             {
                 if matches!(pending, BruOpenAction::SaveCollection(_)) {
                     // Cancelling a save-migration: nothing is written,
                     // the edits stay in memory, the folder stays .bru.
-                    for folder in &folders {
-                        remember_folder(&mut state.bru_save_declined, &folder.path);
-                    }
+                    state.bru_migration_detail_open = false;
                     state.status_message = Some(
-                        "Not saved: the folder stays .bru and the edits are only in memory."
+                        "Not saved: migrate the .bru folder to YAML before saving changes."
+                            .to_owned(),
+                    );
+                } else if matches!(pending, BruOpenAction::SwitchWorkspace(_)) {
+                    // Cancelling a workspace switch simply dismisses the
+                    // prompt and stays on the current workspace.
+                    state.bru_migration_detail_open = false;
+                    state.status_message = Some(
+                        "Workspace switch cancelled; the .bru folder was left untouched."
                             .to_owned(),
                     );
                 } else {
@@ -373,7 +387,12 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
                 &state.bru_migration_dialog,
                 Some(BruMigrationDialog::Progress { .. })
             );
+            // A prompt already pending (say a workspace switch waiting
+            // on its answer) keeps its pending action: a badge click
+            // shows that prompt instead of silently replacing what
+            // its buttons would do.
             if !already_migrating
+                && state.bru_migration_dialog.is_none()
                 && let Some(root) = state.folder_collections.get(&collection_id).cloned()
                 && let Some(info) = nyawit_store::collection_folder::legacy_bru_info(&root)
             {
@@ -384,6 +403,7 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
                 state.bru_migration_dialog = Some(BruMigrationDialog::Ask {
                     folders: vec![BruFolderSummary::of(info)],
                     pending: BruOpenAction::SaveCollection(collection_id),
+                    backup: true,
                 });
             }
             if state.bru_migration_dialog.is_some() {
@@ -602,23 +622,20 @@ fn ask_bru_migration(
     folders: Vec<BruFolderSummary>,
     pending: BruOpenAction,
 ) -> bool {
-    // A reload (watcher, pull) of a folder already opened without
-    // migration does not ask again; an explicit opening does.
-    let folders: Vec<BruFolderSummary> = if matches!(pending, BruOpenAction::Reload) {
-        folders
-            .into_iter()
-            .filter(|folder| {
-                !state
-                    .bru_without_migration
-                    .iter()
-                    .any(|known| same_folder(known, &folder.path))
-            })
-            .collect()
-    } else {
-        folders
-    };
     if folders.is_empty() {
         return false;
+    }
+    if matches!(
+        state.bru_migration_dialog,
+        Some(BruMigrationDialog::Progress { .. })
+    ) {
+        // A migration is already running: this opening waits instead
+        // of replacing the progress dialog, which would orphan the
+        // running migration and lose the opening it was for.
+        state.bru_migration_detail_open = true;
+        state.status_message =
+            Some("A .bru migration is already running; wait for it to finish first.".to_owned());
+        return true;
     }
     for folder in &folders {
         state.bru_migration_states.insert(
@@ -633,7 +650,11 @@ fn ask_bru_migration(
     ) {
         state.bru_migration_detail_open = true;
     }
-    state.bru_migration_dialog = Some(BruMigrationDialog::Ask { folders, pending });
+    state.bru_migration_dialog = Some(BruMigrationDialog::Ask {
+        folders,
+        pending,
+        backup: true,
+    });
     true
 }
 
@@ -641,74 +662,26 @@ fn ask_bru_migration(
 /// reload paths that do not go through `reload_from_files` (the file
 /// watcher). Returns `true` when the dialog is up.
 pub(in crate::app) fn ask_bru_migration_if_needed(state: &mut AppState) -> bool {
-    if state.bru_migration_dialog.is_some() || state.workspace_not_opened {
-        return state.bru_migration_dialog.is_some();
+    match &state.bru_migration_dialog {
+        // An unanswered ask or a running migration owns the prompt.
+        Some(BruMigrationDialog::Ask { .. } | BruMigrationDialog::Progress { .. }) => {
+            return true;
+        }
+        // A finished report / refusal / failure is informational:
+        // a fresh external .bru change asks again instead of being
+        // swallowed by the stale banner.
+        Some(_) => {
+            state.bru_migration_dialog = None;
+            state.bru_migration_detail_open = false;
+        }
+        None => {}
+    }
+    if state.workspace_not_opened {
+        return false;
     }
     let extra = registered_folder_paths(&state.collection_folders);
     let folders = bru_folders_in_workspace(&state.workspace_dir.clone(), &extra);
     ask_bru_migration(state, folders, BruOpenAction::Reload)
-}
-
-fn remember_folder(list: &mut Vec<std::path::PathBuf>, path: &std::path::Path) {
-    if !list.iter().any(|known| same_folder(known, path)) {
-        list.push(path.to_path_buf());
-    }
-}
-
-/// The user refused migration: the project opens as-is from its
-/// `.bru` files, fully working and untouched, exactly as it did
-/// before the migration dialog existed. At a save, refusing keeps
-/// the edits in memory only — nothing is written, nothing migrates
-/// silently, and later saves this session do not re-ask.
-fn open_without_migration(state: &mut AppState) -> Task<Message> {
-    let Some(BruMigrationDialog::Ask { folders, pending }) = state.bru_migration_dialog.take()
-    else {
-        return Task::none();
-    };
-    state.bru_migration_detail_open = false;
-    for folder in &folders {
-        remember_folder(&mut state.bru_without_migration, &folder.path);
-        state.bru_migration_states.insert(
-            folder.path.clone(),
-            crate::state::workspaces::BruMigrationStatus::Dismissed,
-        );
-    }
-    let task = match pending {
-        BruOpenAction::SaveCollection(_) => {
-            for folder in &folders {
-                remember_folder(&mut state.bru_save_declined, &folder.path);
-            }
-            state.status_message = Some(
-                "Not saved: the folder stays .bru and the edits are only in memory. Reopen the folder and agree to migrate when you want them written."
-                    .to_owned(),
-            );
-            return Task::none();
-        }
-        BruOpenAction::CollectionFolder(path) => {
-            open_collection_folder_now(state, path);
-            Task::none()
-        }
-        BruOpenAction::WorkspaceFolder(path) => open_workspace_folder_now(state, path),
-        BruOpenAction::SwitchWorkspace(id) => switch_now(state, &id),
-        BruOpenAction::Boot => {
-            state.workspace_not_opened = false;
-            state.boot_loading = true;
-            crate::app::boot::boot_load_task(state)
-        }
-        BruOpenAction::Reload => {
-            reload_from_files_now(state, state.workspace_dir.clone());
-            Task::none()
-        }
-    };
-    // Reopening asked again, so a later save asks again too.
-    state
-        .bru_save_declined
-        .retain(|known| !folders.iter().any(|f| same_folder(known, &f.path)));
-    state.status_message = Some(
-        "Opened without migrating: the .bru files are untouched. The first save will ask before migrating."
-            .to_owned(),
-    );
-    task
 }
 
 /// One finished stage, as a line in the progress dialog's log.
@@ -721,6 +694,7 @@ fn bru_stage_done_line(
     match stage {
         Stage::Scanning => format!("Scanned {total} .bru files"),
         Stage::Reading => format!("Read {total} requests"),
+        Stage::BackingUp => format!("Backed up {done} .bru files"),
         Stage::WritingYaml => format!("Wrote {done} YAML files"),
         Stage::RemovingBru => format!("Removed {done} .bru files"),
         Stage::Verifying => "Verified the YAML folder".to_owned(),
@@ -731,11 +705,21 @@ fn bru_stage_done_line(
 /// streaming per-stage, per-file progress into the dialog. The
 /// opening that was waiting continues in `finish_bru_migration`.
 fn start_bru_migration(state: &mut AppState) -> Task<Message> {
-    let Some(BruMigrationDialog::Ask { folders, pending }) = state.bru_migration_dialog.take()
+    let Some(BruMigrationDialog::Ask {
+        folders,
+        pending,
+        backup,
+    }) = state.bru_migration_dialog.take()
     else {
         return Task::none();
     };
-    state.bru_migration_detail_open = false;
+    // Keep the progress modal visible when the user agreed from a
+    // workspace-switch / open-workspace modal; they can still press
+    // "Run in background" to minimize it to the status bar pill.
+    state.bru_migration_detail_open = matches!(
+        pending,
+        BruOpenAction::SwitchWorkspace(_) | BruOpenAction::WorkspaceFolder(_)
+    );
     let paths: Vec<std::path::PathBuf> = folders.iter().map(|f| f.path.clone()).collect();
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let cancel_worker = cancel.clone();
@@ -782,12 +766,16 @@ fn start_bru_migration(state: &mut AppState) -> Task<Message> {
                     bru_files_removed: 0,
                     environments: Vec::new(),
                     warnings: Vec::new(),
+                    backups: Vec::new(),
+                    backup_files: 0,
+                    folder_outcomes: Vec::new(),
                 };
                 let mut result = Ok(());
                 for (folder_index, path) in paths.iter().enumerate() {
                     let progress_sender = work_sender.clone();
-                    let migrated = nyawit_store::collection_folder::migrate_legacy_bru_cancellable(
+                    let migrated = nyawit_store::collection_folder::migrate_legacy_bru_with_backup(
                         path,
+                        backup,
                         &cancel_worker,
                         &mut |progress| {
                             if let Ok(mut sender) = progress_sender.lock() {
@@ -808,8 +796,19 @@ fn start_bru_migration(state: &mut AppState) -> Task<Message> {
                             summary.bru_files_removed += report.bru_files_removed;
                             summary.environments.extend(report.environments_read);
                             summary.warnings.extend(report.warnings);
+                            summary.backup_files += report.backup_files;
+                            if let Some(backup_path) = report.backup_path {
+                                summary.backups.push(backup_path);
+                            }
+                            summary.folder_outcomes.push((
+                                path.clone(),
+                                Ok((report.requests, report.yaml_files, report.bru_files_removed)),
+                            ));
                         }
                         Err(e) => {
+                            summary
+                                .folder_outcomes
+                                .push((path.clone(), Err(e.to_string())));
                             result = Err(format!("{}: {e}", path.display()));
                             break;
                         }
@@ -818,7 +817,7 @@ fn start_bru_migration(state: &mut AppState) -> Task<Message> {
                 // The finish message must land even when progress
                 // filled the channel: retry until the dialog drains it.
                 let finished = Message::Workspace(WorkspaceMsg::BruMigrationFinished(
-                    result.map(|()| summary),
+                    result.map(|()| summary.clone()).map_err(|e| (e, summary)),
                 ));
                 loop {
                     let sent = work_sender
@@ -836,12 +835,66 @@ fn start_bru_migration(state: &mut AppState) -> Task<Message> {
     ))
 }
 
+/// Ensures every migrated folder sitting under `workspace_dir/collections/`
+/// is listed in `workspace.yml`: before migration, unlisted legacy `.bru`
+/// folders were adopted automatically, whereas YAML folders are strictly
+/// manifest-driven and would otherwise disappear right after migrating.
+fn register_migrated_in_workspace(workspace_dir: &std::path::Path, folders: &[BruFolderSummary]) {
+    if !nyawit_store::bruno_workspace::is_workspace(workspace_dir) {
+        return;
+    }
+    let Ok(mut manifest) = nyawit_store::bruno_workspace::read_manifest(workspace_dir) else {
+        return;
+    };
+    let collections_dir = workspace_dir.join("collections");
+    let mut changed = false;
+    for folder in folders {
+        let in_collections = folder
+            .path
+            .parent()
+            .is_some_and(|parent| same_folder(parent, &collections_dir));
+        if !in_collections {
+            continue;
+        }
+        if manifest
+            .collections
+            .iter()
+            .any(|entry| same_folder(&entry.path, &folder.path))
+        {
+            continue;
+        }
+        let name = nyawit_store::collection_folder::read_shallow(&folder.path)
+            .ok()
+            .and_then(|s| s.outcome.collections.into_iter().next())
+            .map_or_else(
+                || {
+                    folder
+                        .path
+                        .file_name()
+                        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+                },
+                |c| c.collection.name,
+            );
+        manifest
+            .collections
+            .push(nyawit_store::WorkspaceCollectionRef {
+                name,
+                path: folder.path.clone(),
+                remote: None,
+            });
+        changed = true;
+    }
+    if changed {
+        let _ = nyawit_store::bruno_workspace::write_manifest(workspace_dir, &manifest);
+    }
+}
+
 /// Migration ended: on success the waiting opening continues and the
 /// project opens in YAML; on failure the dialog says why and nothing
 /// opens.
 fn finish_bru_migration(
     state: &mut AppState,
-    result: Result<BruMigrationSummary, String>,
+    result: Result<BruMigrationSummary, (String, BruMigrationSummary)>,
 ) -> Task<Message> {
     state.bru_migration_cancel = None;
     let Some(BruMigrationDialog::Progress {
@@ -850,29 +903,86 @@ fn finish_bru_migration(
     else {
         return Task::none();
     };
+    // Mark each folder by its own outcome, never the combined
+    // totals: a folder that migrated before a later one failed is
+    // Done, the failed one is Failed, unattempted ones ask again.
+    let mark_outcomes = |state: &mut AppState, summary: &BruMigrationSummary| {
+        for folder in &folders {
+            let status = match summary
+                .folder_outcomes
+                .iter()
+                .find(|(path, _)| same_folder(path, &folder.path))
+            {
+                Some((_, Ok((requests, yaml_files, bru_files_removed)))) => {
+                    crate::state::workspaces::BruMigrationStatus::Done {
+                        requests: *requests,
+                        yaml_files: *yaml_files,
+                        bru_files_removed: *bru_files_removed,
+                    }
+                }
+                Some((_, Err(error))) => crate::state::workspaces::BruMigrationStatus::Failed {
+                    error: error.clone(),
+                },
+                None => crate::state::workspaces::BruMigrationStatus::NotAsked,
+            };
+            state
+                .bru_migration_states
+                .insert(folder.path.clone(), status);
+        }
+    };
     let summary = match result {
         Ok(summary) => {
-            for folder in &folders {
-                state.bru_migration_states.insert(
-                    folder.path.clone(),
-                    crate::state::workspaces::BruMigrationStatus::Done {
-                        requests: summary.requests,
-                        yaml_files: summary.yaml_files,
-                        bru_files_removed: summary.bru_files_removed,
-                    },
-                );
-            }
+            mark_outcomes(state, &summary);
             summary
         }
-        Err(error) => {
-            for folder in &folders {
-                state.bru_migration_states.insert(
-                    folder.path.clone(),
-                    crate::state::workspaces::BruMigrationStatus::Failed {
-                        error: error.clone(),
-                    },
-                );
+        Err((error, summary)) if error.ends_with("migration cancelled") => {
+            state.bru_migration_detail_open = false;
+            mark_outcomes(state, &summary);
+            state.status_message = Some(if summary.backups.is_empty() {
+                "Migration cancelled; the .bru files were left untouched.".to_owned()
+            } else {
+                format!(
+                    "Migration cancelled; the .bru files were left untouched. Backup kept at {}.",
+                    summary
+                        .backups
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            });
+            return Task::none();
+        }
+        Err((error, summary)) => {
+            mark_outcomes(state, &summary);
+            let mut error = error;
+            if !summary.backups.is_empty() {
+                error.push_str(&format!(
+                    "\nBackup of the original .bru files kept at: {}",
+                    summary
+                        .backups
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
             }
+            let done: Vec<String> = summary
+                .folder_outcomes
+                .iter()
+                .filter(|(_, outcome)| outcome.is_ok())
+                .map(|(path, _)| path.display().to_string())
+                .collect();
+            if !done.is_empty() {
+                error.push_str(&format!(
+                    "\nAlready migrated to YAML before the failure: {}",
+                    done.join(", ")
+                ));
+            }
+            // The failure report is a dialog, never a banner: the
+            // error, backup location and already-migrated folders
+            // are too long for one inline strip.
+            state.bru_migration_detail_open = true;
             state.bru_migration_dialog = Some(BruMigrationDialog::Failed {
                 folders,
                 pending,
@@ -881,43 +991,70 @@ fn finish_bru_migration(
             return Task::none();
         }
     };
-    let mut status = format!(
+    // The status bar carries only the short outcome; warnings and
+    // the backup location live in the report dialog, not in a long
+    // strip that truncates exactly the part the user needs.
+    let status = format!(
         "Migrated {} .bru files to YAML ({} requests, {} YAML files).",
         summary.bru_files_removed, summary.requests, summary.yaml_files
     );
-    if !summary.warnings.is_empty() {
-        status.push_str(&format!(
-            " {} file(s) couldn't be imported and stayed untouched: {}",
-            summary.warnings.len(),
-            summary.warnings.join("; ")
-        ));
-    }
+    let report = crate::state::workspaces::BruMigrationReportView {
+        requests: summary.requests,
+        yaml_files: summary.yaml_files,
+        bru_files_removed: summary.bru_files_removed,
+        warnings: summary.warnings.clone(),
+        backups: summary.backups.clone(),
+        backup_files: summary.backup_files,
+        folder_results: summary
+            .folder_outcomes
+            .iter()
+            .map(|(path, outcome)| match outcome {
+                Ok((requests, yaml_files, removed)) => format!(
+                    "{}: {requests} requests, {yaml_files} YAML files, {removed} .bru removed",
+                    path.display()
+                ),
+                Err(error) => format!("{}: failed ({error})", path.display()),
+            })
+            .collect(),
+    };
+    let report_folders = folders.clone();
+    let report_pending = pending.clone();
     let environments = summary.environments;
     let task = match pending {
+        // The user switched away while this migrated in the
+        // background: report the migration, open nothing.
+        BruOpenAction::Detached => Task::none(),
         BruOpenAction::CollectionFolder(path) => {
             open_collection_folder_now(state, path);
             Task::none()
         }
-        BruOpenAction::WorkspaceFolder(path) => open_workspace_folder_now(state, path),
-        BruOpenAction::SwitchWorkspace(id) => switch_now(state, &id),
+        BruOpenAction::WorkspaceFolder(path) => {
+            register_migrated_in_workspace(&path, &folders);
+            open_workspace_folder_now(state, path)
+        }
+        BruOpenAction::SwitchWorkspace(id) => {
+            if let Some(info) = state.workspaces.get(&id).cloned() {
+                let dir = state.workspaces.dir_of(&info);
+                register_migrated_in_workspace(&dir, &folders);
+            }
+            switch_now(state, &id)
+        }
         BruOpenAction::Boot => {
+            let dir = state.workspace_dir.clone();
+            register_migrated_in_workspace(&dir, &folders);
             state.workspace_not_opened = false;
             state.pending_bru_environments.clone_from(&environments);
             crate::app::boot::boot_load_task(state)
         }
         BruOpenAction::Reload => {
-            reload_from_files_now(state, state.workspace_dir.clone());
+            let dir = state.workspace_dir.clone();
+            register_migrated_in_workspace(&dir, &folders);
+            reload_from_files_now(state, dir);
             Task::none()
         }
         BruOpenAction::SaveCollection(collection_id) => {
             // The folder is YAML now; the waiting save lands in it,
             // in-memory edits winning over the migrated disk copy.
-            state
-                .bru_without_migration
-                .retain(|known| !folders.iter().any(|f| same_folder(known, &f.path)));
-            state
-                .bru_save_declined
-                .retain(|known| !folders.iter().any(|f| same_folder(known, &f.path)));
             match crate::app::boot::write_folder_collection(state, &collection_id) {
                 Ok(()) => {
                     state.status_message =
@@ -929,11 +1066,35 @@ fn finish_bru_migration(
                 }
             }
             restore_migrated_env_values(state, &environments);
+            state.bru_migration_detail_open = true;
+            state.bru_migration_dialog = Some(BruMigrationDialog::Report {
+                folders: report_folders,
+                pending: report_pending,
+                report,
+            });
             return Task::none();
         }
     };
+    // The result report is always a dialog until the user closes
+    // it — never the workspace banner. The counts, per-folder
+    // results, warnings and backup path do not fit one inline
+    // strip, and a workspace switch on the way here clears the
+    // detail flag, which is how the report used to end up as a
+    // long banner under the title bar.
+    state.bru_migration_detail_open = true;
+    state.bru_migration_dialog = Some(BruMigrationDialog::Report {
+        folders: report_folders,
+        pending: report_pending,
+        report,
+    });
     restore_migrated_env_values(state, &environments);
-    state.status_message = Some(status);
+    if !state
+        .status_message
+        .as_deref()
+        .is_some_and(|m| m.starts_with("Couldn't "))
+    {
+        state.status_message = Some(status);
+    }
     task
 }
 
@@ -970,7 +1131,7 @@ fn close_bru_dialog(state: &mut AppState) {
         state.boot_loading = false;
         state.workspace_not_opened = true;
         state.status_message = Some(
-            "Project not opened. Open or switch to another workspace, or reopen this one and choose migrate or open without migrating."
+            "Project not opened. Open or switch to another workspace, or reopen this one and migrate it to YAML."
                 .to_owned(),
         );
     }
@@ -1112,6 +1273,17 @@ fn confirm_delete(state: &mut AppState) {
 /// first: a target still holding them is not opened until the user
 /// agrees to migrate them to YAML.
 fn switch(state: &mut AppState, id: &str) -> Task<Message> {
+    if matches!(
+        &state.bru_migration_dialog,
+        Some(BruMigrationDialog::Progress { .. })
+    ) {
+        state.bru_migration_detail_open = true;
+        state.status_message = Some(
+            "Wait for the .bru migration to finish or cancel it before switching workspaces."
+                .to_owned(),
+        );
+        return Task::none();
+    }
     if id == state.workspaces.active_id() && state.workspace_not_opened {
         // Re-opening the refused startup workspace asks again.
         let extra = registered_folder_paths(&state.collection_folders);
@@ -1233,6 +1405,7 @@ fn switch_now(state: &mut AppState, id: &str) -> Task<Message> {
         .unwrap_or_else(|| format!("Switched to workspace '{}'.", info.name));
     let title_bar_before = state.window_prefs.system_title_bar;
     apply(state, loaded, dir);
+    detach_bru_prompt_after_switch(state);
     state.collection_folders = target_folders;
     state.status_message = Some(status);
 
@@ -1245,6 +1418,23 @@ fn switch_now(state: &mut AppState, id: &str) -> Task<Message> {
         tasks.push(super::window_decorations_toggle());
     }
     Task::batch(tasks)
+}
+
+/// A `.bru` prompt belongs to the workspace (or the abandoned
+/// opening) it was asked in, never to the workspace just switched
+/// to: an unanswered ask — its banner included — is dropped, so its
+/// Dismiss/Migrate buttons cannot later switch or migrate behind
+/// the user's back from a clean workspace. A migration already
+/// running keeps running in the background, but its pending opening
+/// is detached so finishing it opens and switches nothing. The boot
+/// banner is untouched: boot loading does not come through here.
+fn detach_bru_prompt_after_switch(state: &mut AppState) {
+    state.bru_migration_detail_open = false;
+    if let Some(BruMigrationDialog::Progress { pending, .. }) = &mut state.bru_migration_dialog {
+        *pending = BruOpenAction::Detached;
+    } else {
+        state.bru_migration_dialog = None;
+    }
 }
 
 /// Replaces everything that belongs to the old workspace with the loaded
@@ -1413,6 +1603,12 @@ pub(super) fn apply_reload(
 /// `storage_error` set when the load named one; the caller words the
 /// status line.
 pub(super) fn reload_workspace_data(state: &mut AppState) -> bool {
+    // Every reload path gates on legacy .bru the same way: an
+    // external change that brought .bru folders in asks about
+    // migration instead of loading them as-is.
+    if ask_bru_migration_if_needed(state) {
+        return false;
+    }
     // Land queued writes first. Nothing is persisted on the reload's
     // behalf: the session on disk is whatever the last manual save
     // (Ctrl+Shift+S) or session autosave tick wrote.
@@ -1479,7 +1675,16 @@ pub(super) fn reload_workspace_data(state: &mut AppState) -> bool {
 /// collection folder.
 fn open_workspace_folder(state: &mut AppState, path: std::path::PathBuf) -> Task<Message> {
     if nyawit_store::bruno_workspace::is_workspace(&path) {
-        let folders = bru_folders_in_workspace(&path, &[]);
+        // Scan the target workspace's registered collection folders
+        // too, exactly as switching to it does: opening must not
+        // load a registered .bru folder the switch would have asked
+        // about (clone/open-folder arrive through here as well).
+        let registry_dir = crate::app::boot::collection_registry_dir(&state.data_dir, &path);
+        let extra = nyawit_store::CollectionFolderRegistry::load_if_exists(&registry_dir)
+            .ok()
+            .flatten()
+            .map_or_else(Vec::new, |registry| registered_folder_paths(&registry));
+        let folders = bru_folders_in_workspace(&path, &extra);
         if ask_bru_migration(state, folders, BruOpenAction::WorkspaceFolder(path.clone())) {
             return Task::none();
         }
@@ -1878,7 +2083,15 @@ pub(super) fn reload_workspace(state: &mut AppState) {
 /// `.bru` folders an external change brought in first: they are not
 /// loaded until the user agrees to migrate them.
 pub(super) fn reload_from_files(state: &mut AppState, dir: std::path::PathBuf) {
-    if state.bru_migration_dialog.is_some() || state.workspace_not_opened {
+    match &state.bru_migration_dialog {
+        Some(BruMigrationDialog::Ask { .. } | BruMigrationDialog::Progress { .. }) => return,
+        Some(_) => {
+            state.bru_migration_dialog = None;
+            state.bru_migration_detail_open = false;
+        }
+        None => {}
+    }
+    if state.workspace_not_opened {
         return;
     }
     let extra = registered_folder_paths(&state.collection_folders);
@@ -2751,7 +2964,10 @@ mod tests {
 
         send(&mut state, WorkspaceMsg::BruMigrationAgreed);
         // Migrated, then opened as YAML.
-        assert!(state.bru_migration_dialog.is_none());
+        assert!(matches!(
+            state.bru_migration_dialog,
+            Some(BruMigrationDialog::Report { .. })
+        ));
         assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
         assert!(legacy.join("opencollection.yml").is_file());
         assert!(legacy.join("ping.yml").is_file());
@@ -2764,6 +2980,50 @@ mod tests {
             "{:?}",
             state.status_message
         );
+        // Backup defaults on: the report names the backup folder and
+        // the original .bru files are inside it.
+        let Some(BruMigrationDialog::Report { report, .. }) = &state.bru_migration_dialog else {
+            panic!("report expected");
+        };
+        assert_eq!(report.backups.len(), 1);
+        assert!(report.backups[0].join("ping.bru").is_file());
+        assert_eq!(report.folder_results.len(), 1);
+        // The report is a dialog; the backup path lives there, not
+        // in the status bar strip.
+        assert!(state.bru_migration_detail_open && state.modal_open());
+        assert!(
+            !state
+                .status_message
+                .as_deref()
+                .is_some_and(|m| m.contains("Backup of")),
+            "{:?}",
+            state.status_message
+        );
+        send(&mut state, WorkspaceMsg::BruMigrationDialogClosed);
+        assert!(state.bru_migration_dialog.is_none());
+        assert!(!state.bru_migration_detail_open);
+    }
+
+    #[test]
+    fn declining_the_backup_migrates_without_keeping_one() {
+        let dir = TempDir::new("bru-open-no-backup");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        let legacy = dir.path().join("legacy");
+        write_bru_folder(&legacy);
+
+        send(
+            &mut state,
+            WorkspaceMsg::CollectionFolderPicked(Some(legacy.clone())),
+        );
+        send(&mut state, WorkspaceMsg::BruMigrationBackupToggled(false));
+        send(&mut state, WorkspaceMsg::BruMigrationAgreed);
+        let Some(BruMigrationDialog::Report { report, .. }) = &state.bru_migration_dialog else {
+            panic!("report expected");
+        };
+        assert!(report.backups.is_empty());
+        assert!(!legacy.join(".nyawit").exists());
+        assert!(legacy.join("ping.yml").is_file());
+        assert!(!legacy.join("ping.bru").exists());
     }
 
     #[test]
@@ -2801,33 +3061,19 @@ mod tests {
     }
 
     #[test]
-    fn refusing_migration_opens_bru_as_is_and_save_asks_before_migrating() {
-        let dir = TempDir::new("bru-open-without");
+    fn cancelling_save_migration_keeps_bru_untouched_and_reasks_on_next_save() {
+        let dir = TempDir::new("bru-save-cancel");
         let mut state = crate::app::boot::load(dir.path().join("data"));
         let legacy = dir.path().join("legacy");
         write_bru_folder(&legacy);
         let before = std::fs::read_to_string(legacy.join("ping.bru")).unwrap();
-
-        send(
-            &mut state,
-            WorkspaceMsg::CollectionFolderPicked(Some(legacy.clone())),
-        );
-        send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
-        // Opened fully from .bru, untouched, no YAML written.
-        assert!(state.bru_migration_dialog.is_none());
-        let collection_id = state
-            .collections
-            .iter()
-            .find(|c| c.name == "Legacy API")
-            .expect("legacy collection opened")
-            .id
-            .clone();
-        assert_eq!(
-            std::fs::read_to_string(legacy.join("ping.bru")).unwrap(),
-            before
-        );
-        assert!(!legacy.join("opencollection.yml").exists());
-        assert!(!legacy.join("ping.yml").exists());
+        let shallow = nyawit_store::collection_folder::read_shallow(&legacy).unwrap();
+        let imported = shallow.outcome.collections.into_iter().next().unwrap();
+        let collection_id = imported.collection.id.clone();
+        state
+            .folder_collections
+            .insert(collection_id.clone(), legacy.clone());
+        state.collections.push(imported.collection);
 
         // A save does not migrate silently: it asks first.
         let result = crate::app::boot::write_folder_collection(&mut state, &collection_id);
@@ -2840,17 +3086,22 @@ mod tests {
         assert!(legacy.join("ping.bru").is_file());
         assert!(!legacy.join("ping.yml").exists());
 
-        // Staying without migration: unsaved, .bru untouched, and a
-        // further save does not re-ask this session.
-        send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
+        // Cancelling keeps edits unsaved, .bru untouched, and closes cleanly.
+        send(&mut state, WorkspaceMsg::BruMigrationRefused);
         assert!(state.bru_migration_dialog.is_none());
-        assert!(crate::app::boot::write_folder_collection(&mut state, &collection_id).is_err());
-        assert!(state.bru_migration_dialog.is_none());
+        assert!(!state.bru_migration_detail_open);
         assert_eq!(
             std::fs::read_to_string(legacy.join("ping.bru")).unwrap(),
             before
         );
         assert!(!legacy.join("ping.yml").exists());
+
+        // Next save asks again since migration is still required.
+        assert!(crate::app::boot::write_folder_collection(&mut state, &collection_id).is_err());
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(BruMigrationDialog::Ask { .. })
+        ));
     }
 
     #[test]
@@ -2859,28 +3110,24 @@ mod tests {
         let mut state = crate::app::boot::load(dir.path().join("data"));
         let legacy = dir.path().join("legacy");
         write_bru_folder(&legacy);
-
-        send(
-            &mut state,
-            WorkspaceMsg::CollectionFolderPicked(Some(legacy.clone())),
-        );
-        send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
-        let collection_id = state
-            .collections
-            .iter()
-            .find(|c| c.name == "Legacy API")
-            .expect("legacy collection opened")
-            .id
-            .clone();
+        let shallow = nyawit_store::collection_folder::read_shallow(&legacy).unwrap();
+        let mut imported = shallow.outcome.collections.into_iter().next().unwrap();
+        let collection_id = imported.collection.id.clone();
+        state
+            .folder_collections
+            .insert(collection_id.clone(), legacy.clone());
+        state.collections.push(imported.collection);
+        state
+            .requests
+            .entry(collection_id.clone())
+            .or_default()
+            .append(&mut imported.requests);
         // An in-memory edit, as a tab save would stage it.
-        let request_id = {
+        {
             let bucket = state.requests.get_mut(&collection_id).unwrap();
             let request = bucket.iter_mut().find(|r| r.name == "Ping").unwrap();
             request.url = "https://x.io/ping-edited".to_owned();
-            request.id.clone()
-        };
-        state.lazy.stub_requests.remove(&request_id);
-        state.lazy.stub_paths.remove(&request_id);
+        }
 
         assert!(crate::app::boot::write_folder_collection(&mut state, &collection_id).is_err());
         assert!(matches!(
@@ -2889,7 +3136,10 @@ mod tests {
         ));
         send(&mut state, WorkspaceMsg::BruMigrationAgreed);
         // Migrated with progress, then the edit was saved into YAML.
-        assert!(state.bru_migration_dialog.is_none());
+        assert!(matches!(
+            state.bru_migration_dialog,
+            Some(BruMigrationDialog::Report { .. })
+        ));
         assert!(!legacy.join("ping.bru").exists());
         let yaml = std::fs::read_to_string(legacy.join("ping.yml")).unwrap();
         assert!(yaml.contains("ping-edited"), "{yaml}");
@@ -2978,7 +3228,10 @@ mod tests {
             WorkspaceMsg::FolderPickedForOpen(Some(workspace.clone())),
         );
         send(&mut state, WorkspaceMsg::BruMigrationAgreed);
-        assert!(state.bru_migration_dialog.is_none());
+        assert!(matches!(
+            state.bru_migration_dialog,
+            Some(BruMigrationDialog::Report { .. })
+        ));
         assert_eq!(state.workspaces.active().name, "Team");
         assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
         assert!(legacy.join("ping.yml").is_file());
@@ -2986,8 +3239,8 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_workspace_without_migration_opens_it_as_is() {
-        let dir = TempDir::new("bru-open-workspace-without");
+    fn opening_a_workspace_requires_migration_or_cancel() {
+        let dir = TempDir::new("bru-open-workspace-migrate");
         let mut state = crate::app::boot::load(dir.path().join("data"));
         let workspace = dir.path().join("team-workspace");
         let legacy = workspace.join("collections/legacy");
@@ -3015,18 +3268,26 @@ mod tests {
             &state.bru_migration_dialog,
             Some(BruMigrationDialog::Ask { .. })
         ));
-        send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
-        // One answer opens it: no second dialog, switched in, .bru as-is.
-        assert!(state.bru_migration_dialog.is_none());
+        send(&mut state, WorkspaceMsg::BruMigrationAgreed);
+        assert!(matches!(
+            state.bru_migration_dialog,
+            Some(BruMigrationDialog::Report { .. })
+        ));
+        // The result report is a dialog, not a banner — also after
+        // the switch that used to clear the detail flag.
+        assert!(
+            state.bru_migration_detail_open && state.modal_open(),
+            "migration report must show as a dialog"
+        );
         assert_eq!(state.workspaces.active().name, "Team");
         assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
-        assert!(legacy.join("ping.bru").is_file());
-        assert!(!legacy.join("ping.yml").exists());
+        assert!(legacy.join("ping.yml").is_file());
+        assert!(!legacy.join("ping.bru").exists());
     }
 
     #[test]
-    fn boot_dialog_open_without_migration_loads_the_project() {
-        let dir = TempDir::new("bru-boot-without");
+    fn boot_dialog_migrates_and_loads_the_project() {
+        let dir = TempDir::new("bru-boot-migrate");
         // The startup workspace holds the .bru collection under
         // collections/ but its manifest does not list it yet.
         let legacy = dir.path().join("data/collections/legacy");
@@ -3049,20 +3310,24 @@ mod tests {
         state.bru_migration_dialog = Some(BruMigrationDialog::Ask {
             folders: vec![bru_folder_summary(&legacy).unwrap()],
             pending: BruOpenAction::Boot,
+            backup: true,
         });
 
-        send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
-        assert!(state.bru_migration_dialog.is_none());
+        send(&mut state, WorkspaceMsg::BruMigrationAgreed);
+        assert!(matches!(
+            state.bru_migration_dialog,
+            Some(BruMigrationDialog::Report { .. })
+        ));
         assert!(!state.boot_loading);
         assert!(!state.workspace_not_opened);
         assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
-        assert!(legacy.join("ping.bru").is_file());
-        assert!(!legacy.join("ping.yml").exists());
+        assert!(legacy.join("ping.yml").is_file());
+        assert!(!legacy.join("ping.bru").exists());
     }
 
     #[test]
-    fn switching_to_a_bru_workspace_without_migration_opens_it_as_is() {
-        let dir = TempDir::new("bru-switch-without");
+    fn switching_to_a_bru_workspace_cancel_closes_cleanly_and_migrate_opens_yaml() {
+        let dir = TempDir::new("bru-switch-migrate");
         let mut state = crate::app::boot::load(dir.path().join("data"));
         // A second workspace whose collections/ holds a .bru folder.
         create(&mut state, "Team");
@@ -3072,7 +3337,7 @@ mod tests {
         send(&mut state, WorkspaceMsg::Switch("default".into()));
         assert_eq!(state.workspaces.active().name, "Default");
 
-        send(&mut state, WorkspaceMsg::Switch(team_id));
+        send(&mut state, WorkspaceMsg::Switch(team_id.clone()));
         assert!(matches!(
             &state.bru_migration_dialog,
             Some(BruMigrationDialog::Ask { .. })
@@ -3082,18 +3347,196 @@ mod tests {
             "switching to a .bru workspace must show the migration dialog"
         );
         assert_eq!(state.workspaces.active().name, "Default");
-        send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
+        // Cancel closes the dialog cleanly without a second Unsupported modal.
+        send(&mut state, WorkspaceMsg::BruMigrationRefused);
         assert!(state.bru_migration_dialog.is_none());
         assert!(!state.bru_migration_detail_open);
+        assert_eq!(state.workspaces.active().name, "Default");
+        assert!(legacy.join("ping.bru").is_file());
+
+        // Switching again and agreeing migrates to YAML and switches in.
+        send(&mut state, WorkspaceMsg::Switch(team_id));
+        send(&mut state, WorkspaceMsg::BruMigrationAgreed);
+        assert!(matches!(
+            state.bru_migration_dialog,
+            Some(BruMigrationDialog::Report { .. })
+        ));
+        // The result report is a dialog, not a banner — also after
+        // the switch that used to clear the detail flag.
+        assert!(
+            state.bru_migration_detail_open && state.modal_open(),
+            "migration report must show as a dialog"
+        );
         assert_eq!(state.workspaces.active().name, "Team");
         assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
-        assert!(legacy.join("ping.bru").is_file());
-        assert!(!legacy.join("ping.yml").exists());
+        assert!(legacy.join("ping.yml").is_file());
+        assert!(!legacy.join("ping.bru").exists());
     }
 
     #[test]
-    fn open_workspace_picking_a_bru_collection_without_migration_opens_it() {
-        let dir = TempDir::new("bru-open-folder-without");
+    fn switching_elsewhere_drops_a_pending_bru_switch_prompt() {
+        let dir = TempDir::new("bru-switch-prompt-dropped");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        create(&mut state, "Team");
+        let team_id = state.workspaces.active_id().to_owned();
+        let legacy = state.workspace_dir.join("collections/legacy");
+        write_bru_folder(&legacy);
+        send(&mut state, WorkspaceMsg::Switch("default".into()));
+        create(&mut state, "Clean");
+        let clean_id = state.workspaces.active_id().to_owned();
+        send(&mut state, WorkspaceMsg::Switch("default".into()));
+
+        // Asking about Team, then closing the dialog detail leaves
+        // the banner pending in Default; switching to Clean instead
+        // must drop that prompt, not carry it into Clean.
+        send(&mut state, WorkspaceMsg::Switch(team_id));
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(BruMigrationDialog::Ask {
+                pending: BruOpenAction::SwitchWorkspace(_),
+                ..
+            })
+        ));
+        send(&mut state, WorkspaceMsg::BruMigrationDetailClosed);
+        assert!(state.bru_migration_dialog.is_some());
+        send(&mut state, WorkspaceMsg::Switch(clean_id));
+        assert_eq!(state.workspaces.active().name, "Clean");
+        assert!(
+            state.bru_migration_dialog.is_none(),
+            "the .bru banner must not leak into the clean workspace"
+        );
+        assert!(!state.bru_migration_detail_open);
+        // A stale Dismiss answer afterwards switches nowhere.
+        send(&mut state, WorkspaceMsg::BruMigrationRefused);
+        assert_eq!(state.workspaces.active().name, "Clean");
+        assert!(legacy.join("ping.bru").is_file());
+        assert!(!legacy.join("ping.yml").exists());
+
+        // The same for a prompt pending in the workspace left behind
+        // (boot/reload banner): switching away drops it too.
+        state.bru_migration_dialog = Some(BruMigrationDialog::Ask {
+            folders: vec![bru_folder_summary(&legacy).unwrap()],
+            pending: BruOpenAction::Reload,
+            backup: true,
+        });
+        send(&mut state, WorkspaceMsg::Switch("default".into()));
+        assert_eq!(state.workspaces.active().name, "Default");
+        assert!(state.bru_migration_dialog.is_none());
+    }
+
+    #[test]
+    fn a_running_bru_migration_blocks_switching_until_it_finishes() {
+        let dir = TempDir::new("bru-migration-progress-detached");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        create(&mut state, "Team");
+        let team_id = state.workspaces.active_id().to_owned();
+        let legacy = state.workspace_dir.join("collections/legacy");
+        write_bru_folder(&legacy);
+        send(&mut state, WorkspaceMsg::Switch("default".into()));
+        create(&mut state, "Clean");
+        let clean_id = state.workspaces.active_id().to_owned();
+        send(&mut state, WorkspaceMsg::Switch("default".into()));
+
+        // A background migration whose opening was switching to Team.
+        state.bru_migration_dialog = Some(BruMigrationDialog::Progress {
+            folders: vec![bru_folder_summary(&legacy).unwrap()],
+            pending: BruOpenAction::SwitchWorkspace(team_id.clone()),
+            folder_index: 0,
+            stage: nyawit_store::collection_folder::BruMigrationStage::Scanning,
+            done: 0,
+            total: 2,
+            current: String::new(),
+            log: Vec::new(),
+        });
+        // Switching to the .bru workspace now must not replace the
+        // running migration's dialog with a fresh ask.
+        send(&mut state, WorkspaceMsg::Switch(team_id));
+        assert_eq!(state.workspaces.active().name, "Default");
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(BruMigrationDialog::Progress {
+                pending: BruOpenAction::SwitchWorkspace(_),
+                ..
+            })
+        ));
+        // Switching elsewhere is blocked too while it runs.
+        send(&mut state, WorkspaceMsg::Switch(clean_id));
+        assert_eq!(state.workspaces.active().name, "Default");
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(BruMigrationDialog::Progress {
+                pending: BruOpenAction::SwitchWorkspace(_),
+                ..
+            })
+        ));
+        send(
+            &mut state,
+            WorkspaceMsg::BruMigrationFinished(Ok(BruMigrationSummary {
+                requests: 1,
+                folders: 1,
+                yaml_files: 2,
+                bru_files_removed: 2,
+                environments: Vec::new(),
+                warnings: Vec::new(),
+                backups: Vec::new(),
+                backup_files: 0,
+                folder_outcomes: Vec::new(),
+            })),
+        );
+        // Finishing completes the waiting switch and shows the report.
+        assert!(matches!(
+            state.bru_migration_dialog,
+            Some(BruMigrationDialog::Report { .. })
+        ));
+        assert_eq!(state.workspaces.active().name, "Team");
+    }
+
+    #[test]
+    fn a_bru_badge_click_does_not_replace_a_pending_switch_prompt() {
+        let dir = TempDir::new("bru-badge-keeps-pending");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        let legacy = dir.path().join("legacy");
+        write_bru_folder(&legacy);
+        send(
+            &mut state,
+            WorkspaceMsg::CollectionFolderOpen(legacy.clone()),
+        );
+        send(&mut state, WorkspaceMsg::BruMigrationAgreed);
+        let collection_id = state
+            .collections
+            .iter()
+            .find(|c| c.name == "Legacy API")
+            .unwrap()
+            .id
+            .clone();
+
+        state.bru_migration_dialog = Some(BruMigrationDialog::Ask {
+            folders: vec![BruFolderSummary {
+                path: legacy.clone(),
+                bru_files: 2,
+                request_files: 1,
+                environment_files: 1,
+            }],
+            pending: BruOpenAction::SwitchWorkspace("default".into()),
+            backup: true,
+        });
+        send(
+            &mut state,
+            WorkspaceMsg::BruMigrationDetailOpened(collection_id),
+        );
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(BruMigrationDialog::Ask {
+                pending: BruOpenAction::SwitchWorkspace(_),
+                ..
+            })
+        ));
+        assert!(state.bru_migration_detail_open);
+    }
+
+    #[test]
+    fn open_workspace_picking_a_bru_collection_migrates_and_opens() {
+        let dir = TempDir::new("bru-open-folder-migrate");
         let mut state = crate::app::boot::load(dir.path().join("data"));
         let legacy = dir.path().join("legacy");
         write_bru_folder(&legacy);
@@ -3107,11 +3550,14 @@ mod tests {
             &state.bru_migration_dialog,
             Some(BruMigrationDialog::Ask { .. })
         ));
-        send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
-        assert!(state.bru_migration_dialog.is_none());
+        send(&mut state, WorkspaceMsg::BruMigrationAgreed);
+        assert!(matches!(
+            state.bru_migration_dialog,
+            Some(BruMigrationDialog::Report { .. })
+        ));
         assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
-        assert!(legacy.join("ping.bru").is_file());
-        assert!(!legacy.join("ping.yml").exists());
+        assert!(legacy.join("ping.yml").is_file());
+        assert!(!legacy.join("ping.bru").exists());
     }
 
     #[test]
@@ -3165,10 +3611,10 @@ mod tests {
             &state.bru_migration_dialog,
             Some(BruMigrationDialog::Ask { .. })
         ));
-        send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
+        send(&mut state, WorkspaceMsg::BruMigrationAgreed);
         assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
-        assert!(legacy.join("ping.bru").is_file());
-        assert!(!legacy.join("ping.yml").exists());
+        assert!(legacy.join("ping.yml").is_file());
+        assert!(!legacy.join("ping.bru").exists());
     }
 
     #[test]
@@ -3192,12 +3638,14 @@ mod tests {
             Some(&crate::state::workspaces::BruMigrationStatus::NotAsked)
         );
 
-        // Dismiss moves the per-project state to Dismissed.
-        send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
-        assert_eq!(
-            state.bru_migration_states.get(&legacy),
-            Some(&crate::state::workspaces::BruMigrationStatus::Dismissed)
-        );
+        // Cancel leaves the folder untouched and shows Unsupported banner.
+        send(&mut state, WorkspaceMsg::BruMigrationRefused);
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(BruMigrationDialog::Unsupported { .. })
+        ));
+        send(&mut state, WorkspaceMsg::BruMigrationDialogClosed);
+        assert!(state.bru_migration_dialog.is_none());
 
         // Cancel sets the atomic flag for a running background migration.
         let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -3223,7 +3671,20 @@ mod tests {
         });
         send(
             &mut state,
-            WorkspaceMsg::BruMigrationFinished(Err("cancelled".to_owned())),
+            WorkspaceMsg::BruMigrationFinished(Err((
+                "cancelled".to_owned(),
+                BruMigrationSummary {
+                    requests: 0,
+                    folders: 0,
+                    yaml_files: 0,
+                    bru_files_removed: 0,
+                    environments: Vec::new(),
+                    warnings: Vec::new(),
+                    backups: Vec::new(),
+                    backup_files: 0,
+                    folder_outcomes: vec![(legacy.clone(), Err("cancelled".to_owned()))],
+                },
+            ))),
         );
         assert_eq!(
             state.bru_migration_states.get(&legacy),
@@ -3231,5 +3692,11 @@ mod tests {
                 error: "cancelled".to_owned(),
             })
         );
+        // The failure report is a dialog too, not a banner.
+        assert!(matches!(
+            state.bru_migration_dialog,
+            Some(BruMigrationDialog::Failed { .. })
+        ));
+        assert!(state.bru_migration_detail_open && state.modal_open());
     }
 }

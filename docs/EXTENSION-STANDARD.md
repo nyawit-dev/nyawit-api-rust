@@ -140,7 +140,11 @@ Aturan:
   dengan `id`/`title`/`category?`, `[[settings]]` dengan
   `key`/`title`/`type` ∈ `string|bool|number|select`/`default?`, dan
   `[[views]]` dengan `id`/`title`/`location`). Semua id/key wajib unik dan
-  tidak boleh kosong.
+  tidak boleh kosong. `location` view memilih dock panel bebas:
+  `sidebar` (dock kanan, default), `panel` (dock bawah), `tab` (area
+  utama), atau `dialog` (modal); alias lama `right`/`bottom`/`workspace`/
+  `modal` diterima, location lain ditolak. Rancangan lengkapnya di
+  `docs/PLUGIN-PANEL.md`, contohnya di `examples/extensions/panel-demo/`.
 - Untuk scaffolding, kompilasi, validasi, packaging `.nyawit-ext`,
   inspeksi, serta keygen/tanda tangan Ed25519 tersedia CLI pengembang
   `nyawit-ext-cli` (`new`, `build`, `validate`, `package`, `inspect`,

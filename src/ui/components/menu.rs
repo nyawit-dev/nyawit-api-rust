@@ -945,7 +945,8 @@ fn item_view<'a, M: Clone + 'a>(t: &'a Tokens, item: Item<'a, M>) -> Element<'a,
     let mut content = row![].spacing(SPACE_MD).align_y(Alignment::Center);
     if let Some(icon) = item.icon {
         let icon: Text<'a> = icon.size(TEXT_MD + 1.0).color(r.text_muted);
-        content = content.push(icon);
+        // Hovering anywhere on the row pops its leading icon.
+        content = content.push(crate::ui::components::animated_icon_row(icon, 300.0));
     }
     if let Some(lead) = item.lead {
         content = content.push(lead);
@@ -999,11 +1000,11 @@ pub fn row_action<'a, M: Clone + 'a>(
     on_press: M,
     danger: bool,
 ) -> Element<'a, M> {
-    let btn = button(
+    let btn = button(crate::ui::components::animated_icon(
         container(icon.size(ICON_MD))
             .center_x(Length::Fill)
             .center_y(Length::Fill),
-    )
+    ))
     .on_press(on_press)
     .width(ROW_ACTION)
     .height(ROW_ACTION)
@@ -1074,7 +1075,7 @@ pub fn trigger<'a, M: 'a>(
         .size(TEXT_SM)
         .color(t.text_muted);
     button(
-        row![label.into(), chevron]
+        row![label.into(), crate::ui::components::animated_icon(chevron)]
             .spacing(SPACE_XS)
             .align_y(Alignment::Center)
             .height(Length::Fill),

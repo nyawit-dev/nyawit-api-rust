@@ -44,12 +44,32 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     // dismisses on an outside press, and a root mouse_area also fired
     // on presses *inside* the menu, closing it before the item button
     // saw the release — every context-menu item was dead.
-    let body: Element<Message> = row![
+    // Contributed `panel` views dock along the bottom of the
+    // editor area only, like VS Code's panel; the left sidebar
+    // and the right dock keep their full height.
+    let mut center = column![main_area(state, t)].height(Length::Fill);
+    if let Some(dock) =
+        sidebar::extensions::docked_panels(state, t, nyawit_extensions::ViewPlacement::Panel)
+    {
+        center = center
+            .push(hairline(t))
+            .push(container(dock).height(240.0).width(Length::Fill));
+    }
+    let mut body_row = row![
         crate::ui::widgets::typing_scope::typing_scope(left_panel(state)),
-        main_area(state, t)
+        center
     ]
-    .height(Length::Fill)
-    .into();
+    .height(Length::Fill);
+    // Contributed `sidebar` views dock on the right, beside the
+    // request area, like VS Code's secondary side bar.
+    if let Some(dock) =
+        sidebar::extensions::docked_panels(state, t, nyawit_extensions::ViewPlacement::Sidebar)
+    {
+        body_row = body_row
+            .push(vhairline(t))
+            .push(container(dock).width(320.0).height(Length::Fill));
+    }
+    let body: Element<Message> = body_row.into();
     let mut frame = column![];
     if custom_frame {
         frame = frame.push(title_bar::view(state, t));
@@ -236,6 +256,34 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         dialogs::import_dialog(state)
     } else if state.settings_page.is_some() {
         crate::ui::settings::view(state)
+    } else if let Some(dialog) =
+        sidebar::extensions::docked_panels(state, t, nyawit_extensions::ViewPlacement::Dialog)
+    {
+        // Contributed `dialog` views: a centred card over a scrim.
+        // The host chrome inside carries Refresh/Close per panel.
+        container(
+            container(iced::widget::opaque(dialog))
+                .width(560.0)
+                .max_height(640.0)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(t.surface)),
+                    border: Border {
+                        color: t.border,
+                        width: HAIRLINE,
+                        radius: crate::ui::theme::RADIUS_LG.into(),
+                    },
+                    ..Default::default()
+                }),
+        )
+        .center(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(Background::Color(iced::Color {
+                a: 0.45,
+                ..iced::Color::BLACK
+            })),
+            ..Default::default()
+        })
+        .into()
     } else if let Some(dialog) = sidebar::extensions::dialog(state, t) {
         dialog
     } else {
@@ -317,33 +365,35 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
     .into()
 }
 
-type RailIcon = (SidebarPanel, fn() -> Text<'static>, String);
+/// Rail glyph, or `None` for Extensions, whose modern blocks mark
+/// is a vector icon (the subsetted font has no such glyph).
+type RailIcon = (SidebarPanel, Option<fn() -> Text<'static>>, String);
 
 fn icon_rail(state: &AppState) -> Element<'_, Message> {
     let top_icons: [RailIcon; 5] = [
         (
             SidebarPanel::Collections,
-            icons::collections,
+            Some(icons::collections),
             t!("sidebar.collections").to_string(),
         ),
         (
             SidebarPanel::History,
-            icons::history,
+            Some(icons::history),
             t!("sidebar.history").to_string(),
         ),
         (
             SidebarPanel::Environments,
-            icons::environments,
+            Some(icons::environments),
             t!("sidebar.environments").to_string(),
         ),
         (
             SidebarPanel::Git,
-            icons::git_branch,
+            Some(icons::git_branch),
             t!("sidebar.source_control").to_string(),
         ),
         (
             SidebarPanel::Extensions,
-            icons::extensions,
+            None,
             t!("sidebar.extensions").to_string(),
         ),
     ];
@@ -351,8 +401,24 @@ fn icon_rail(state: &AppState) -> Element<'_, Message> {
     let mut top_col = column![].spacing(crate::ui::theme::SPACE_XS);
     for (panel, icon, label) in top_icons {
         let active = state.sidebar.panel == panel;
+        let color = if active {
+            Palette::accent()
+        } else {
+            Palette::text_subtle()
+        };
+        let icon: Element<'static, Message> = match icon {
+            Some(glyph) => crate::ui::components::animated_icon(
+                container(glyph().size(ICON_LG).color(color))
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+            ),
+            None => container(icons::extensions_element(ICON_LG, color))
+                .center_x(Length::Fill)
+                .center_y(Length::Fill)
+                .into(),
+        };
         top_col = top_col.push(icon_btn(
-            icon(),
+            icon,
             Message::Sidebar(SidebarMsg::PanelSelected(panel)),
             active,
             label,
@@ -367,7 +433,15 @@ fn icon_rail(state: &AppState) -> Element<'_, Message> {
             Space::new().height(Length::Fill),
             collapse_toggle_btn(collapsed),
             icon_btn(
-                icons::settings(),
+                crate::ui::components::animated_icon(
+                    container(icons::settings().size(ICON_LG).color(if settings_active {
+                        Palette::accent()
+                    } else {
+                        Palette::text_subtle()
+                    }),)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+                ),
                 Message::Settings(crate::message::SettingsMsg::PageSelected(
                     crate::ui::settings::Page::General
                 )),
@@ -397,11 +471,11 @@ fn collapse_toggle_btn(collapsed: bool) -> Element<'static, Message> {
         icons::arrow_left()
     };
 
-    let btn = button(
+    let btn = button(crate::ui::components::animated_icon(
         container(icon.size(13).color(Palette::text_subtle()))
             .center_x(Length::Fill)
             .center_y(Length::Fill),
-    )
+    ))
     .on_press(Message::Sidebar(SidebarMsg::ToggleCollapsed))
     .style(|_t, s| iced::widget::button::Style {
         background: if matches!(s, iced::widget::button::Status::Hovered) {
@@ -438,25 +512,17 @@ fn collapse_toggle_btn(collapsed: bool) -> Element<'static, Message> {
 }
 
 fn icon_btn(
-    icon: Text<'static>,
+    icon: Element<'static, Message>,
     on_press: Message,
     active: bool,
     label: String,
 ) -> Element<'static, Message> {
-    let btn = button(
-        container(icon.size(ICON_LG).color(if active {
-            Palette::accent()
-        } else {
-            Palette::text_subtle()
-        }))
-        .center_x(Length::Fill)
-        .center_y(Length::Fill),
-    )
-    .on_press(on_press)
-    .style(move |t, s| icon_btn_style(t, s, active))
-    .width(34)
-    .height(34)
-    .padding(0);
+    let btn = button(icon)
+        .on_press(on_press)
+        .style(move |t, s| icon_btn_style(t, s, active))
+        .width(34)
+        .height(34)
+        .padding(0);
     // The rail is icon-only: without a label on hover, "layers" for
     // Environments and "branch" for Source Control are guesswork.
     let btn = tip_at(btn, label, iced::widget::tooltip::Position::Right);

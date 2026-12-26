@@ -45,11 +45,11 @@ pub fn icon_button_toggled<'a, M: 'a>(
     size: IconSize,
     on: bool,
 ) -> Button<'a, M> {
-    iced::widget::button(
+    iced::widget::button(crate::ui::components::animated_icon(
         container(icon.size(size.glyph()))
             .center_x(Length::Fill)
             .center_y(Length::Fill),
-    )
+    ))
     .width(size.side())
     .height(size.side())
     .padding(0)

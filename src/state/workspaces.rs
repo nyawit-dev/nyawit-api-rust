@@ -80,6 +80,11 @@ pub enum BruOpenAction {
     /// migrates first, then the save lands in YAML; refusing leaves
     /// the edits in memory, unsaved, and the `.bru` files untouched.
     SaveCollection(String),
+    /// The opening was abandoned while its migration kept running in
+    /// the background (the user switched to another workspace): the
+    /// migration still finishes and reports, but nothing opens, saves
+    /// or switches when it lands.
+    Detached,
 }
 
 /// Per-project legacy `.bru` migration lifecycle state.
@@ -87,8 +92,6 @@ pub enum BruOpenAction {
 pub enum BruMigrationStatus {
     /// Legacy `.bru` folder detected; user has not been asked / has not acted yet.
     NotAsked,
-    /// User dismissed the banner and kept the folder as-is (`.bru`).
-    Dismissed,
     /// Background migration is currently running.
     Migrating {
         folder_index: usize,
@@ -108,15 +111,21 @@ pub enum BruMigrationStatus {
     Failed { error: String },
 }
 
-/// The `.bru` migration state carrier (rendered as compact inline banners
-/// across workspace / collection / file tiers, plus background progress in
-/// the bottom status bar — never as a blocking modal).
+/// The `.bru` migration state carrier. The ask can render as a
+/// compact inline banner across workspace / collection / file tiers
+/// (or as a modal when opening/switching a workspace), progress
+/// lives in the bottom status bar, and the finished report —
+/// success or failure — is always a dialog, never a banner.
 #[derive(Debug, Clone)]
 pub enum BruMigrationDialog {
     /// "This folder is still .bru; migrate it to YAML to open it?"
     Ask {
         folders: Vec<BruFolderSummary>,
         pending: BruOpenAction,
+        /// The user's backup choice: copy the `.bru` files to a
+        /// timestamped folder under .nyawit/ before migrating. On by
+        /// default; the user can turn it off in the dialog/banner.
+        backup: bool,
     },
     /// Migration running: stage, file counts, the file just handled
     /// and a short log of finished steps.
@@ -143,6 +152,27 @@ pub enum BruMigrationDialog {
         pending: BruOpenAction,
         error: String,
     },
+    /// Migration finished: the result report, shown until closed.
+    Report {
+        folders: Vec<BruFolderSummary>,
+        pending: BruOpenAction,
+        report: BruMigrationReportView,
+    },
+}
+
+/// The finished-migration report the user reads and closes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BruMigrationReportView {
+    pub requests: usize,
+    pub yaml_files: usize,
+    pub bru_files_removed: usize,
+    pub warnings: Vec<String>,
+    /// Backup folders made before migrating, one per folder, when
+    /// the user chose to keep a backup.
+    pub backups: Vec<std::path::PathBuf>,
+    pub backup_files: usize,
+    /// One result line per folder, in migration order.
+    pub folder_results: Vec<String>,
 }
 
 impl BruMigrationDialog {
@@ -151,7 +181,8 @@ impl BruMigrationDialog {
             Self::Ask { pending, .. }
             | Self::Progress { pending, .. }
             | Self::Unsupported { pending, .. }
-            | Self::Failed { pending, .. } => pending,
+            | Self::Failed { pending, .. }
+            | Self::Report { pending, .. } => pending,
         }
     }
 }

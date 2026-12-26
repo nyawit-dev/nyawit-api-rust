@@ -308,9 +308,12 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
                 icons::chevron_right()
             };
             row![
-                container(chevron.size(ICON_SM).color(t.text_muted))
-                    .center_x(DISCLOSURE)
-                    .center_y(DISCLOSURE),
+                crate::ui::components::animated_icon_row(
+                    container(chevron.size(ICON_SM).color(t.text_muted))
+                        .center_x(DISCLOSURE)
+                        .center_y(DISCLOSURE),
+                    140.0,
+                ),
                 Space::new().width(INDENT - DISCLOSURE),
             ]
             .into()
@@ -328,9 +331,11 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
         .into(),
         // Bruno leads an example row with its document icon, not the
         // saved status; the name starts where a request's name does.
-        RowKind::Example { .. } => container(icons::example().size(ICON_SM).color(t.text_muted))
-            .width(DISCLOSURE + SPACE_MD)
-            .into(),
+        RowKind::Example { .. } => crate::ui::components::animated_icon_row(
+            container(icons::example().size(ICON_SM).color(t.text_muted))
+                .width(DISCLOSURE + SPACE_MD),
+            140.0,
+        ),
         RowKind::File { kind, .. } => {
             let (icon, color) = match kind {
                 nyawit_store::collection_folder::CollectionFileKind::App => {
@@ -340,9 +345,10 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
                     (icons::code(), t.status.warning)
                 }
             };
-            container(icon.size(ICON_SM).color(color))
-                .width(DISCLOSURE + SPACE_MD)
-                .into()
+            crate::ui::components::animated_icon_row(
+                container(icon.size(ICON_SM).color(color)).width(DISCLOSURE + SPACE_MD),
+                140.0,
+            )
         }
         RowKind::Empty { .. } => Space::new().into(),
     };
@@ -445,11 +451,11 @@ fn examples_chevron(
     // A plain `hover` fill was not enough: on a selected row
     // (`accent_soft`) and on the canvas alike it sat within a shade
     // of the row behind it, so the chevron still read as absent.
-    let chip = iced::widget::button(
+    let chip = iced::widget::button(crate::ui::components::animated_icon(
         container(chevron.size(ICON_LG).color(t.text))
             .center_x(DISCLOSURE)
             .center_y(DISCLOSURE),
-    )
+    ))
     .on_press(Message::Sidebar(SidebarMsg::ExamplesToggled(request_id)))
     .padding(0)
     .width(DISCLOSURE)

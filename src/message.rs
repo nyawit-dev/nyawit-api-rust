@@ -482,6 +482,12 @@ pub enum SidebarMsg {
     },
     /// Close the standalone workspace UI extension panel.
     ExtensionWorkspaceViewClosed,
+    /// Close one docked extension panel (`sidebar`/`panel`/`dialog`
+    /// placement) by its extension and view id.
+    ExtensionPanelClosed {
+        extension_id: String,
+        view_id: String,
+    },
     /// Button action emitted by a rendered declarative `UiTree` (`on-ui-event`).
     ExtensionUiEvent {
         extension_id: String,
@@ -639,9 +645,8 @@ pub enum WorkspaceMsg {
     /// The user agreed to migrate the `.bru` folder(s) to YAML so the
     /// project can open.
     BruMigrationAgreed,
-    /// The user refused migration: the project opens as-is from its
-    /// `.bru` files, unmigrated — or, at a save, stays unsaved.
-    BruOpenWithoutMigration,
+    /// The backup checkbox in the migration dialog/banner.
+    BruMigrationBackupToggled(bool),
     /// The user cancelled: the project is not opened at all.
     BruMigrationRefused,
     /// One progress report from the running `.bru` migration.
@@ -653,7 +658,7 @@ pub enum WorkspaceMsg {
     BruMigrationCancelled,
     /// The `.bru` migration finished (or failed); on success the
     /// opening that was waiting continues.
-    BruMigrationFinished(Result<BruMigrationSummary, String>),
+    BruMigrationFinished(Result<BruMigrationSummary, (String, BruMigrationSummary)>),
     /// Open the full migration detail dialog for a specific collection id.
     BruMigrationDetailOpened(String),
     /// Close the migration detail dialog (background progress keeps running in status bar).
@@ -676,6 +681,13 @@ pub struct BruMigrationSummary {
     /// Importer warnings from the migrated folders (files that
     /// could not be read and stayed on disk untouched).
     pub warnings: Vec<String>,
+    /// Backup folders made before migrating, when chosen.
+    pub backups: Vec<std::path::PathBuf>,
+    pub backup_files: usize,
+    /// Per-folder outcome in migration order: (requests, YAML files,
+    /// .bru removed) or the error that stopped that folder. Folders
+    /// after a failure were not attempted and are absent.
+    pub folder_outcomes: Vec<(std::path::PathBuf, Result<(usize, usize, usize), String>)>,
 }
 
 impl std::fmt::Debug for BruMigrationSummary {

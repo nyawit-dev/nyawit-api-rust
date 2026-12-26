@@ -16,6 +16,16 @@ Nothing you do in it leaves your machine.
 
 ---
 
+## What's new in 0.12.0
+
+0.12.0 brings the experimental branch home: free plugin panels, animated icons, and a stricter, safer `.bru` migration.
+
+- **Free plugin panels.** Extensions can now open their own panels docked in the sidebar, the bottom panel, a main-area tab, or a dialog, declared in the manifest with `[[views]]` locations and rendered through the declarative UiTree contract — no SDK required, gated by the `ui.panel` permission, and closed immediately by Safe Mode, disable, or uninstall. Built-in panels stay exactly as they were. See [docs/PLUGIN-PANEL.md](docs/PLUGIN-PANEL.md).
+- **Animated Lucide-style icons.** Every interactive icon now has light hover/press micro-motion with no new dependency and no idle redraw, and Extensions wears a modern blocks icon everywhere instead of the old code glyph.
+- **`.bru` migration is now mandatory and safer.** Legacy Bruno folders must migrate to YAML (OpenCollection) on every entry path — open/switch/boot workspace, open collection, Git clone/pull, import, drag-drop, reload, save, CLI and MCP. The dialog offers an optional backup of the original `.bru` files first, and the result is reported in a dialog with per-folder counts, failed files, and the backup location. Cancelling leaves the folder untouched and unopened.
+- **Create collection and workspace switching fixed.** Dialogs autofocus, the command palette finds "Create Collection" and can switch workspaces, switching to a workspace whose folder vanished is refused instead of silently recreating it, and a pending `.bru` prompt can no longer leak into another workspace.
+- **Get started, completed.** Import collection opens the full import dialog, and Open collection folder… and Clone Git repository sit beside the existing actions.
+
 ## What's new in 0.11.0
 
 0.11.0 is the hardening release: everything found by testing every UI action end to end is fixed, and the extension platform fails closed.

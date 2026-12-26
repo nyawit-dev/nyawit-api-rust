@@ -57,6 +57,12 @@ pub enum Target {
         command_id: String,
         title: String,
     },
+    /// Open a contributed extension view in its declared dock.
+    ExtensionView {
+        extension_id: String,
+        view_id: String,
+        title: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +118,7 @@ pub struct OwnedCorpus {
     pub requests: Vec<OwnedRequest>,
     pub history: Vec<HistorySummary>,
     pub ext_commands: Vec<OwnedExtCommand>,
+    pub ext_views: Vec<OwnedExtView>,
     pub workspaces: Vec<OwnedWorkspace>,
 }
 
@@ -121,6 +128,16 @@ pub struct OwnedWorkspace {
     pub id: String,
     pub name: String,
     pub active: bool,
+}
+
+/// One contributed extension view the palette can open.
+#[derive(Debug, Clone)]
+pub struct OwnedExtView {
+    pub extension_id: String,
+    pub extension_name: String,
+    pub view_id: String,
+    pub title: String,
+    pub location: String,
 }
 
 #[derive(Debug, Clone)]
@@ -182,6 +199,7 @@ impl OwnedCorpus {
                 .collect(),
             history: &self.history,
             ext_commands: &self.ext_commands,
+            ext_views: &self.ext_views,
             workspaces: &self.workspaces,
             now_ms,
         }
@@ -197,6 +215,7 @@ pub struct Corpus<'a> {
     pub requests: Vec<RequestItem<'a>>,
     pub history: &'a [HistorySummary],
     pub ext_commands: &'a [OwnedExtCommand],
+    pub ext_views: &'a [OwnedExtView],
     pub workspaces: &'a [OwnedWorkspace],
     pub now_ms: i64,
 }
@@ -377,6 +396,35 @@ fn commands(corpus: &Corpus<'_>, query: &str, browsing: bool) -> Vec<Hit> {
             });
         }
     }
+    for view in corpus.ext_views {
+        let label = format!("Open panel: {}", view.title);
+        if rank(
+            &label,
+            &[
+                &view.extension_name,
+                &view.view_id,
+                &view.location,
+                "panel plugin",
+            ],
+            query,
+        )
+        .is_some()
+        {
+            out.push(Hit {
+                group: Group::Commands,
+                target: Target::ExtensionView {
+                    extension_id: view.extension_id.clone(),
+                    view_id: view.view_id.clone(),
+                    title: view.title.clone(),
+                },
+                method: None,
+                label,
+                sub: format!("{} (ext · {})", view.extension_name, view.location),
+                host: None,
+                end: End::None,
+            });
+        }
+    }
     // Switching workspace was only reachable from the switcher menu;
     // the palette is where VS Code users look for it. The active
     // workspace is not listed: switching to it does nothing.
@@ -472,6 +520,7 @@ mod tests {
             ],
             history: &history,
             ext_commands: &[],
+            ext_views: &[],
             workspaces: &[],
             now_ms: 0,
         };
@@ -507,6 +556,7 @@ mod tests {
             ],
             history: &history,
             ext_commands: &[],
+            ext_views: &[],
             workspaces: &[],
             now_ms: 0,
         };
@@ -538,6 +588,7 @@ mod tests {
             requests: Vec::new(),
             history: &history,
             ext_commands: &[],
+            ext_views: &[],
             workspaces: &[],
             now_ms: 0,
         };
@@ -564,6 +615,7 @@ mod tests {
             requests: vec![request("1", "New thing", "/new")],
             history: &[],
             ext_commands: &[],
+            ext_views: &[],
             workspaces: &[],
             now_ms: 0,
         };
@@ -588,6 +640,7 @@ mod tests {
             requests: Vec::new(),
             history: &[],
             ext_commands: &ext_commands,
+            ext_views: &[],
             workspaces: &[],
             now_ms: 0,
         };
@@ -626,6 +679,7 @@ mod tests {
             requests,
             history: &[],
             ext_commands: &[],
+            ext_views: &[],
             workspaces: &[],
             now_ms: 0,
         };
@@ -646,6 +700,7 @@ mod tests {
             requests: Vec::new(),
             history: &[],
             ext_commands: &[],
+            ext_views: &[],
             workspaces: &[],
             now_ms: 0,
         };
@@ -679,6 +734,7 @@ mod tests {
             requests: Vec::new(),
             history: &[],
             ext_commands: &[],
+            ext_views: &[],
             workspaces: &workspaces,
             now_ms: 0,
         };

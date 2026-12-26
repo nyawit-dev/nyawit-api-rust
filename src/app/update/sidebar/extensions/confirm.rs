@@ -326,6 +326,10 @@ pub(super) fn confirm(state: &mut AppState) -> iced::Task<Message> {
                         {
                             state.sidebar.extension_ui_panel = None;
                         }
+                        state
+                            .sidebar
+                            .extension_panels
+                            .retain(|panel| panel.extension_id != record.id);
                         // Remove the payload and isolated KV storage on uninstall.
                         let _ = nyawit_extensions::ExtensionStorage::wipe_extension(
                             &state.data_dir.join("extension-storage"),

@@ -621,6 +621,18 @@ pub enum EnvCompareFilter {
     OnlyRight,
 }
 
+/// One contributed extension view docked outside the main area.
+/// The host owns the chrome; `tree` is the guest's declarative
+/// body, `None` while the first `render-view` is in flight.
+#[derive(Debug, Clone)]
+pub struct OpenExtensionPanel {
+    pub extension_id: String,
+    pub view_id: String,
+    pub title: String,
+    pub placement: nyawit_extensions::ViewPlacement,
+    pub tree: Option<nyawit_extensions::UiTree>,
+}
+
 #[derive(Debug, Clone)]
 pub struct SidebarState {
     pub panel: SidebarPanel,
@@ -695,6 +707,11 @@ pub struct SidebarState {
     /// Standalone `ui` extension view open in the main workspace area:
     /// `(extension_id, view_id, title)`.
     pub extension_workspace_view: Option<(String, String, String)>,
+    /// Every contributed view currently docked outside the main
+    /// area (`sidebar` right dock, `panel` bottom dock, `dialog`
+    /// modal), in open order. Several may be open at once; the
+    /// `tab` placement keeps using `extension_workspace_view`.
+    pub extension_panels: Vec<OpenExtensionPanel>,
     /// Live declarative `component` overrides keyed by approved slot name
     /// (`sidebar.footer`, `request.banner`, `response.header`, `status.badge`).
     pub extension_component_slots:
@@ -920,6 +937,7 @@ impl Default for SidebarState {
             extension_notice: None,
             extension_ui_panel: None,
             extension_workspace_view: None,
+            extension_panels: Vec::new(),
             extension_component_slots: std::collections::BTreeMap::new(),
             coll_editing: None,
             coll_edit_rows: Vec::new(),

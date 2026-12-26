@@ -96,19 +96,19 @@ pub fn extension_icon<'a, M: 'a>(name: &str, size: f32, color: Color) -> Option<
             })
             .clone()
     };
-    Some(
+    Some(crate::ui::components::animated_icon(
         iced::widget::svg(handle)
             .width(size)
             .height(size)
-            .style(move |_, _| iced::widget::svg::Style { color: Some(color) })
-            .into(),
-    )
+            .style(move |_, _| iced::widget::svg::Style { color: Some(color) }),
+    ))
 }
 
 /// The folder icon as an element: the active pack's `folder`
 /// when a pack is on, the lucide glyph otherwise.
 pub fn folder_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
-    extension_icon("folder", size, color).unwrap_or_else(|| folder().size(size).color(color).into())
+    extension_icon("folder", size, color)
+        .unwrap_or_else(|| crate::ui::components::animated_icon(folder().size(size).color(color)))
 }
 
 /// Render a crisp inline SVG icon (Lucide 24×24 stroke style), cached by key.
@@ -139,11 +139,12 @@ pub fn svg_icon<'a, M: 'a>(
             })
             .clone()
     };
-    iced::widget::svg(handle)
-        .width(size)
-        .height(size)
-        .style(move |_, _| iced::widget::svg::Style { color: Some(color) })
-        .into()
+    crate::ui::components::animated_icon(
+        iced::widget::svg(handle)
+            .width(size)
+            .height(size)
+            .style(move |_, _| iced::widget::svg::Style { color: Some(color) }),
+    )
 }
 
 /// Crisp vector pin icon (replaces the missing `U+E259` glyph in `lucide.ttf`).
@@ -240,6 +241,20 @@ pub fn puzzle_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
     )
 }
 
+/// Modern blocks mark for Extensions: interlocking squares, the
+/// VS Code / Lucide `blocks` shape. The subsetted icon font has no
+/// blocks/puzzle glyph, so the rail used to fall back to the plain
+/// `code` glyph — the same mark as Generate Code.
+pub fn extensions_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    svg_icon(
+        "extensions-blocks",
+        "<rect width=\"7\" height=\"7\" x=\"14\" y=\"3\" rx=\"1\"/>\
+         <path d=\"M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3\"/>",
+        size,
+        color,
+    )
+}
+
 /// Crisp vector bug icon for Report bug actions.
 pub fn bug_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
     svg_icon(
@@ -323,9 +338,6 @@ pub fn environments<'a>() -> Text<'a> {
 pub fn settings<'a>() -> Text<'a> {
     glyph('\u{e154}')
 } // settings
-pub fn extensions<'a>() -> Text<'a> {
-    glyph('\u{e093}')
-} // code (Extensions rail, VS Code style)
 
 // ── Actions ─────────────────────────────────────────────────────────────────────
 pub fn close<'a>() -> Text<'a> {

@@ -1,0 +1,30 @@
+id = "dev.nyawit.panel-demo"
+name = "Panel Demo"
+version = "0.1.0"
+api-version = "0.2.0"
+kind = "ui"
+description = "Contoh plugin panel bebas: sidebar, panel bawah, tab, dan dialog."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["ui.panel"]
+entry = "panel.wasm"
+
+[[views]]
+id = "demo.sidebar"
+title = "Demo Sidebar"
+location = "sidebar"
+
+[[views]]
+id = "demo.bottom"
+title = "Demo Bottom"
+location = "panel"
+
+[[views]]
+id = "demo.tab"
+title = "Demo Tab"
+location = "tab"
+
+[[views]]
+id = "demo.dialog"
+title = "Demo Dialog"
+location = "dialog"

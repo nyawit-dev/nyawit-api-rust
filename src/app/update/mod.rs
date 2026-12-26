@@ -65,10 +65,10 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
                 // placeholder is up: the load waits on them.
                 | Message::Workspace(
                     crate::message::WorkspaceMsg::BruMigrationAgreed
-                    | crate::message::WorkspaceMsg::BruOpenWithoutMigration
                     | crate::message::WorkspaceMsg::BruMigrationRefused
                     | crate::message::WorkspaceMsg::BruMigrationProgress { .. }
                     | crate::message::WorkspaceMsg::BruMigrationCancelled
+                    | crate::message::WorkspaceMsg::BruMigrationDetailClosed
                     | crate::message::WorkspaceMsg::BruMigrationFinished(_)
                     | crate::message::WorkspaceMsg::BruMigrationDialogClosed,
                 )
