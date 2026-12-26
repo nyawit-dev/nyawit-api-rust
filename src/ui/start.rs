@@ -4,7 +4,8 @@
 use iced::widget::{Space, column, container, image, row, text};
 use iced::{Alignment, Background, Border, Element, Length, Padding};
 
-use crate::message::{AppMsg, ImportMsg, Message, RequestMsg};
+use crate::message::{AppMsg, GitMsg, ImportMsg, Message, RequestMsg, WorkspaceMsg};
+use crate::state::git::GitBottomTab;
 use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::{Surface, card};
 use crate::ui::icons;
@@ -17,7 +18,7 @@ pub const SAMPLE_URL: &str = "https://httpbin.org/json";
 const WIDTH: f32 = 480.0;
 const ROW: f32 = 52.0;
 /// The card sits a little above the middle of the pane area.
-const LIFT: f32 = 64.0;
+const LIFT: f32 = 24.0;
 
 pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
     let head = row![
@@ -63,10 +64,32 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
             "Import collection",
             detail(
                 t,
-                crate::i18n::tr("Postman, OpenAPI or a Nyawit API export")
+                crate::i18n::tr("Bruno (.yml/.bru), Postman, OpenAPI or Nyawit API")
             ),
             None,
-            Message::Import(ImportMsg::ImportCollectionFile),
+            Message::Request(RequestMsg::OpenImportDialog),
+        ),
+        action(
+            t,
+            icons::folder(),
+            "Open collection folder…",
+            detail(
+                t,
+                crate::i18n::tr("Bruno YAML / .bru folder (migrates .bru to YAML)")
+            ),
+            None,
+            Message::Workspace(WorkspaceMsg::CollectionFolderPick),
+        ),
+        action(
+            t,
+            icons::folder_git(),
+            "Clone Git repository",
+            detail(
+                t,
+                crate::i18n::tr("Clone a Bruno / OpenCollection repo from Git")
+            ),
+            None,
+            Message::Git(GitMsg::SelectGitBottomTab(GitBottomTab::Repositories)),
         ),
         action(
             t,
@@ -125,13 +148,23 @@ pub fn view<'a>(t: &'a Tokens) -> Element<'a, Message> {
         bottom: SPACE_XL,
         left: SPACE_XL,
     });
-    container(card)
-        .center(Length::Fill)
+    let wrapped = container(card)
+        .center_x(Length::Fill)
         .padding(Padding {
+            top: SPACE_2XL,
+            right: SPACE_2XL,
             bottom: SPACE_2XL + LIFT,
-            ..Padding::from(SPACE_2XL)
-        })
-        .into()
+            left: SPACE_2XL,
+        });
+    container(
+        crate::ui::components::scroll::vertical(t, wrapped)
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
+    .center_y(Length::Fill)
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
 }
 
 fn detail<'a>(t: &'a Tokens, s: &'static str) -> Element<'a, Message> {
