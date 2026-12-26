@@ -167,6 +167,8 @@ pub struct Response {
     /// Attempts the transport made, counting retries: `1` when the first
     /// try answered (or when retrying was off/not allowed).
     pub attempts: u32,
+    /// Measured wait/download split; see `ResponseTiming`.
+    pub timing: Option<crate::domain::response::ResponseTiming>,
 }
 
 /// Body bytes read, as sent and once decoded. A truncated body counts only
@@ -496,6 +498,7 @@ impl From<Execution> for HttpResponse {
             duration_ms: u64::try_from(execution.duration.as_millis()).unwrap_or(u64::MAX),
             redirects: response.redirects,
             attempts: response.attempts,
+            timing: response.timing,
             file_path: response.file.as_ref().map(|f| f.path.display().to_string()),
             file_sha256: response.file.as_ref().map(|f| f.sha256.clone()),
             ..Self::default()
@@ -618,6 +621,7 @@ mod tests {
             },
             redirects: Vec::new(),
             attempts: 1,
+            timing: None,
             file: None,
         }
     }

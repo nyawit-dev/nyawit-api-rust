@@ -85,7 +85,7 @@ pub fn text_cell<'a>(
         row![
             container(head_text).width(Length::Fill),
             text(nyawit_core::text::human_size(value.len()))
-                .size(10)
+                .size(crate::ui::theme::TEXT_CAPTION)
                 .color(Palette::text_subtle()),
         ]
         .spacing(6)

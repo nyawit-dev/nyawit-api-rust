@@ -254,7 +254,9 @@ fn none_view() -> Element<'static, Message> {
         button(
             column![
                 text(name).size(12).color(Palette::text()),
-                text(desc).size(10).color(Palette::text_subtle()),
+                text(desc)
+                    .size(crate::ui::theme::TEXT_CAPTION)
+                    .color(Palette::text_subtle()),
             ]
             .spacing(2),
         )
@@ -448,7 +450,7 @@ fn graphql_view<'a>(
                 row![
                     text("GraphQL").size(11).color(Palette::text()),
                     text(if narrow { "" } else { "application/json" })
-                        .size(10)
+                        .size(crate::ui::theme::TEXT_CAPTION)
                         .color(Palette::text_subtle()),
                     Space::new().width(Length::Fill),
                     chip(
@@ -492,10 +494,12 @@ fn graphql_view<'a>(
             container(
                 row![
                     text("Variables").size(11).color(Palette::text()),
-                    text("JSON object").size(10).color(Palette::text_subtle()),
+                    text("JSON object")
+                        .size(crate::ui::theme::TEXT_CAPTION)
+                        .color(Palette::text_subtle()),
                     Space::new().width(Length::Fill),
                     text("drag the divider to resize")
-                        .size(10)
+                        .size(crate::ui::theme::TEXT_CAPTION)
                         .color(Palette::text_subtle()),
                 ]
                 .spacing(6)
@@ -543,7 +547,7 @@ fn preview_actions<'a>(tab: &'a RequestTabState, field: &'a FormField) -> Elemen
             } else {
                 icons::chevron_right()
             })
-            .size(10)
+            .size(crate::ui::theme::TEXT_CAPTION)
             .color(Palette::text_muted())
         )
         .on_press(Message::Request(RequestMsg::FormValueExpandToggled(
@@ -551,12 +555,16 @@ fn preview_actions<'a>(tab: &'a RequestTabState, field: &'a FormField) -> Elemen
         )))
         .style(iced::widget::button::text)
         .padding([3, 4]),
-        button(icons::copy().size(10).color(Palette::text_muted()))
-            .on_press(Message::Request(RequestMsg::FormValueCopy(
-                field.id.clone()
-            )))
-            .style(iced::widget::button::text)
-            .padding([3, 4]),
+        button(
+            icons::copy()
+                .size(crate::ui::theme::TEXT_CAPTION)
+                .color(Palette::text_muted())
+        )
+        .on_press(Message::Request(RequestMsg::FormValueCopy(
+            field.id.clone()
+        )))
+        .style(iced::widget::button::text)
+        .padding([3, 4]),
     ]
     .spacing(0)
     .align_y(iced::Alignment::Center)
@@ -620,7 +628,7 @@ fn form_value_viewer<'a>(
                 row![
                     prev,
                     text(format!("Page {}/{}", page + 1, count))
-                        .size(10)
+                        .size(crate::ui::theme::TEXT_CAPTION)
                         .color(Palette::text_muted()),
                     next,
                     Space::new().width(Length::Fill),
@@ -629,7 +637,7 @@ fn form_value_viewer<'a>(
                         nyawit_core::text::human_size(end - start),
                         nyawit_core::text::human_size(field.value.len())
                     ))
-                    .size(10)
+                    .size(crate::ui::theme::TEXT_CAPTION)
                     .color(Palette::text_subtle()),
                 ]
                 .spacing(4)
@@ -781,10 +789,14 @@ fn subscription_feed(tab: &RequestTabState) -> Element<'_, Message> {
                 .size(TEXT_CAPTION)
                 .color(Palette::text_subtle()),
             Space::new().width(Length::Fill),
-            button(text("Clear").size(10).color(Palette::text_muted()))
-                .on_press(Message::GraphQLSub(GqlSubMsg::ClearFeed))
-                .style(iced::widget::button::text)
-                .padding([2, 6]),
+            button(
+                text("Clear")
+                    .size(crate::ui::theme::TEXT_CAPTION)
+                    .color(Palette::text_muted())
+            )
+            .on_press(Message::GraphQLSub(GqlSubMsg::ClearFeed))
+            .style(iced::widget::button::text)
+            .padding([2, 6]),
         ]
         .spacing(6)
         .align_y(iced::Alignment::Center),
@@ -888,11 +900,11 @@ fn form_view<'a>(
                 .size(11)
                 .color(Palette::text()),
                 text(if multipart { "multipart/form-data" } else { "" })
-                    .size(10)
+                    .size(crate::ui::theme::TEXT_CAPTION)
                     .color(Palette::text_subtle()),
                 Space::new().width(Length::Fill),
                 text("Unchecked rows are not sent.")
-                    .size(10)
+                    .size(crate::ui::theme::TEXT_CAPTION)
                     .color(Palette::text_subtle()),
                 primary_button("+ Add field", Message::Request(RequestMsg::FormFieldAdded),),
             ]
@@ -909,15 +921,15 @@ fn form_view<'a>(
             row![
                 Space::new().width(28),
                 text("Type")
-                    .size(10)
+                    .size(crate::ui::theme::TEXT_CAPTION)
                     .color(Palette::text_subtle())
                     .width(52),
                 text("Key")
-                    .size(10)
+                    .size(crate::ui::theme::TEXT_CAPTION)
                     .color(Palette::text_subtle())
                     .width(Length::FillPortion(2)),
                 text("Value")
-                    .size(10)
+                    .size(crate::ui::theme::TEXT_CAPTION)
                     .color(Palette::text_subtle())
                     .width(Length::FillPortion(3)),
                 Space::new().width(28),
@@ -983,7 +995,7 @@ fn form_view<'a>(
         let type_btn: Element<Message> = if multipart {
             button(
                 text(if is_file { "File" } else { "Text" })
-                    .size(10)
+                    .size(crate::ui::theme::TEXT_CAPTION)
                     .color(if is_file { accent } else { muted }),
             )
             .on_press(Message::Request(RequestMsg::FormFieldTypeToggled(
@@ -1016,15 +1028,23 @@ fn form_view<'a>(
             // A file field under x-www-form-urlencoded (Bruno/Postman
             // keep the row's type): shown as File with a warning, not
             // disguised as an empty Text row that silently drops.
-            container(text("File").size(10).color(Palette::warning()))
-                .width(52)
-                .padding([2, 6])
-                .into()
+            container(
+                text("File")
+                    .size(crate::ui::theme::TEXT_CAPTION)
+                    .color(Palette::warning()),
+            )
+            .width(52)
+            .padding([2, 6])
+            .into()
         } else {
-            container(text("Text").size(10).color(muted))
-                .width(52)
-                .padding([2, 6])
-                .into()
+            container(
+                text("Text")
+                    .size(crate::ui::theme::TEXT_CAPTION)
+                    .color(muted),
+            )
+            .width(52)
+            .padding([2, 6])
+            .into()
         };
 
         let value_widget: Element<Message> = if is_file_field && !multipart {
@@ -1099,12 +1119,16 @@ fn form_view<'a>(
                 ),
                 value_widget,
                 preview_actions(tab, field),
-                button(icons::close().size(10).color(Palette::text_muted()))
-                    .on_press(Message::Request(RequestMsg::FormFieldRemoved(
-                        id.to_owned(),
-                    )))
-                    .style(iced::widget::button::text)
-                    .padding([3, 6]),
+                button(
+                    icons::close()
+                        .size(crate::ui::theme::TEXT_CAPTION)
+                        .color(Palette::text_muted())
+                )
+                .on_press(Message::Request(RequestMsg::FormFieldRemoved(
+                    id.to_owned(),
+                )))
+                .style(iced::widget::button::text)
+                .padding([3, 6]),
             ]
             .spacing(6)
             .align_y(iced::Alignment::Center),
@@ -1319,7 +1343,7 @@ fn binary_view(tab: &RequestTabState) -> Element<'_, Message> {
                         Palette::text_muted()
                     }),
                 text(if tab.body_file_tus { "on" } else { "off" })
-                    .size(10)
+                    .size(crate::ui::theme::TEXT_CAPTION)
                     .color(Palette::text_subtle()),
             ]
             .spacing(6)

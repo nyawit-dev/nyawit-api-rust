@@ -2,6 +2,7 @@
 //! instead of defining their own styles, so a theme is one `Tokens` value passed by reference.
 
 pub mod animated_icon;
+pub mod banner;
 pub mod button;
 pub mod card;
 pub mod field;

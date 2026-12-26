@@ -43,7 +43,12 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
             }
             let resolved = nyawit_core::template::resolve_url(&tab.url, env.as_ref());
             let (endpoint, tls) = grpc_service::endpoint_and_tls(&resolved);
-            let options = match grpc_service::options(&tab.grpc.schema_path, &state.tls_options) {
+            let options = match grpc_service::options(
+                &tab.grpc.schema_path,
+                &state.tls_options,
+                &tab.grpc.max_message_mb,
+                tab.grpc.gzip,
+            ) {
                 Ok(options) => options,
                 Err(error) => {
                     tab.grpc.error = Some(error);
@@ -92,6 +97,13 @@ pub(super) fn handle(state: &mut AppState, msg: GrpcMsg) -> Task<Message> {
         GrpcMsg::SchemaPathChanged(path) => {
             state.tabs.active_tab_mut().grpc.schema_path = path;
             Task::none()
+        }
+        GrpcMsg::MaxMessageMbChanged(value) => {
+            state.tabs.active_tab_mut().grpc.max_message_mb = value;
+        }
+        GrpcMsg::GzipToggled => {
+            let tab = state.tabs.active_tab_mut();
+            tab.grpc.gzip = !tab.grpc.gzip;
         }
         GrpcMsg::BrowseSchema => Task::perform(
             async {
@@ -347,7 +359,12 @@ fn call(state: &mut AppState) -> Task<Message> {
         .grpc
         .selected_method_info()
         .map(|info| (info.client_streaming, info.server_streaming));
-    let options = match grpc_service::options(&tab.grpc.schema_path, &state.tls_options) {
+    let options = match grpc_service::options(
+        &tab.grpc.schema_path,
+        &state.tls_options,
+        &tab.grpc.max_message_mb,
+        tab.grpc.gzip,
+    ) {
         Ok(options) => options,
         Err(error) => {
             tab.grpc.error = Some(error);

@@ -76,7 +76,9 @@ fn script_section_header<'a>(title: &'a str, hint: &'a str) -> Element<'a, Messa
         row![
             text(title).size(11).color(Palette::text_muted()),
             Space::new().width(Length::Fill),
-            text(hint).size(10).color(Palette::text_subtle()),
+            text(hint)
+                .size(crate::ui::theme::TEXT_CAPTION)
+                .color(Palette::text_subtle()),
         ]
         .align_y(iced::Alignment::Center)
         .padding([4, 10]),

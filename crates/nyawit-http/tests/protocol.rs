@@ -259,6 +259,7 @@ async fn sse_reconnects_with_last_event_id() {
                 panic!("stream ended early: {error:?}")
             }
             nyawit_http::sse::SseStreamEvent::Connected { .. } => {}
+            nyawit_http::sse::SseStreamEvent::Notice(_) => {}
         }
     }
     cancel.cancel();
@@ -351,7 +352,7 @@ async fn websocket_reconnects_and_keeps_sending() {
             .expect("ws timed out")
             .expect("ws channel closed")
         {
-            nyawit_http::websocket::WsEvent::Connected { attempt } => {
+            nyawit_http::websocket::WsEvent::Connected { attempt, .. } => {
                 connected_attempts.push(attempt);
                 if attempt > 1 {
                     assert!(handle.send_text("ping-again".into()).await);
@@ -359,7 +360,7 @@ async fn websocket_reconnects_and_keeps_sending() {
             }
             nyawit_http::websocket::WsEvent::Text(text) => texts.push(text),
             nyawit_http::websocket::WsEvent::Reconnecting { .. } => reconnects += 1,
-            nyawit_http::websocket::WsEvent::Disconnected { error } => {
+            nyawit_http::websocket::WsEvent::Disconnected { error, .. } => {
                 panic!("disconnected early: {error:?}")
             }
             nyawit_http::websocket::WsEvent::Binary(_) => {}

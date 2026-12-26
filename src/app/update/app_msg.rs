@@ -690,6 +690,7 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
         AppMsg::DismissStatus(shown) => {
             if state.status_message.as_deref() == Some(shown.as_str()) {
                 state.status_message = None;
+                state.status_tone = None;
             }
         }
         AppMsg::ToggleVersionPanel => {

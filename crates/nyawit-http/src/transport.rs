@@ -255,6 +255,7 @@ async fn exchange_once(
                     redirects: Vec::new(),
                     file: None,
                     attempts: 1,
+                    timing: None,
                 });
             }
             Err(large::TransferError::TusUnsupported(_)) => {}
@@ -314,6 +315,9 @@ async fn exchange_once(
     apply_signing(&mut next, &auth)?;
     let origin = next.url().origin();
     let mut redirects = Vec::new();
+    // Phase timing: wait runs from the first send until the final
+    // response's headers; download is the body read after that.
+    let exchange_started = Instant::now();
     loop {
         // A streamed body (a multipart upload) can't be sent twice, so its
         // redirect is returned rather than followed.
@@ -345,6 +349,8 @@ async fn exchange_once(
             None
         };
         let Some((again, to)) = followed else {
+            let wait_ms = u64::try_from(exchange_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            let download_started = Instant::now();
             let resume_offset = resume.as_ref().map_or(0, |(offset, _)| *offset);
             let mut out = race_deadline_cancel(
                 deadline,
@@ -352,6 +358,11 @@ async fn exchange_once(
                 response::read(response, options, &url, spool_dest.clone(), resume_offset),
             )
             .await??;
+            out.timing = Some(nyawit_core::domain::response::ResponseTiming {
+                wait_ms,
+                download_ms: u64::try_from(download_started.elapsed().as_millis())
+                    .unwrap_or(u64::MAX),
+            });
             out.redirects = redirects;
             return Ok(out);
         };

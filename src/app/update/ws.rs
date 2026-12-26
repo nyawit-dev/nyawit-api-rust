@@ -6,13 +6,26 @@ use crate::state::tabs::{RequestTabState, WsFrame, WsMessage};
 
 pub(super) fn handle(state: &mut AppState, msg: WsMsg) -> Task<Message> {
     match msg {
-        WsMsg::Handshake { tab_id, sender } => {
+        WsMsg::Handshake {
+            tab_id,
+            sender,
+            protocol,
+        } => {
             // A handshake landing after Disconnect must not reconnect.
             if let Some(tab) = state.tabs.get_mut(&tab_id).filter(|t| t.ws.connecting) {
                 tab.ws.connecting = false;
                 tab.ws.connected = true;
                 tab.ws.notice = None;
+                tab.ws.protocol = protocol;
                 tab.ws.outgoing_tx = Some(sender);
+            }
+        }
+        WsMsg::SendSettled { tab_id, ok } => {
+            if let Some(tab) = state.tabs.get_mut(&tab_id) {
+                tab.ws.messages.settle_oldest_pending(ok);
+                if !ok {
+                    tab.ws.notice = Some("A message could not be sent (socket closed).".to_owned());
+                }
             }
         }
         WsMsg::TextFrame { tab_id, text } => {

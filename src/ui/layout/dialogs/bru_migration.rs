@@ -138,34 +138,17 @@ fn compact_banner<'a>(
     t: &'static Tokens,
     message: String,
     accent: iced::Color,
-    bg: iced::Color,
+    _bg: iced::Color,
     actions: Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    let mut bar = row![
-        crate::ui::icons::alert_triangle().size(13.0).color(accent),
-        text(message)
-            .size(TEXT_SM)
-            .color(t.text)
-            .width(Length::Fill),
-    ]
-    .spacing(SPACE_MD)
-    .align_y(Alignment::Center);
-    for action in actions {
-        bar = bar.push(action);
-    }
-    container(bar)
-        .width(Length::Fill)
-        .padding([SPACE_XS + 2.0, SPACE_LG])
-        .style(move |_| container::Style {
-            background: Some(Background::Color(bg)),
-            border: Border {
-                color: iced::Color { a: 0.38, ..accent },
-                width: HAIRLINE,
-                radius: 0.0.into(),
-            },
-            ..Default::default()
-        })
-        .into()
+    // One banner style app-wide; the .bru tiers keep their tone by
+    // mapping the accent they already chose onto the shared tones.
+    let tone = if accent == t.status.error || accent == t.error_fill {
+        crate::ui::components::banner::BannerTone::Error
+    } else {
+        crate::ui::components::banner::BannerTone::Warning
+    };
+    crate::ui::components::banner::banner(t, tone, message, actions)
 }
 
 fn banner_button<'a>(

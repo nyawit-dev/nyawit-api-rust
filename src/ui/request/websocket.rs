@@ -159,6 +159,13 @@ fn messages_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mes
                 .color(Palette::text_subtle()),
         );
     }
+    if let Some(protocol) = &ws.protocol {
+        status_row = status_row.push(
+            text(format!("protocol: {protocol}"))
+                .size(TEXT_CAPTION)
+                .color(Palette::text_subtle()),
+        );
+    }
     if ws.reconnect_count > 0 {
         status_row = status_row.push(
             text(format!("{} reconnect(s)", ws.reconnect_count))
@@ -242,15 +249,45 @@ fn messages_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mes
         );
     }
 
-    let send_row = row![
-        text_input("Message to send…", &ws.draft)
-            .id(DRAFT_INPUT_ID)
-            .on_input(|s| Message::Request(RequestMsg::WsMessageChanged(s)))
-            .on_submit(Message::Request(RequestMsg::WsSend))
+    let options_row = row![
+        text("Subprotocols")
+            .size(TEXT_CAPTION)
+            .color(Palette::text_muted()),
+        text_input("comma-separated, e.g. chat, super", &ws.subprotocols_input)
+            .on_input(|s| Message::Request(RequestMsg::WsSubprotocolsChanged(s)))
             .size(12)
-            .padding([8, 10])
-            .width(Length::Fill)
+            .padding([5, 8])
+            .width(Length::Fixed(260.0))
             .style(crate::ui::styles::field_input),
+        action_chip(
+            if ws.binary_draft {
+                "Binary (hex) ✓"
+            } else {
+                "Binary (hex)"
+            },
+            Message::Request(RequestMsg::WsBinaryToggled),
+        ),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .padding([4, 10]);
+
+    let send_row = row![
+        text_input(
+            if ws.binary_draft {
+                "Hex bytes to send, e.g. de ad be ef…"
+            } else {
+                "Message to send…"
+            },
+            &ws.draft,
+        )
+        .id(DRAFT_INPUT_ID)
+        .on_input(|s| Message::Request(RequestMsg::WsMessageChanged(s)))
+        .on_submit(Message::Request(RequestMsg::WsSend))
+        .size(12)
+        .padding([8, 10])
+        .width(Length::Fill)
+        .style(crate::ui::styles::field_input),
         button(
             row![
                 icons::send().size(12).color(Color::WHITE),
@@ -270,6 +307,7 @@ fn messages_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mes
     column![
         status_bar,
         crate::ui::components::scroll::vertical(t, feed).height(Length::Fill),
+        options_row,
         container(send_row).style(|_| container::Style {
             background: Some(Background::Color(Palette::background())),
             border: Border {
@@ -295,8 +333,18 @@ fn message_bubble(msg: &WsMessage) -> Element<'_, Message> {
                 a: 0.3,
                 ..Palette::accent()
             },
-            "→ sent",
-            Palette::accent(),
+            if msg.failed {
+                "→ failed"
+            } else if msg.pending {
+                "→ queued…"
+            } else {
+                "→ sent"
+            },
+            if msg.failed {
+                Palette::error()
+            } else {
+                Palette::accent()
+            },
         )
     } else {
         (

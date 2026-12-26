@@ -80,7 +80,7 @@ const fn suggested(command: Command) -> Command {
     }
 }
 
-pub static COMMANDS: [Command; 44] = [
+pub static COMMANDS: [Command; 54] = [
     suggested(command("New Tab", Some("new_tab"), icons::plus, || {
         Message::Request(RequestMsg::NewTab)
     })),
@@ -261,6 +261,72 @@ pub static COMMANDS: [Command; 44] = [
             collection_id: None,
         })
     }),
+    // Every Settings page and layout toggle reachable by keyboard,
+    // not only the ones with a rail/gear button.
+    command("Open Appearance Settings", None, icons::palette, || {
+        Message::Settings(SettingsMsg::PageSelected(
+            crate::ui::settings::Page::Appearance,
+        ))
+    }),
+    command(
+        "Open Network And TLS Settings",
+        None,
+        icons::network,
+        || {
+            Message::Settings(SettingsMsg::PageSelected(
+                crate::ui::settings::Page::Network,
+            ))
+        },
+    ),
+    command(
+        "Open Keyboard Shortcuts Settings",
+        None,
+        icons::keyboard,
+        || {
+            Message::Settings(SettingsMsg::PageSelected(
+                crate::ui::settings::Page::Shortcuts,
+            ))
+        },
+    ),
+    command("Open Git Settings", None, icons::git_branch, || {
+        Message::Settings(SettingsMsg::PageSelected(crate::ui::settings::Page::Git))
+    }),
+    keywords(
+        command("Toggle Reduce Motion", None, icons::settings, || {
+            Message::Settings(SettingsMsg::ReducedMotionToggled)
+        }),
+        "animation motion accessibility",
+    ),
+    command(
+        "Toggle Extension Sidebar Dock",
+        None,
+        icons::arrow_right,
+        || Message::Layout(LayoutMsg::ToggleExtDock(true)),
+    ),
+    command(
+        "Toggle Extension Bottom Panel",
+        None,
+        icons::arrow_down,
+        || Message::Layout(LayoutMsg::ToggleExtDock(false)),
+    ),
+    command(
+        "Reopen Closed Tab",
+        Some("reopen_closed_tab"),
+        icons::refresh,
+        || Message::Request(RequestMsg::ReopenClosedTab),
+    ),
+    command(
+        "Focus Next Field",
+        Some("focus_next_field"),
+        icons::arrow_right,
+        || Message::App(AppMsg::FocusNextField),
+    ),
+    command(
+        "Focus Previous Field",
+        Some("focus_previous_field"),
+        icons::arrow_left,
+        || Message::App(AppMsg::FocusPreviousField),
+    ),
 ];
 
 #[cfg(test)]

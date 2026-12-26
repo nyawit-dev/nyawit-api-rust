@@ -51,9 +51,24 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     if let Some(dock) =
         sidebar::extensions::docked_panels(state, t, nyawit_extensions::ViewPlacement::Panel)
     {
-        center = center
-            .push(hairline(t))
-            .push(container(dock).height(240.0).width(Length::Fill));
+        if state.ext_dock_panel_collapsed {
+            center = center.push(dock_reopen_bar(t, false));
+        } else {
+            // Draggable top edge, height remembered; clamped to the
+            // window so a short window keeps a usable editor area.
+            let height = dock_extent(
+                state.ext_dock_panel_height,
+                state.chrome.window.map(|w| w.height),
+                0.55,
+            );
+            center = center
+                .push(crate::ui::widgets::bottom_splitter::bottom_splitter(
+                    t,
+                    height,
+                    |px| Message::Layout(LayoutMsg::ExtDockPanelResized(px)),
+                ))
+                .push(container(dock).height(height).width(Length::Fill));
+        }
     }
     let mut body_row = row![
         crate::ui::widgets::typing_scope::typing_scope(left_panel(state)),
@@ -65,9 +80,25 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     if let Some(dock) =
         sidebar::extensions::docked_panels(state, t, nyawit_extensions::ViewPlacement::Sidebar)
     {
-        body_row = body_row
-            .push(vhairline(t))
-            .push(container(dock).width(320.0).height(Length::Fill));
+        if state.ext_dock_sidebar_collapsed {
+            body_row = body_row.push(dock_reopen_rail(t));
+        } else {
+            // Draggable left edge: the sidebar splitter measures
+            // width + travel, so the right dock passes the negated
+            // width and negates the result — dragging left grows it.
+            let width = dock_extent(
+                state.ext_dock_sidebar_width,
+                state.chrome.window.map(|w| w.width),
+                0.45,
+            );
+            body_row = body_row
+                .push(crate::ui::widgets::sidebar_splitter::sidebar_splitter(
+                    t,
+                    -width,
+                    ext_dock_sidebar_resized,
+                ))
+                .push(container(dock).width(width).height(Length::Fill));
+        }
     }
     let body: Element<Message> = body_row.into();
     let mut frame = column![];
@@ -261,29 +292,54 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     {
         // Contributed `dialog` views: a centred card over a scrim.
         // The host chrome inside carries Refresh/Close per panel.
-        container(
-            container(iced::widget::opaque(dialog))
-                .width(560.0)
-                .max_height(640.0)
-                .style(move |_| container::Style {
-                    background: Some(Background::Color(t.surface)),
-                    border: Border {
-                        color: t.border,
-                        width: HAIRLINE,
-                        radius: crate::ui::theme::RADIUS_LG.into(),
-                    },
-                    ..Default::default()
-                }),
-        )
-        .center(Length::Fill)
-        .style(|_| container::Style {
-            background: Some(Background::Color(iced::Color {
-                a: 0.45,
-                ..iced::Color::BLACK
-            })),
-            ..Default::default()
-        })
-        .into()
+        // It is a modal in the stack (see `app::modal`): Escape and a
+        // scrim press close the topmost plugin dialog, and the card
+        // clamps to the viewport instead of overflowing a narrow
+        // window at a fixed 560 px.
+        let close_top = state
+            .sidebar
+            .extension_panels
+            .iter()
+            .rev()
+            .find(|panel| panel.placement == nyawit_extensions::ViewPlacement::Dialog)
+            .map(|panel| {
+                Message::Sidebar(SidebarMsg::ExtensionPanelClosed {
+                    extension_id: panel.extension_id.clone(),
+                    view_id: panel.view_id.clone(),
+                })
+            });
+        let card = container(dialog)
+            .width(Length::Fill)
+            .max_width(560.0)
+            .max_height(640.0)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(t.surface)),
+                border: Border {
+                    color: t.border,
+                    width: HAIRLINE,
+                    radius: crate::ui::theme::RADIUS_LG.into(),
+                },
+                ..Default::default()
+            });
+        // modal_layer: presses inside the card are swallowed, only
+        // the scrim and Escape dismiss (a plain mouse_area around
+        // the whole layer closed on any in-card press too).
+        match close_top {
+            Some(close) => crate::ui::widgets::overlay::modal_layer(card, close, |card| {
+                container(card)
+                    .center(Length::Fill)
+                    .padding(crate::ui::theme::SPACE_XL)
+                    .style(|_| container::Style {
+                        background: Some(Background::Color(iced::Color {
+                            a: 0.45,
+                            ..iced::Color::BLACK
+                        })),
+                        ..Default::default()
+                    })
+                    .into()
+            }),
+            None => card.into(),
+        }
     } else if let Some(dialog) = sidebar::extensions::dialog(state, t) {
         dialog
     } else {
@@ -294,6 +350,75 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
 
 /// The open modal's layer, the scope of Tab focus traversal while it is up.
 pub(crate) const MODAL_ID: &str = "modal";
+
+/// A dock extent clamped to a share of the window, so narrow/short
+/// windows shrink the dock instead of squeezing the editor away.
+/// Unknown window size (first frame) keeps the stored extent.
+fn dock_extent(stored: f32, window: Option<f32>, share: f32) -> f32 {
+    match window {
+        Some(window) if window.is_finite() && window > 0.0 => {
+            stored.min((window * share).max(160.0))
+        }
+        _ => stored,
+    }
+}
+
+fn ext_dock_sidebar_resized(measure: f32) -> Message {
+    Message::Layout(LayoutMsg::ExtDockSidebarResized(-measure))
+}
+
+/// The folded bottom dock: one slim bar that reopens it.
+fn dock_reopen_bar(t: &'static Tokens, _sidebar: bool) -> Element<'static, Message> {
+    container(
+        button(
+            iced::widget::text("Extension panel — show")
+                .size(crate::ui::theme::TEXT_SM)
+                .color(t.text_muted),
+        )
+        .on_press(Message::Layout(LayoutMsg::ToggleExtDock(false)))
+        .padding([2.0, crate::ui::theme::SPACE_MD])
+        .style(move |_, status| iced::widget::button::Style {
+            background: matches!(
+                status,
+                iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
+            )
+            .then_some(Background::Color(t.hover)),
+            text_color: t.text_muted,
+            ..Default::default()
+        }),
+    )
+    .width(Length::Fill)
+    .height(24.0)
+    .style(canvas_style)
+    .into()
+}
+
+/// The folded right dock: a slim rail that reopens it.
+fn dock_reopen_rail(t: &'static Tokens) -> Element<'static, Message> {
+    container(
+        button(
+            icons::arrow_left()
+                .size(crate::ui::theme::ICON_MD)
+                .color(t.text_muted),
+        )
+        .on_press(Message::Layout(LayoutMsg::ToggleExtDock(true)))
+        .padding(crate::ui::theme::SPACE_XS)
+        .style(move |_, status| iced::widget::button::Style {
+            background: matches!(
+                status,
+                iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed
+            )
+            .then_some(Background::Color(t.hover)),
+            text_color: t.text_muted,
+            ..Default::default()
+        }),
+    )
+    .width(28.0)
+    .height(Length::Fill)
+    .align_x(iced::alignment::Horizontal::Center)
+    .style(canvas_style)
+    .into()
+}
 
 fn left_panel(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
@@ -311,7 +436,11 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
         SidebarPanel::Git => sidebar::git::view(state),
         SidebarPanel::Extensions => sidebar::extensions::view(state),
     };
-    let content_width = crate::state::session::clamp_sidebar_width(state.sidebar_width);
+    let content_width = dock_extent(
+        crate::state::session::clamp_sidebar_width(state.sidebar_width),
+        state.chrome.window.map(|w| w.width),
+        0.4,
+    );
     let mut panel = column![].height(Length::Fill);
     if state.sidebar.panel == SidebarPanel::Collections
         && let Some(banner) = dialogs::bru_collection_banner(state, t)
@@ -412,10 +541,11 @@ fn icon_rail(state: &AppState) -> Element<'_, Message> {
                     .center_x(Length::Fill)
                     .center_y(Length::Fill),
             ),
-            None => container(icons::extensions_element(ICON_LG, color))
-                .center_x(Length::Fill)
-                .center_y(Length::Fill)
-                .into(),
+            None => crate::ui::components::animated_icon(
+                container(icons::extensions_element(ICON_LG, color))
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+            ),
         };
         top_col = top_col.push(icon_btn(
             icon,
@@ -517,12 +647,16 @@ fn icon_btn(
     active: bool,
     label: String,
 ) -> Element<'static, Message> {
-    let btn = button(icon)
-        .on_press(on_press)
-        .style(move |t, s| icon_btn_style(t, s, active))
-        .width(34)
-        .height(34)
-        .padding(0);
+    let btn = crate::ui::widgets::focusable::focusable(
+        button(icon)
+            .on_press(on_press.clone())
+            .style(move |t, s| icon_btn_style(t, s, active))
+            .width(34)
+            .height(34)
+            .padding(0),
+        on_press,
+        Palette::accent(),
+    );
     // The rail is icon-only: without a label on hover, "layers" for
     // Environments and "branch" for Source Control are guesswork.
     let btn = tip_at(btn, label, iced::widget::tooltip::Position::Right);

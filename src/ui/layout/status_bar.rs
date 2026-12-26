@@ -19,17 +19,32 @@ use crate::ui::widgets::toast_timer::toast_timer;
 /// Messages longer than this also get the full text on hover.
 const LONG_MESSAGE: usize = 80;
 
-/// How a status message should read. `status_message` is a plain string set
-/// from many handlers, so the tone is inferred from its wording — every
-/// message used to render in success green, including "Git error: …".
+/// How a status message should read. Code that raises a toast sets
+/// the tone explicitly (`AppState::set_status`); only legacy direct
+/// assignments to `status_message` fall back to inference from the
+/// wording in `tone_of`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tone {
     /// Still working ("Parsing 2 MB command…"): muted, never auto-dismissed.
     Progress,
     Success,
+    Info,
     /// Nothing went wrong, but nothing happened either ("Clipboard is empty.").
     Warning,
     Error,
+}
+
+impl From<crate::state::toast::ToastTone> for Tone {
+    fn from(tone: crate::state::toast::ToastTone) -> Self {
+        use crate::state::toast::ToastTone as T;
+        match tone {
+            T::Progress => Tone::Progress,
+            T::Success => Tone::Success,
+            T::Info => Tone::Info,
+            T::Warning => Tone::Warning,
+            T::Error => Tone::Error,
+        }
+    }
 }
 
 pub(crate) fn tone_of(msg: &str) -> Tone {
@@ -66,15 +81,19 @@ pub(crate) fn tone_of(msg: &str) -> Tone {
 fn ttl(tone: Tone) -> Option<Duration> {
     match tone {
         Tone::Progress => None,
-        Tone::Success => Some(Duration::from_secs(4)),
+        Tone::Success | Tone::Info => Some(Duration::from_secs(4)),
         Tone::Warning => Some(Duration::from_secs(6)),
         Tone::Error => Some(Duration::from_secs(10)),
     }
 }
 
 /// A status toast: it dismisses itself after a while, by tone.
-fn status_message<'a>(msg: &'a str, t: &'a Tokens) -> Element<'a, Message> {
-    let tone = tone_of(msg);
+fn status_message<'a>(
+    msg: &'a str,
+    explicit: Option<crate::state::toast::ToastTone>,
+    t: &'a Tokens,
+) -> Element<'a, Message> {
+    let tone = explicit.map_or_else(|| tone_of(msg), Tone::from);
     let content = status_line(msg, tone, t);
     match ttl(tone) {
         Some(ttl) => toast_timer(
@@ -91,6 +110,7 @@ fn status_line<'a>(msg: &'a str, tone: Tone, t: &'a Tokens) -> Element<'a, Messa
     let (color, glyph) = match tone {
         Tone::Progress => (t.text_muted, icons::timer()),
         Tone::Success => (t.status.success, icons::check()),
+        Tone::Info => (t.accent_text, icons::info()),
         Tone::Warning => (t.status.warning, icons::alert()),
         Tone::Error => (t.status.error, icons::alert()),
     };
@@ -299,7 +319,8 @@ pub(super) fn status_bar<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, 
         .as_deref()
         .filter(|m| !m.trim().is_empty())
     {
-        left = left.push(status_message(msg, t));
+        let explicit = crate::state::toast::ToastTone::for_text(state.status_tone.as_ref(), msg);
+        left = left.push(status_message(msg, explicit, t));
     }
     let bar = row![container(left).width(Length::Fill).clip(true)]
         .align_y(Alignment::Center)

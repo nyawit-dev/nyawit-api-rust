@@ -351,10 +351,31 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
     .spacing(10)
     .align_y(Alignment::Center);
 
+    let limits_row = row![
+        text("Max message (MiB)")
+            .size(TEXT_CAPTION)
+            .color(Palette::text_muted()),
+        text_input("default 4", &grpc.max_message_mb)
+            .on_input(|value| Message::Grpc(GrpcMsg::MaxMessageMbChanged(value)))
+            .size(TEXT_SM)
+            .padding([7, 10])
+            .width(Length::Fixed(110.0)),
+        button(
+            tokens,
+            if grpc.gzip { "Gzip ✓" } else { "Gzip" },
+            Variant::Secondary,
+            Size::Regular,
+        )
+        .on_press(Message::Grpc(GrpcMsg::GzipToggled)),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
     container(
         column![
             toolbar,
             schema_row,
+            limits_row,
             status_line,
             request_panel,
             response_panel
@@ -373,34 +394,12 @@ fn error_banner<'a>(
     tokens: &'static crate::ui::theme::Tokens,
     message: &str,
 ) -> Element<'a, Message> {
-    container(
-        row![
-            crate::ui::icons::alert_triangle()
-                .size(13.0)
-                .color(tokens.error_fill),
-            text(message.to_owned())
-                .size(TEXT_CAPTION)
-                .color(tokens.error_fill)
-                .width(Length::Fill),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
+    crate::ui::components::banner::banner(
+        tokens,
+        crate::ui::components::banner::BannerTone::Error,
+        message.to_owned(),
+        Vec::new(),
     )
-    .width(Length::Fill)
-    .padding([6, 10])
-    .style(move |_| container::Style {
-        background: Some(iced::Background::Color(tokens.error_soft)),
-        border: iced::Border {
-            color: iced::Color {
-                a: 0.45,
-                ..tokens.error_fill
-            },
-            width: 1.0,
-            radius: 6.0.into(),
-        },
-        ..Default::default()
-    })
-    .into()
 }
 
 /// A picker with its caption above it, filling its toolbar share.

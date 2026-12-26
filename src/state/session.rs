@@ -191,6 +191,18 @@ pub struct AppSession {
     /// ids, sorted), like `expanded_tree`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expanded_examples: Vec<String>,
+    /// Extension dock geometry; absent = the stock 320/240.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ext_dock_sidebar_width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ext_dock_panel_height: Option<f32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ext_dock_sidebar_collapsed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ext_dock_panel_collapsed: bool,
+    /// Icon micro-motion off (Settings → General).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reduced_motion: bool,
 }
 
 impl Default for AppSession {
@@ -244,6 +256,11 @@ impl Default for AppSession {
             dismissed_notifications: Vec::new(),
             expanded_tree: Vec::new(),
             expanded_examples: Vec::new(),
+            ext_dock_sidebar_width: None,
+            ext_dock_panel_height: None,
+            ext_dock_sidebar_collapsed: false,
+            ext_dock_panel_collapsed: false,
+            reduced_motion: false,
         }
     }
 }
@@ -532,5 +549,22 @@ mod tests {
             id.len(),
             "no key is translated that English does not have"
         );
+    }
+}
+
+/// Extension dock bounds: readable minimums, and never so large the
+/// request area disappears (the layout also clamps to the window).
+pub(crate) fn clamp_ext_dock_width(width: f32) -> f32 {
+    if width.is_finite() {
+        width.clamp(200.0, 720.0)
+    } else {
+        320.0
+    }
+}
+pub(crate) fn clamp_ext_dock_height(height: f32) -> f32 {
+    if height.is_finite() {
+        height.clamp(120.0, 640.0)
+    } else {
+        240.0
     }
 }

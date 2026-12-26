@@ -121,6 +121,10 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
             state.window_prefs.request_collapsed = false;
             state.window_prefs.response_collapsed = false;
         }
+        SettingsMsg::ReducedMotionToggled => {
+            state.reduced_motion = !state.reduced_motion;
+            crate::ui::components::animated_icon::set_reduced_motion(state.reduced_motion);
+        }
         SettingsMsg::AlwaysOpenNewTabToggled => {
             state.always_open_new_tab = !state.always_open_new_tab;
         }

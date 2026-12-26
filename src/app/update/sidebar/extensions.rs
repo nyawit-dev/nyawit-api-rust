@@ -2093,7 +2093,7 @@ fn notice(state: &mut AppState, text: String) {
 /// (toggling a switch, pinning, dev reload, store toggles, etc.). Errors and
 /// warnings continue to use [`notice`] so they open a clear dialog.
 fn toast(state: &mut AppState, text: String) {
-    state.status_message = Some(text);
+    state.set_status(crate::state::toast::ToastTone::Success, text);
 }
 
 mod maintenance;

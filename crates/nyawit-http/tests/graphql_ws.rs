@@ -27,6 +27,7 @@ fn spec(url: String, protocol: GqlProtocol) -> GqlSubscriptionSpec {
         query: "subscription OnTick($room: ID!) { tick(room: $room) }".into(),
         variables: Some(json!({ "room": "42" })),
         operation_name: Some("OnTick".into()),
+        network: Default::default(),
     }
 }
 

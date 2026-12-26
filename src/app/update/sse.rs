@@ -42,6 +42,30 @@ pub(super) fn handle(state: &mut AppState, msg: SseMsg) -> Task<Message> {
                 };
             tab.sse.url = url;
             tab.sse.headers = headers;
+            // Non-GET streams: the tab's method and raw/GraphQL body
+            // ride the dial (and every reconnect resends them).
+            tab.sse.method = tab.method.as_str().to_owned();
+            let sends_body = !matches!(tab.sse.method.as_str(), "GET" | "HEAD");
+            if sends_body
+                && matches!(
+                    tab.body_type,
+                    crate::domain::request::BodyType::Raw(_)
+                        | crate::domain::request::BodyType::GraphQL
+                )
+            {
+                let text = nyawit_core::template::substitute(&tab.body_text(), env.as_ref());
+                tab.sse.content_type = Some(
+                    if tab.body_type == crate::domain::request::BodyType::GraphQL {
+                        "application/json".to_owned()
+                    } else {
+                        "text/plain".to_owned()
+                    },
+                );
+                tab.sse.body = Some(text.into_bytes());
+            } else {
+                tab.sse.body = None;
+                tab.sse.content_type = None;
+            }
             tab.sse.generation += 1;
             tab.sse.cancel = Some(tokio_util::sync::CancellationToken::new());
             tab.sse.connecting = true;
@@ -102,6 +126,15 @@ pub(super) fn handle(state: &mut AppState, msg: SseMsg) -> Task<Message> {
                 tab.sse.bytes_received = tab.sse.bytes_received.saturating_add(event.data.len());
                 tab.sse.last_event_at = Some(chrono::Local::now().format("%H:%M:%S").to_string());
                 tab.sse.events.push(event);
+            }
+        }
+        SseMsg::Notice {
+            tab_id,
+            generation,
+            text,
+        } => {
+            if let Some(tab) = live_tab(state, &tab_id, generation) {
+                tab.sse.notice = Some(text);
             }
         }
         SseMsg::Disconnected {

@@ -61,6 +61,8 @@ fn start(state: &mut AppState) {
         .map(|(id, _)| id.clone());
     let env = state.scoped_env_for(collection_id.as_deref());
     let env = env.as_ref();
+    let tls_options = state.tls_options.clone();
+    let cookie_jar = state.cookie_jar.clone();
     let tab = state.tabs.active_tab_mut();
     if tab.gql_sub.active || tab.body_type != BodyType::GraphQL {
         return;
@@ -102,7 +104,19 @@ fn start(state: &mut AppState) {
             }
         }
     };
-    let url = ws_url(&nyawit_core::template::resolve_url(&tab.url, env));
+    // Same resolution as a WebSocket tab: enabled headers, Auth-tab
+    // credentials synthesized, invalid headers named. The old path
+    // took header rows only, so Bearer auth and cookies silently
+    // never reached a subscription.
+    let (resolved_url, mut headers) = match super::request::resolve_stream_url_and_headers(tab, env)
+    {
+        Ok(pair) => pair,
+        Err(reason) => {
+            fail(tab, reason);
+            return;
+        }
+    };
+    let url = ws_url(&resolved_url);
     if !(url.starts_with("ws://") || url.starts_with("wss://")) {
         fail(
             tab,
@@ -110,21 +124,13 @@ fn start(state: &mut AppState) {
         );
         return;
     }
-    // Enabled, non-blank header rows, `{{variables}}` expanded — the same
-    // rows a normal send puts on the wire (the SSE precedent). Auth-tab
-    // credentials are not synthesized; an Authorization header row rides
-    // both the handshake and the connection_init payload.
-    let headers = tab
-        .headers
-        .iter()
-        .filter(|h| h.enabled && !h.key.is_empty())
-        .map(|h| {
-            (
-                nyawit_core::template::substitute(&h.key, env),
-                nyawit_core::template::substitute(&h.value, env),
-            )
-        })
-        .collect();
+    let network = super::request::capture_stream_network(
+        &tls_options,
+        &cookie_jar,
+        tab.network.proxy.clone(),
+        &url,
+        &mut headers,
+    );
 
     tab.gql_sub.spec = Some(GqlSubscriptionSpec {
         url,
@@ -133,6 +139,7 @@ fn start(state: &mut AppState) {
         query,
         variables,
         operation_name,
+        network,
     });
     tab.gql_sub.generation += 1;
     tab.gql_sub.cancel = Some(tokio_util::sync::CancellationToken::new());

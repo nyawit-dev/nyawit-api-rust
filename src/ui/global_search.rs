@@ -150,7 +150,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             .height(Length::Fill),
     );
     let card = container(card)
-        .width(720.0)
+        .width(Length::Fill)
+        .max_width(720.0)
         .height(560.0)
         .padding(SPACE_XL)
         .style(move |_| panel_style(t));

@@ -62,6 +62,9 @@ pub struct SseParser {
     /// A single line exceeded the cap and is being dropped until its
     /// newline; the rest of its event is dropped too.
     discarding_line: bool,
+    /// Events dropped whole for exceeding the cap. The connection
+    /// layer reports each new drop instead of losing it silently.
+    pub dropped_oversized: u64,
 }
 
 impl SseParser {
@@ -112,6 +115,9 @@ impl SseParser {
                 // of its event, keep parsing after its blank line.
                 self.buffer.clear();
                 self.discarding_line = true;
+                if !self.oversized {
+                    self.dropped_oversized += 1;
+                }
                 self.oversized = true;
                 self.current = SseEvent::default();
                 self.has_data = false;
@@ -200,6 +206,7 @@ impl SseParser {
         self.event_bytes = self.event_bytes.saturating_add(line.len() + 1);
         if self.event_bytes > MAX_SSE_EVENT_BYTES {
             // Drop this event whole; later events still parse.
+            self.dropped_oversized += 1;
             self.oversized = true;
             self.current = SseEvent::default();
             self.has_data = false;
@@ -427,6 +434,23 @@ mod tests {
     }
 
     #[test]
+    fn oversized_drops_are_counted() {
+        let mut parser = SseParser::new();
+        let big = format!("data: {}\n\n", "x".repeat(MAX_SSE_EVENT_BYTES));
+        assert!(parser.feed(big.as_bytes()).is_empty());
+        assert_eq!(parser.dropped_oversized, 1);
+    }
+
+    #[test]
+    fn content_type_must_be_event_stream() {
+        assert!(is_event_stream("text/event-stream"));
+        assert!(is_event_stream("text/event-stream; charset=utf-8"));
+        assert!(is_event_stream("Text/Event-Stream"));
+        assert!(!is_event_stream("application/json"));
+        assert!(!is_event_stream(""));
+    }
+
+    #[test]
     fn finish_discards_an_unterminated_event() {
         let mut parser = SseParser::new();
         assert!(parser.feed(b"data: never\n").is_empty());
@@ -454,6 +478,14 @@ pub struct SseOptions {
     /// Events buffered towards the listener before reading pauses, so
     /// a slow listener back-pressures the socket.
     pub event_buffer: usize,
+    /// HTTP method for the dial. `GET` is the SSE standard; POST
+    /// streams (LLM APIs and friends) need the body below. A
+    /// reconnect resends the same method and body.
+    pub method: String,
+    /// Request body for non-GET dials, resent verbatim on reconnect.
+    pub body: Option<Vec<u8>>,
+    /// Content-Type for `body`, when the caller knows it.
+    pub content_type: Option<String>,
 }
 
 impl Default for SseOptions {
@@ -463,6 +495,9 @@ impl Default for SseOptions {
             connect_timeout: std::time::Duration::from_secs(10),
             idle_timeout: Some(std::time::Duration::from_secs(90)),
             event_buffer: 64,
+            method: "GET".to_owned(),
+            body: None,
+            content_type: None,
         }
     }
 }
@@ -477,6 +512,9 @@ pub enum SseStreamEvent {
         attempt: u32,
     },
     Event(SseEvent),
+    /// Something the user should know that is not an event: an
+    /// oversized event dropped at the cap, for one.
+    Notice(String),
     /// The stream dropped and a redial is scheduled after `delay`.
     Reconnecting {
         attempt: u32,
@@ -629,18 +667,29 @@ async fn sse_once(
         retry_hint: None,
         made_progress: false,
     };
+    let method =
+        reqwest::Method::from_bytes(options.method.as_bytes()).unwrap_or(reqwest::Method::GET);
     let mut request = client
-        .get(url)
+        .request(method, url)
         .header("Accept", "text/event-stream")
         .header("Cache-Control", "no-cache");
+    if let Some(body) = &options.body {
+        request = request.body(body.clone());
+        if let Some(content_type) = &options.content_type {
+            request = request.header("Content-Type", content_type);
+        }
+    }
     for (name, value) in headers {
-        let (Ok(name), Ok(value)) = (
-            reqwest::header::HeaderName::from_bytes(name.as_bytes()),
-            reqwest::header::HeaderValue::from_str(value),
-        ) else {
-            continue;
-        };
-        request = request.header(name, value);
+        // Named, not skipped: a silently dropped Authorization header
+        // reads as a server 401 and wastes the user's afternoon.
+        let name_parsed = reqwest::header::HeaderName::from_bytes(name.trim().as_bytes())
+            .map_err(|_| format!("invalid header name '{name}'"));
+        let value_parsed = reqwest::header::HeaderValue::from_str(value)
+            .map_err(|_| format!("invalid value for header '{name}'"));
+        match (name_parsed, value_parsed) {
+            (Ok(name), Ok(value)) => request = request.header(name, value),
+            (Err(reason), _) | (_, Err(reason)) => return dropped(reason, false),
+        }
     }
     if let Some(id) = last_event_id.as_deref().filter(|id| !id.is_empty()) {
         request = request.header("Last-Event-ID", id);
@@ -670,6 +719,29 @@ async fn sse_once(
         },
     };
     let status = response.status();
+    if status.is_success() {
+        // A 200 that is not an event stream (a login page, a JSON
+        // error envelope) must not be parsed as SSE forever.
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_owned();
+        if !is_event_stream(&content_type) {
+            return dropped(
+                format!(
+                    "expected Content-Type text/event-stream, got '{}'",
+                    if content_type.is_empty() {
+                        "(none)"
+                    } else {
+                        &content_type
+                    }
+                ),
+                false,
+            );
+        }
+    }
     if !status.is_success() {
         let retryable = matches!(status.as_u16(), 408 | 429) || status.is_server_error();
         let retry_hint = response
@@ -680,8 +752,15 @@ async fn sse_once(
                 let now = u64::try_from(nyawit_core::time::now_millis() / 1000).unwrap_or_default();
                 nyawit_core::retry::parse_retry_after(value, now)
             });
+        // The body usually says why (auth, quota, bad request);
+        // surface a bounded excerpt instead of a bare status.
+        let excerpt = error_body_excerpt(response).await;
         return SseOutcome::Dropped {
-            reason: format!("HTTP {status}"),
+            reason: if excerpt.is_empty() {
+                format!("HTTP {status}")
+            } else {
+                format!("HTTP {status}: {excerpt}")
+            },
             retryable,
             retry_hint,
             made_progress: false,
@@ -746,7 +825,23 @@ async fn sse_once(
                 };
             }
             Ok(Some(Ok(bytes))) => {
-                for event in parser.feed(&bytes) {
+                let dropped_before = parser.dropped_oversized;
+                let fed = parser.feed(&bytes);
+                if parser.dropped_oversized > dropped_before {
+                    let notice = format!(
+                        "dropped an event over the {} MiB cap",
+                        MAX_SSE_EVENT_BYTES / (1024 * 1024)
+                    );
+                    let sent = tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => return SseOutcome::Cancelled,
+                        sent = events.send(SseStreamEvent::Notice(notice)) => sent,
+                    };
+                    if sent.is_err() {
+                        return SseOutcome::ListenerGone;
+                    }
+                }
+                for event in fed {
                     made_progress = true;
                     if let Some(id) = &event.id {
                         *last_event_id = Some(id.clone());
@@ -773,4 +868,36 @@ fn sse_root_message(err: &reqwest::Error) -> String {
         cur = source;
     }
     cur.to_string()
+}
+
+/// `text/event-stream`, parameters (charset) allowed, case-insensitive.
+fn is_event_stream(content_type: &str) -> bool {
+    content_type
+        .split(';')
+        .next()
+        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("text/event-stream"))
+}
+
+/// A bounded, single-line excerpt of an error response body.
+async fn error_body_excerpt(response: reqwest::Response) -> String {
+    let mut stream = response.bytes_stream();
+    let mut body: Vec<u8> = Vec::new();
+    while body.len() < 4096 {
+        match stream.next().await {
+            Some(Ok(chunk)) => body.extend_from_slice(&chunk),
+            _ => break,
+        }
+    }
+    body.truncate(4096);
+    let text = String::from_utf8_lossy(&body);
+    let one_line: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let trimmed = one_line.trim();
+    if trimmed.chars().count() > 300 {
+        format!("{}…", trimmed.chars().take(300).collect::<String>())
+    } else {
+        trimmed.to_owned()
+    }
 }
