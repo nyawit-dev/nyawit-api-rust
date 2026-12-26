@@ -31,7 +31,15 @@ pub struct WsState {
     pub reconnect_count: u32,
     pub draft: String,
     pub messages: WsFeed,
-    pub outgoing_tx: Option<mpsc::Sender<String>>,
+    pub outgoing_tx: Option<mpsc::Sender<nyawit_http::websocket::WsOutgoing>>,
+    /// Proxy/TLS captured at Connect from Settings + the tab.
+    pub network: nyawit_http::websocket::WsNetworkOptions,
+    /// Subprotocols to offer, comma-separated as typed.
+    pub subprotocols_input: String,
+    /// The subprotocol the server selected, once connected.
+    pub protocol: Option<String>,
+    /// Send the draft as binary (hex) instead of text.
+    pub binary_draft: bool,
 }
 
 /// Messages a WebSocket feed keeps, the oldest dropped first. Each keeps at
@@ -55,6 +63,10 @@ pub struct WsMessage {
     pub text: String,
     pub frame: WsFrame,
     pub timestamp: String,
+    /// Queued but not yet written to the socket (sent frames only).
+    pub pending: bool,
+    /// The write failed; the frame never reached the server.
+    pub failed: bool,
 }
 
 fn now_timestamp() -> String {
@@ -74,6 +86,8 @@ impl WsMessage {
             text,
             frame,
             timestamp: now_timestamp(),
+            pending: false,
+            failed: false,
         }
     }
 
@@ -91,6 +105,8 @@ impl WsMessage {
             text,
             frame: WsFrame::Binary,
             timestamp: now_timestamp(),
+            pending: false,
+            failed: false,
         }
     }
 }
@@ -110,6 +126,15 @@ impl WsFeed {
         }
         self.messages.push_back(message);
         self.pushed += 1;
+    }
+
+    /// Settles the oldest pending sent frame: written, or failed.
+    /// Frames settle in send order because the queue is FIFO.
+    pub fn settle_oldest_pending(&mut self, ok: bool) {
+        if let Some(message) = self.messages.iter_mut().find(|m| m.pending) {
+            message.pending = false;
+            message.failed = !ok;
+        }
     }
 
     pub fn clear(&mut self) {
@@ -266,6 +291,10 @@ pub struct SseState {
     /// captured at Connect so later edits cannot retarget a live stream.
     pub url: String,
     pub headers: Vec<(String, String)>,
+    /// Method/body captured at Connect for non-GET streams.
+    pub method: String,
+    pub body: Option<Vec<u8>>,
+    pub content_type: Option<String>,
     pub active_tab: SseConfigTab,
     pub connected: bool,
     pub connecting: bool,
@@ -480,6 +509,10 @@ pub struct GrpcState {
     pub call_started_at: Option<std::time::Instant>,
     /// Live JSON validation error for the request editor (separate from server errors).
     pub validation_error: Option<String>,
+    /// Max message size in MiB as typed; empty keeps tonic defaults.
+    pub max_message_mb: String,
+    /// Send/accept gzip-compressed messages.
+    pub gzip: bool,
 }
 
 impl Default for GrpcState {
@@ -504,6 +537,8 @@ impl Default for GrpcState {
             last_metadata: Vec::new(),
             call_started_at: None,
             validation_error: None,
+            max_message_mb: String::new(),
+            gzip: false,
         }
     }
 }

@@ -3,8 +3,8 @@
 
 use std::sync::LazyLock;
 
-use iced::widget::{Text, row, text};
-use iced::{Alignment, Element};
+use iced::widget::{Space, Text, container, row, text};
+use iced::{Alignment, Background, Border, Element, Length};
 
 use crate::i18n::t;
 
@@ -52,14 +52,16 @@ fn trailing_inner<'a>(
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);
     if !compact {
-        line = line.push(meta(view, t)).push(vsep(t, INLINE_SEPARATOR));
+        line = line
+            .push(meta(view, resp, t))
+            .push(vsep(t, INLINE_SEPARATOR));
     }
     Some(line.push(actions(resp, t)).into())
 }
 
 /// "2 ms · 1.4 KB · ↪ 2 redirects", muted. Only the size and the redirects
 /// have more to say on hover.
-fn meta<'a>(view: &'a ResponseView, t: &'a Tokens) -> Element<'a, Message> {
+fn meta<'a>(view: &'a ResponseView, resp: &'a HttpResponse, t: &'a Tokens) -> Element<'a, Message> {
     fn muted<'a>(s: &'a str, t: &Tokens) -> Text<'a> {
         text(s).size(TEXT_SM).color(t.text_muted)
     }
@@ -72,6 +74,9 @@ fn meta<'a>(view: &'a ResponseView, t: &'a Tokens) -> Element<'a, Message> {
     let mut line = row![muted(&view.elapsed, t)]
         .spacing(*GAP)
         .align_y(Alignment::Center);
+    if let Some(timing) = resp.timing {
+        line = line.push(waterfall(timing.wait_ms, timing.download_ms, t));
+    }
     if let Some(size) = &view.size {
         line = line
             .push(muted(DOT, t))
@@ -135,4 +140,39 @@ fn actions<'a>(resp: &HttpResponse, t: &'a Tokens) -> Element<'a, Message> {
     ]
     .spacing(SPACE_MD)
     .into()
+}
+
+/// The wait/download split as a 72px two-segment bar (wait muted,
+/// download accent), with the numbers on hover. Only the phases the
+/// transport actually measured — no invented DNS/TCP/TLS slices.
+fn waterfall<'a>(wait_ms: u64, download_ms: u64, t: &'a Tokens) -> Element<'a, Message> {
+    let total = (wait_ms + download_ms).max(1) as f32;
+    let wait_width = (72.0 * wait_ms as f32 / total).clamp(2.0, 70.0);
+    let segment = |width: f32, color: iced::Color| {
+        container(
+            Space::new()
+                .width(Length::Fixed(width))
+                .height(Length::Fixed(5.0)),
+        )
+        .style(move |_| container::Style {
+            background: Some(Background::Color(color)),
+            border: Border {
+                radius: 2.5.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    };
+    let bar = row![
+        segment(wait_width, t.text_subtle),
+        segment(72.0 - wait_width, t.accent_fill),
+    ]
+    .spacing(1)
+    .align_y(Alignment::Center);
+    tooltip(
+        t,
+        bar,
+        format!("Wait {wait_ms} ms · Download {download_ms} ms"),
+        None,
+    )
 }

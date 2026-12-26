@@ -86,6 +86,13 @@ impl SharedCookieJar {
         jar.clone()
     }
 
+    /// The `Cookie` header value for `url`, when the jar holds
+    /// cookies for it — how streaming handshakes (WebSocket, GraphQL
+    /// subscriptions) send the same cookies an HTTP send would.
+    pub fn header_for_url(&self, url: &str) -> Option<String> {
+        self.lock().header_for(url, now_secs())
+    }
+
     /// Replaces the jar (the Settings UI edited it) and persists it.
     pub fn replace(&self, jar: CookieJar) {
         *self.lock() = jar;

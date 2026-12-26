@@ -132,6 +132,11 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         dismissed_notifications: sorted_keys(&state.dismissed_notifications),
         expanded_tree: sorted_keys(&state.sidebar.expanded),
         expanded_examples: sorted_keys(&state.sidebar.expanded_examples),
+        ext_dock_sidebar_width: Some(state.ext_dock_sidebar_width),
+        ext_dock_panel_height: Some(state.ext_dock_panel_height),
+        ext_dock_sidebar_collapsed: state.ext_dock_sidebar_collapsed,
+        ext_dock_panel_collapsed: state.ext_dock_panel_collapsed,
+        reduced_motion: state.reduced_motion,
     }
 }
 
@@ -259,6 +264,18 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
         crate::app::update::ensure_editor_open(state);
     }
     state.sidebar_width = crate::state::session::clamp_sidebar_width(sess.sidebar_width);
+    state.ext_dock_sidebar_width = sess
+        .ext_dock_sidebar_width
+        .map_or(320.0, crate::state::session::clamp_ext_dock_width);
+    state.ext_dock_panel_height = sess
+        .ext_dock_panel_height
+        .map_or(240.0, crate::state::session::clamp_ext_dock_height);
+    state.ext_dock_sidebar_collapsed = sess.ext_dock_sidebar_collapsed;
+    state.ext_dock_panel_collapsed = sess.ext_dock_panel_collapsed;
+    // The env override wins over the saved choice for this run only.
+    state.reduced_motion =
+        sess.reduced_motion || std::env::var_os("NYAWIT_REDUCED_MOTION").is_some_and(|v| v != "0");
+    crate::ui::components::animated_icon::set_reduced_motion(state.reduced_motion);
     state.horizontal_layout = sess.horizontal_layout;
     state.always_open_new_tab = sess.always_open_new_tab;
     state.git.log_height = sess

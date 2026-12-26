@@ -944,6 +944,8 @@ pub enum RequestMsg {
     WsDisconnect,
     WsMessageChanged(String),
     WsSend,
+    WsSubprotocolsChanged(String),
+    WsBinaryToggled,
     WsClear,
     WsTabSelected(crate::state::tabs::WsConfigTab),
     /// Copy arbitrary text (e.g. a WS/SSE message payload) to the clipboard.
@@ -1356,7 +1358,15 @@ pub enum WsMsg {
     },
     Handshake {
         tab_id: String,
-        sender: mpsc::Sender<String>,
+        sender: mpsc::Sender<nyawit_http::websocket::WsOutgoing>,
+        /// The subprotocol the server selected, if any.
+        protocol: Option<String>,
+    },
+    /// A queued frame was written to the socket, or failed to be:
+    /// settles the oldest pending sent message in the feed.
+    SendSettled {
+        tab_id: String,
+        ok: bool,
     },
 }
 
@@ -1399,6 +1409,12 @@ pub enum SseMsg {
         attempt: u32,
         delay_ms: u64,
         reason: String,
+    },
+    /// A stream notice that is not an event (oversized drop, …).
+    Notice {
+        tab_id: String,
+        generation: u64,
+        text: String,
     },
 }
 
@@ -1464,6 +1480,8 @@ pub enum GrpcMsg {
     },
     /// The local schema path field changed (empty = reflection).
     SchemaPathChanged(String),
+    MaxMessageMbChanged(String),
+    GzipToggled,
     /// Open a native file picker for local `.proto` / descriptor set files.
     BrowseSchema,
     /// Send the editor's request messages again on the live stream.
@@ -1898,6 +1916,12 @@ pub enum LayoutMsg {
     /// The divider was dragged hard to an edge: collapse that pane
     /// (`true` = request, `false` = response) fully.
     CollapsePane(bool),
+    /// Drag on the extension right dock's left edge: its new width.
+    ExtDockSidebarResized(f32),
+    /// Drag on the extension bottom dock's top edge: its new height.
+    ExtDockPanelResized(f32),
+    /// Fold/unfold an extension dock (`true` = right sidebar dock).
+    ToggleExtDock(bool),
 }
 
 /// The custom title row and window frame.
@@ -2112,6 +2136,8 @@ pub enum SettingsMsg {
     /// Postman's "always open request in new tab": a sidebar click
     /// opens a second tab instead of focusing the open one.
     AlwaysOpenNewTabToggled,
+    /// Settings → General → "Reduce motion".
+    ReducedMotionToggled,
     ZoomSelected(f64),
     DefaultTimeoutChanged(String),
     GitNameChanged(String),

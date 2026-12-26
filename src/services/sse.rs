@@ -54,13 +54,21 @@ pub fn connect_sse_reconnecting(
     client: reqwest::Client,
     url: String,
     headers: Vec<(String, String)>,
+    method: String,
+    body: Option<Vec<u8>>,
+    content_type: Option<String>,
     cancel: CancellationToken,
 ) -> tokio::sync::mpsc::Receiver<SseStreamEvent> {
     nyawit_http::sse::connect_reconnecting(
         client,
         http_url(&url),
         headers,
-        SseOptions::default(),
+        SseOptions {
+            method,
+            body,
+            content_type,
+            ..SseOptions::default()
+        },
         cancel,
     )
 }

@@ -134,6 +134,14 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
                     tab_id: t.id.clone(),
                     url: t.ws.url.clone(),
                     headers: t.ws.headers.clone(),
+                    subprotocols: t
+                        .ws
+                        .subprotocols_input
+                        .split(',')
+                        .map(|p| p.trim().to_owned())
+                        .filter(|p| !p.is_empty())
+                        .collect(),
+                    network: t.ws.network.clone(),
                 },
                 ws_stream,
             )
@@ -163,6 +171,9 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
                         tab_id: t.id.clone(),
                         url: t.sse.url.clone(),
                         headers: t.sse.headers.clone(),
+                        method: t.sse.method.clone(),
+                        body: t.sse.body.clone(),
+                        content_type: t.sse.content_type.clone(),
                         generation: t.sse.generation,
                         client,
                         cancel: t.sse.cancel.clone().unwrap_or_default(),
@@ -326,11 +337,15 @@ struct WsConn {
     tab_id: String,
     url: String,
     headers: Vec<(String, String)>,
+    subprotocols: Vec<String>,
+    network: nyawit_http::websocket::WsNetworkOptions,
 }
 
 fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<> {
     let url = conn.url.clone();
     let headers = conn.headers.clone();
+    let subprotocols = conn.subprotocols.clone();
+    let network = conn.network.clone();
     let tab_id = conn.tab_id.clone();
     iced::stream::channel(
         256,
@@ -338,6 +353,8 @@ fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<
             use crate::services::websocket::{WsEvent, WsOptions};
             let options = WsOptions {
                 headers,
+                subprotocols,
+                network,
                 ..WsOptions::default()
             };
             let (handle, mut rx) = match websocket::connect_with_options(url, options).await {
@@ -349,24 +366,51 @@ fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<
                     return;
                 }
             };
-            let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<String>(64);
+            let (out_tx, mut out_rx) =
+                tokio::sync::mpsc::channel::<nyawit_http::websocket::WsOutgoing>(64);
             loop {
                 tokio::select! {
                     msg = out_rx.recv() => {
                         match msg {
-                            Some(m) => {
+                            Some(frame) => {
                                 // Bounded queue in the engine: a full
                                 // queue back-pressures here instead of
                                 // buffering without limit. During a
                                 // reconnect the frame waits in the queue.
-                                let _ = handle.send_text(m).await;
+                                // The result settles the pending feed
+                                // entry, so "sent" is only claimed once
+                                // the frame is really queued to write.
+                                let is_close = matches!(
+                                    frame,
+                                    nyawit_http::websocket::WsOutgoing::Close { .. }
+                                );
+                                let ok = match frame {
+                                    nyawit_http::websocket::WsOutgoing::Text(text) => {
+                                        handle.send_text(text).await
+                                    }
+                                    nyawit_http::websocket::WsOutgoing::Binary(data) => {
+                                        handle.send_binary(data).await
+                                    }
+                                    nyawit_http::websocket::WsOutgoing::Close {
+                                        code,
+                                        reason,
+                                    } => handle.close(code, reason).await,
+                                };
+                                if !is_close {
+                                    let _ = output
+                                        .send(Message::WebSocket(WsMsg::SendSettled {
+                                            tab_id: tab_id.clone(),
+                                            ok,
+                                        }))
+                                        .await;
+                                }
                             }
                             None => break,
                         }
                     }
                     event = rx.recv() => {
                         match event {
-                            Some(WsEvent::Connected { .. }) => {
+                            Some(WsEvent::Connected { protocol, .. }) => {
                                 // First connect and every reconnect:
                                 // the outgoing sender never changes,
                                 // the handshake just (re)opens the tab
@@ -375,6 +419,7 @@ fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<
                                     .send(Message::WebSocket(WsMsg::Handshake {
                                         tab_id: tab_id.clone(),
                                         sender: out_tx.clone(),
+                                        protocol,
                                     }))
                                     .await;
                             }
@@ -392,7 +437,7 @@ fn ws_stream(conn: &WsConn) -> impl iced::futures::Stream<Item = Message> + use<
                                     reason,
                                 })).await;
                             }
-                            Some(WsEvent::Disconnected { error }) => {
+                            Some(WsEvent::Disconnected { error, .. }) => {
                                 match error {
                                     Some(error) => {
                                         let _ = output.send(Message::WebSocket(WsMsg::Error { tab_id: tab_id.clone(), error })).await;
@@ -425,6 +470,9 @@ struct SseConn {
     tab_id: String,
     url: String,
     headers: Vec<(String, String)>,
+    method: String,
+    body: Option<Vec<u8>>,
+    content_type: Option<String>,
     generation: u64,
     client: reqwest::Client,
     cancel: tokio_util::sync::CancellationToken,
@@ -443,6 +491,9 @@ fn sse_stream(conn: &SseConn) -> impl iced::futures::Stream<Item = Message> + us
     let client = conn.client.clone();
     let url = conn.url.clone();
     let headers = conn.headers.clone();
+    let method = conn.method.clone();
+    let body = conn.body.clone();
+    let content_type = conn.content_type.clone();
     let cancel = conn.cancel.clone();
     let tab_id = conn.tab_id.clone();
     let generation = conn.generation;
@@ -451,8 +502,15 @@ fn sse_stream(conn: &SseConn) -> impl iced::futures::Stream<Item = Message> + us
         move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
             use crate::message::SseMsg;
             use crate::services::sse::SseStreamEvent;
-            let mut events =
-                crate::services::sse::connect_sse_reconnecting(client, url, headers, cancel);
+            let mut events = crate::services::sse::connect_sse_reconnecting(
+                client,
+                url,
+                headers,
+                method,
+                body,
+                content_type,
+                cancel,
+            );
             while let Some(event) = events.recv().await {
                 let message = match event {
                     SseStreamEvent::Connected { .. } => Message::Sse(SseMsg::Connected {
@@ -474,6 +532,11 @@ fn sse_stream(conn: &SseConn) -> impl iced::futures::Stream<Item = Message> + us
                         attempt,
                         delay_ms: u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
                         reason,
+                    }),
+                    SseStreamEvent::Notice(text) => Message::Sse(SseMsg::Notice {
+                        tab_id: tab_id.clone(),
+                        generation,
+                        text,
                     }),
                     SseStreamEvent::Ended { error } => Message::Sse(SseMsg::Disconnected {
                         tab_id: tab_id.clone(),

@@ -167,7 +167,21 @@ pub fn method_label(method: &GrpcMethod) -> String {
 pub fn options(
     schema_path: &str,
     tls: &crate::services::http::TlsOptions,
+    max_message_mb: &str,
+    gzip: bool,
 ) -> Result<GrpcOptions, String> {
+    let max_message_bytes = if max_message_mb.trim().is_empty() {
+        None
+    } else {
+        let mb: f64 = max_message_mb
+            .trim()
+            .parse()
+            .map_err(|_| "Max message size must be a number of MiB".to_owned())?;
+        if !(mb > 0.0) {
+            return Err("Max message size must be above 0 MiB".to_owned());
+        }
+        Some((mb * 1024.0 * 1024.0) as usize)
+    };
     let schema = schema_from_path(schema_path)?;
     let read = |path: &Option<PathBuf>, what: &str| -> Result<Option<Vec<u8>>, String> {
         match path {
@@ -182,6 +196,8 @@ pub fn options(
         ca_cert_pem: read(&tls.ca_cert_path, "CA certificate")?,
         client_cert_pem: read(&tls.client_cert_path, "client certificate")?,
         client_key_pem: read(&tls.client_key_path, "client key")?,
+        max_message_bytes,
+        gzip,
         ..GrpcOptions::default()
     })
 }

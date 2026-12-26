@@ -103,6 +103,12 @@ pub struct GrpcOptions {
     /// streaming) or for the first request after which the call is
     /// cancelled as dead. `None` waits forever.
     pub idle_timeout: Option<Duration>,
+    /// Largest message accepted/sent, bytes. `None` keeps tonic's
+    /// defaults (4 MiB decode, unbounded encode) — a big response
+    /// then fails with a size error the user cannot raise.
+    pub max_message_bytes: Option<usize>,
+    /// Send requests gzip-compressed and accept gzip responses.
+    pub gzip: bool,
 }
 
 impl Default for GrpcOptions {
@@ -115,8 +121,25 @@ impl Default for GrpcOptions {
             connect_timeout: Duration::from_secs(10),
             call_timeout: Some(Duration::from_secs(30)),
             idle_timeout: None,
+            max_message_bytes: None,
+            gzip: false,
         }
     }
+}
+
+/// Applies the message-size cap and compression choice to a client.
+fn configure<T>(mut grpc: tonic::client::Grpc<T>, options: &GrpcOptions) -> tonic::client::Grpc<T> {
+    if let Some(max) = options.max_message_bytes {
+        grpc = grpc
+            .max_decoding_message_size(max)
+            .max_encoding_message_size(max);
+    }
+    if options.gzip {
+        grpc = grpc
+            .send_compressed(tonic::codec::CompressionEncoding::Gzip)
+            .accept_compressed(tonic::codec::CompressionEncoding::Gzip);
+    }
+    grpc
 }
 
 /// Lists the services and methods available on the server at `endpoint`.
@@ -253,7 +276,7 @@ pub async fn call_unary_with_meta(
     let message = json_to_dynamic(&prepared.method.input(), request_json)?;
     let mut request = Request::new(message);
     *request.metadata_mut() = prepared.metadata;
-    let mut grpc = tonic::client::Grpc::new(prepared.channel);
+    let mut grpc = configure(tonic::client::Grpc::new(prepared.channel), options);
     grpc.ready()
         .await
         .map_err(|err| format!("The gRPC connection is not ready: {err}"))?;
@@ -478,7 +501,7 @@ pub async fn call_unary_with_proto_meta(
     let path = format!("/{service_name}/{}", method_desc.name())
         .parse()
         .map_err(|_| "That service and method do not form a valid gRPC path".to_owned())?;
-    let mut grpc = tonic::client::Grpc::new(channel);
+    let mut grpc = configure(tonic::client::Grpc::new(channel), &GrpcOptions::default());
     let codec = DynamicCodec {
         output: method_desc.output(),
     };
@@ -596,6 +619,8 @@ struct Prepared {
     method: MethodDescriptor,
     path: tonic::codegen::http::uri::PathAndQuery,
     metadata: MetadataMap,
+    max_message_bytes: Option<usize>,
+    gzip: bool,
 }
 
 async fn prepare(
@@ -625,6 +650,8 @@ async fn prepare(
         method: method_desc,
         path,
         metadata: build_metadata(metadata)?,
+        max_message_bytes: options.max_message_bytes,
+        gzip: options.gzip,
     })
 }
 
@@ -642,11 +669,20 @@ async fn run_stream(
         method,
         path,
         metadata,
+        max_message_bytes,
+        gzip,
     } = prepared;
     let codec = DynamicCodec {
         output: method.output(),
     };
-    let mut grpc = tonic::client::Grpc::new(channel);
+    let mut grpc = configure(
+        tonic::client::Grpc::new(channel),
+        &GrpcOptions {
+            max_message_bytes,
+            gzip,
+            ..GrpcOptions::default()
+        },
+    );
     if let Err(err) = grpc.ready().await {
         let _ = events
             .send(GrpcStreamEvent::Ended {
@@ -1480,11 +1516,49 @@ fn status_error(status: &Status) -> String {
         return "The server returned an unexpected success status".into();
     }
     let message = status.message();
-    if message.is_empty() {
+    let mut text = if message.is_empty() {
         format!("The gRPC call failed ({code})")
     } else {
         format!("The gRPC call failed ({code}): {message}")
+    };
+    // Trailer metadata and binary details are where servers put the
+    // actionable part (quota, retry hints, google.rpc.Status);
+    // dropping them left only a bare code. Sensitive names redact.
+    let trailers: Vec<String> = metadata_pairs(status.metadata())
+        .into_iter()
+        .map(|(name, value)| {
+            if is_sensitive_metadata(&name) {
+                format!("{name}: <redacted>")
+            } else {
+                format!("{name}: {value}")
+            }
+        })
+        .collect();
+    if !trailers.is_empty() {
+        text.push_str(&format!(" [{}]", trailers.join(", ")));
     }
+    if !status.details().is_empty() {
+        text.push_str(&format!(
+            " ({} bytes of status details)",
+            status.details().len()
+        ));
+    }
+    text
+}
+
+fn is_sensitive_metadata(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [
+        "authorization",
+        "cookie",
+        "token",
+        "secret",
+        "password",
+        "api-key",
+        "apikey",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
 }
 
 /// rustls needs a process-wide crypto provider before the first handshake.

@@ -306,6 +306,7 @@ pub(crate) async fn read(
         },
         redirects: Vec::new(),
         attempts: 1,
+        timing: None,
         file,
     })
 }

@@ -130,7 +130,8 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         content = content.push(text(note.clone()).size(TEXT_SM).color(t.accent));
     }
     let card = container(content)
-        .width(980.0)
+        .width(Length::Fill)
+        .max_width(980.0)
         .height(680.0)
         .padding(Padding {
             top: SPACE_XL,

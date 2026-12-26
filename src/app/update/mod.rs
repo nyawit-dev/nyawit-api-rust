@@ -102,7 +102,34 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
             .set(state.tree_generation.get().wrapping_add(1));
     }
     let before = (state.tabs.active, state.tabs.tabs.len());
+    let modal_before = state.modal_top();
     let task = dispatch(state, message);
+    // Focus follows the modal stack: a modal that just opened takes
+    // Tab focus into itself; the last modal closing hands focus back
+    // to the URL bar instead of leaving it nowhere (keyboard users
+    // had to click to get back in). A modal replaced by another
+    // keeps focus inside the new top.
+    let modal_after = state.modal_top();
+    let focus_task = match (modal_before, modal_after) {
+        (Some(_), None) => app_msg::focus_url_bar(state),
+        // A modal replaced by another: focus the new top's first
+        // field. A fresh modal from none keeps its own autofocus
+        // (name fields, palette query) — except the surfaces with
+        // no field of their own, where Tab would start from nowhere.
+        (Some(_), Some(_)) if modal_before != modal_after => {
+            crate::ui::widgets::focus_nav::focus_next_in(crate::ui::layout::MODAL_ID)
+        }
+        (
+            None,
+            Some(
+                crate::app::modal::ModalKind::Settings
+                | crate::app::modal::ModalKind::PluginDialog
+                | crate::app::modal::ModalKind::ExtensionDialog,
+            ),
+        ) => crate::ui::widgets::focus_nav::focus_next_in(crate::ui::layout::MODAL_ID),
+        _ => Task::none(),
+    };
+    let task = Task::batch([task, focus_task]);
     // A response landing under an open find bar owes a background
     // scan of the new body; spawn it here so no landing path scans
     // synchronously or forgets.
@@ -507,6 +534,21 @@ fn handle_layout(state: &mut AppState, msg: LayoutMsg) -> Task<Message> {
             let prefs = &mut state.window_prefs;
             prefs.request_collapsed = request;
             prefs.response_collapsed = !request;
+        }
+        LayoutMsg::ExtDockSidebarResized(px) => {
+            state.ext_dock_sidebar_width = crate::state::session::clamp_ext_dock_width(px);
+            state.ext_dock_sidebar_collapsed = false;
+        }
+        LayoutMsg::ExtDockPanelResized(px) => {
+            state.ext_dock_panel_height = crate::state::session::clamp_ext_dock_height(px);
+            state.ext_dock_panel_collapsed = false;
+        }
+        LayoutMsg::ToggleExtDock(sidebar) => {
+            if sidebar {
+                state.ext_dock_sidebar_collapsed = !state.ext_dock_sidebar_collapsed;
+            } else {
+                state.ext_dock_panel_collapsed = !state.ext_dock_panel_collapsed;
+            }
         }
         LayoutMsg::RequestPaneResized(px) => {
             let prefs = &mut state.window_prefs;

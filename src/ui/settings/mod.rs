@@ -89,7 +89,17 @@ impl Page {
 pub fn view(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     let page = state.settings_page.unwrap_or(Page::General);
-    let card = container(row![nav(t, page), body(state, t, page)])
+    // Narrow window: the nav shrinks (labels first) instead of
+    // squeezing the page to nothing.
+    let window_width = state.chrome.window.map_or(WIDTH, |w| w.width);
+    let nav_width = if window_width < 760.0 {
+        56.0
+    } else if window_width < 980.0 {
+        148.0
+    } else {
+        NAV_WIDTH
+    };
+    let card = container(row![nav(t, page, nav_width), body(state, t, page)])
         .padding(HAIRLINE)
         .width(Length::Fill)
         .max_width(WIDTH)
@@ -112,7 +122,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     )
 }
 
-fn nav<'a>(t: &'static Tokens, current: Page) -> Element<'a, Message> {
+fn nav<'a>(t: &'static Tokens, current: Page, width: f32) -> Element<'a, Message> {
     let mut items = column![
         container(
             text(t!("settings.heading").to_string())
@@ -129,16 +139,16 @@ fn nav<'a>(t: &'static Tokens, current: Page) -> Element<'a, Message> {
     ]
     .spacing(2.0);
     for page in Page::ALL {
-        items = items.push(nav_item(t, page, page == current));
+        items = items.push(nav_item(t, page, page == current, width < 100.0));
     }
     container(items)
-        .width(NAV_WIDTH - HAIRLINE)
+        .width(width - HAIRLINE)
         .height(Length::Fill)
         .padding([SPACE_XL, SPACE_MD])
         .into()
 }
 
-fn nav_item<'a>(t: &'static Tokens, page: Page, on: bool) -> Element<'a, Message> {
+fn nav_item<'a>(t: &'static Tokens, page: Page, on: bool, icon_only: bool) -> Element<'a, Message> {
     let r = &t.on_raised;
     let content = row![
         crate::ui::components::animated_icon_row(
@@ -150,36 +160,43 @@ fn nav_item<'a>(t: &'static Tokens, page: Page, on: bool) -> Element<'a, Message
             .center_x(ICON_LG),
             160.0,
         ),
-        text(page.title())
-            .size(TEXT_MD)
-            .line_height(line(LINE_MD))
-            .color(if on { t.text } else { r.text_muted }),
+        text(if icon_only {
+            String::new()
+        } else {
+            page.title()
+        })
+        .size(TEXT_MD)
+        .line_height(line(LINE_MD))
+        .color(if on { t.text } else { r.text_muted }),
     ]
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);
-    iced::widget::button(container(content).center_y(Length::Fill))
-        .on_press(Message::Settings(SettingsMsg::PageSelected(page)))
-        .width(Length::Fill)
-        .height(CONTROL_LG)
-        .padding([0.0, SPACE_MD])
-        .style(move |_, status| {
-            use iced::widget::button::Status;
-            let hovered = matches!(status, Status::Hovered | Status::Pressed);
-            iced::widget::button::Style {
-                background: if on {
-                    Some(Background::Color(r.selected))
-                } else {
-                    hovered.then_some(Background::Color(r.hover))
-                },
-                text_color: t.text,
-                border: Border {
-                    radius: RADIUS_SM.into(),
+    crate::ui::widgets::focusable::focusable(
+        iced::widget::button(container(content).center_y(Length::Fill))
+            .on_press(Message::Settings(SettingsMsg::PageSelected(page)))
+            .width(Length::Fill)
+            .height(CONTROL_LG)
+            .padding([0.0, SPACE_MD])
+            .style(move |_, status| {
+                use iced::widget::button::Status;
+                let hovered = matches!(status, Status::Hovered | Status::Pressed);
+                iced::widget::button::Style {
+                    background: if on {
+                        Some(Background::Color(r.selected))
+                    } else {
+                        hovered.then_some(Background::Color(r.hover))
+                    },
+                    text_color: t.text,
+                    border: Border {
+                        radius: RADIUS_SM.into(),
+                        ..Default::default()
+                    },
                     ..Default::default()
-                },
-                ..Default::default()
-            }
-        })
-        .into()
+                }
+            }),
+        Message::Settings(SettingsMsg::PageSelected(page)),
+        t.accent,
+    )
 }
 
 fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, Message> {

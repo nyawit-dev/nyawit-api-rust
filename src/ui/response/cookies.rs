@@ -29,7 +29,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
             row![
                 container(
                     text("#")
-                        .size(10)
+                        .size(crate::ui::theme::TEXT_CAPTION)
                         .color(Palette::text_subtle())
                         .font(crate::ui::theme::MONO),
                 )
@@ -37,7 +37,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 .padding([3, 4]),
                 container(
                     text(t!("response.cookies.name").to_string())
-                        .size(10)
+                        .size(crate::ui::theme::TEXT_CAPTION)
                         .color(Palette::text_subtle())
                         .font(crate::ui::theme::MONO),
                 )
@@ -45,7 +45,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 .padding([3, 4]),
                 container(
                     text(t!("response.cookies.value").to_string())
-                        .size(10)
+                        .size(crate::ui::theme::TEXT_CAPTION)
                         .color(Palette::text_subtle())
                         .font(crate::ui::theme::MONO),
                 )
@@ -81,7 +81,7 @@ pub fn view(tab: &RequestTabState) -> Element<'_, Message> {
                 row![
                     container(
                         text(format!("{}", i + 1))
-                            .size(10)
+                            .size(crate::ui::theme::TEXT_CAPTION)
                             .color(Palette::text_subtle())
                             .font(crate::ui::theme::MONO),
                     )

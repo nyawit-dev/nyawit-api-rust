@@ -15,9 +15,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
-use tokio_tungstenite::connect_async;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::{Error as WsError, Message as WsMessage};
+use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_util::sync::CancellationToken;
 
 /// Reconnect attempts after a dropped socket before giving up. With the
@@ -71,6 +69,8 @@ pub struct GqlSubscriptionSpec {
     pub query: String,
     pub variables: Option<Value>,
     pub operation_name: Option<String>,
+    /// Proxy/TLS from Settings, same dial as plain WebSocket tabs.
+    pub network: crate::websocket::WsNetworkOptions,
 }
 
 /// Something that happened on a subscription, in order. `Closed` is always
@@ -316,12 +316,12 @@ async fn session(
         Ok(request) => request,
         Err(reason) => return SessionEnd::Fatal(reason),
     };
-    let connect = connect_async(request);
+    let connect = crate::websocket::dial(request, &spec.url, &spec.network);
     let (mut socket, _) = tokio::select! {
         () = cancel.cancelled() => return SessionEnd::Cancelled,
         result = connect => match result {
             Ok(pair) => pair,
-            Err(error) => return classify_connect_error(&error),
+            Err(reason) => return classify_dial_error(&reason),
         },
     };
 
@@ -460,15 +460,14 @@ fn close_end(
 }
 
 /// Handshake failures: an HTTP refusal (401/403/404…) will not heal by
-/// retrying; a refused/reset connection might.
-fn classify_connect_error(error: &WsError) -> SessionEnd {
-    match error {
-        WsError::Http(response) => SessionEnd::Fatal(format!(
-            "server refused the WebSocket handshake: HTTP {}",
-            response.status()
-        )),
-        WsError::Url(_) | WsError::HttpFormat(_) => SessionEnd::Fatal(error.to_string()),
-        _ => dropped(error.to_string()),
+/// retrying; a refused/reset connection might. The shared dial
+/// returns text, so the refusal is recognised from tungstenite's
+/// "HTTP error: {status}" wording.
+fn classify_dial_error(reason: &str) -> SessionEnd {
+    if reason.starts_with("HTTP error:") || reason.contains("invalid WebSocket URL") {
+        SessionEnd::Fatal(format!("server refused the WebSocket handshake: {reason}"))
+    } else {
+        dropped(reason.to_owned())
     }
 }
 
@@ -480,33 +479,16 @@ where
     let _ = socket.close().await;
 }
 
-/// The upgrade request: subprotocol plus the captured headers. A header
-/// row that cannot be encoded is skipped, like the SSE path skips it.
+/// The upgrade request: subprotocol plus the captured headers. A
+/// header that cannot be encoded is fatal and named, not skipped.
 fn handshake_request(
     spec: &GqlSubscriptionSpec,
 ) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, String> {
-    let mut request = spec
-        .url
-        .as_str()
-        .into_client_request()
-        .map_err(|e| e.to_string())?;
-    let headers = request.headers_mut();
-    headers.insert(
-        "sec-websocket-protocol",
-        spec.protocol
-            .subprotocol()
-            .parse()
-            .map_err(|_| "bad subprotocol".to_owned())?,
-    );
-    for (name, value) in &spec.headers {
-        if let (Ok(name), Ok(value)) = (
-            tokio_tungstenite::tungstenite::http::HeaderName::from_bytes(name.as_bytes()),
-            tokio_tungstenite::tungstenite::http::HeaderValue::from_str(value),
-        ) {
-            headers.insert(name, value);
-        }
-    }
-    Ok(request)
+    crate::websocket::handshake_request(
+        &spec.url,
+        &spec.headers,
+        &[spec.protocol.subprotocol().to_owned()],
+    )
 }
 
 /// `connection_init`, carrying the `Authorization` header (when one was
@@ -665,6 +647,7 @@ mod tests {
             query: "subscription { tick }".into(),
             variables: Some(json!({ "id": 1 })),
             operation_name: None,
+            network: Default::default(),
         };
         let modern: Value =
             serde_json::from_str(&subscribe(&spec(GqlProtocol::GraphqlWs))).unwrap();

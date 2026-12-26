@@ -1,5 +1,6 @@
 pub mod bottom_splitter;
 pub mod focus_nav;
+pub mod focusable;
 pub mod key_guard;
 pub mod keyed_list;
 pub mod kv_table;

@@ -90,8 +90,9 @@ pub fn human(bytes: u64) -> String {
 }
 
 /// Free bytes on the filesystem holding `path` (its nearest existing
-/// ancestor), when the platform can say. Unix asks `df`; elsewhere
-/// `None`, and the write itself reports a full disk.
+/// ancestor), when the platform can say. Unix asks `df`; Windows
+/// asks `GetDiskFreeSpaceExW` (it used to answer `None` there, so
+/// the up-front disk check silently never ran on Windows).
 pub fn available_space(path: &Path) -> Option<u64> {
     let mut dir = if path.is_dir() {
         path.to_owned()
@@ -116,11 +117,42 @@ pub fn available_space(path: &Path) -> Option<u64> {
         let avail_kb: u64 = line.split_whitespace().nth(3)?.parse().ok()?;
         Some(avail_kb.saturating_mul(1024))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        windows_available_space(&dir)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = dir;
         None
     }
+}
+
+/// `GetDiskFreeSpaceExW` for the volume holding `dir`: bytes free
+/// for this caller (quota-aware), which is the number a write can
+/// actually use.
+#[cfg(windows)]
+fn windows_available_space(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt as _;
+    let wide: Vec<u16> = dir
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut free_for_caller: u64 = 0;
+    // SAFETY: `wide` is a NUL-terminated UTF-16 path that outlives
+    // the call; the out-pointer is a live local. The other two
+    // out-params are not needed and passed as null.
+    #[allow(unsafe_code)]
+    let ok = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            windows_sys::core::PCWSTR(wide.as_ptr()),
+            Some(&mut free_for_caller),
+            None,
+            None,
+        )
+    };
+    (ok != 0).then_some(free_for_caller)
 }
 
 /// Refuses up front when `needed` more bytes plainly do not fit, and

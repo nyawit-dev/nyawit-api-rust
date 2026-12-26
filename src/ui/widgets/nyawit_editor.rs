@@ -47,15 +47,46 @@ fn char_width() -> f32 {
     })
 }
 
+/// Lebar sel satu karakter di grid monospace: 0 untuk combining
+/// mark/ZWJ/variation selector, 2 untuk CJK/fullwidth/emoji lebar,
+/// 1 selainnya. Tanpa ini kursor/seleksi/klik meleset sesudah teks
+/// CJK atau emoji (semua char dianggap 1 kolom).
+fn char_cells(c: char) -> usize {
+    let cp = c as u32;
+    if cp < 0x20 || (0x7f..0xa0).contains(&cp) {
+        return 0;
+    }
+    if matches!(cp,
+        0x0300..=0x036f | 0x0483..=0x0489 | 0x0591..=0x05bd | 0x0610..=0x061a
+        | 0x064b..=0x065f | 0x0670 | 0x06d6..=0x06dc | 0x0e31 | 0x0e34..=0x0e3a
+        | 0x0e47..=0x0e4e | 0x1ab0..=0x1aff | 0x1dc0..=0x1dff | 0x200b..=0x200f
+        | 0x202a..=0x202e | 0x2060..=0x2064 | 0x20d0..=0x20ff | 0x3099..=0x309a
+        | 0xfe00..=0xfe0f | 0xfe20..=0xfe2f | 0xfeff | 0x1f3fb..=0x1f3ff
+        | 0xe0100..=0xe01ef)
+    {
+        return 0;
+    }
+    if matches!(cp,
+        0x1100..=0x115f | 0x2329..=0x232a | 0x2e80..=0x303e | 0x3040..=0xa4cf
+        | 0xac00..=0xd7a3 | 0xf900..=0xfaff | 0xfe10..=0xfe19 | 0xfe30..=0xfe6f
+        | 0xff00..=0xff60 | 0xffe0..=0xffe6 | 0x1f300..=0x1f64f
+        | 0x1f900..=0x1f9ff | 0x1f000..=0x1f02f | 0x20000..=0x2fffd
+        | 0x30000..=0x3fffd)
+    {
+        return 2;
+    }
+    1
+}
+
 /// Kolom visual teks `prefix`: tab melompat ke kelipatan [`TAB_STOP`]
-/// berikutnya, karakter lain satu kolom.
+/// berikutnya, karakter lain selebar [`char_cells`]-nya.
 fn visual_col(prefix: &str) -> usize {
     let mut col = 0usize;
     for c in prefix.chars() {
         col = if c == '\t' {
             (col / TAB_STOP + 1) * TAB_STOP
         } else {
-            col + 1
+            col + char_cells(c)
         };
     }
     col
@@ -72,7 +103,7 @@ fn expand_tabs(text: &str, start_col: usize) -> String {
             col = next;
         } else {
             out.push(c);
-            col += 1;
+            col += char_cells(c);
         }
     }
     out
@@ -85,7 +116,7 @@ fn char_index_at_visual_col(line: &str, target: f32) -> usize {
         let width = if c == '\t' {
             (col / TAB_STOP + 1) * TAB_STOP - col
         } else {
-            1
+            char_cells(c).max(1)
         };
         if target < col as f32 + width as f32 / 2.0 {
             return index;
@@ -143,6 +174,11 @@ pub enum Msg {
     OpenSearch,
     /// Escape: tutup find bar aplikasi.
     CloseSearch,
+    /// IME composition in progress (preedit), drawn at the cursor
+    /// but not yet in the buffer.
+    ImePreedit(String),
+    /// IME committed text: insert it like typed text.
+    ImeCommit(String),
     /// F3 / Ctrl+G: kecocokan berikutnya.
     FindNext,
     /// Shift+F3: kecocokan sebelumnya.
@@ -154,6 +190,7 @@ impl Msg {
     pub fn edits_content(&self) -> bool {
         match self {
             Msg::Paste(text) => !text.is_empty(),
+            Msg::ImeCommit(text) => !text.is_empty(),
             Msg::Cut => true,
             Msg::Action(action) => matches!(
                 action,
@@ -286,6 +323,11 @@ pub struct NyawitEditor {
     syntax: String,
     indent_tabs: bool,
     focused: bool,
+    /// IME preedit being composed, drawn underlined at the cursor.
+    preedit: String,
+    /// Widest line (px) seen while drawing, for scroll-x clamping
+    /// and the horizontal scrollbar. A `Cell` because draw is `&self`.
+    longest_seen: std::cell::Cell<f32>,
     scroll_x: f32,
     scroll_y: f32,
     viewport: Size,
@@ -310,6 +352,8 @@ impl NyawitEditor {
             syntax: syntax.to_owned(),
             indent_tabs: false,
             focused: false,
+            preedit: String::new(),
+            longest_seen: std::cell::Cell::new(0.0),
             scroll_x: 0.0,
             scroll_y: 0.0,
             viewport: Size::new(640.0, 400.0),
@@ -539,7 +583,10 @@ impl NyawitEditor {
     pub fn update(&mut self, msg: &Msg) -> Task<Msg> {
         match msg {
             Msg::FocusGained => self.focused = true,
-            Msg::FocusLost => self.focused = false,
+            Msg::FocusLost => {
+                self.focused = false;
+                self.preedit.clear();
+            }
             Msg::Viewport { width, height } => {
                 self.viewport = Size::new(*width, *height);
             }
@@ -548,7 +595,27 @@ impl NyawitEditor {
                     - self.viewport.height)
                     .max(0.0);
                 self.scroll_y = (self.scroll_y + dy).clamp(0.0, max_y);
-                self.scroll_x = (self.scroll_x + dx).max(0.0);
+                // Clamp horizontal scroll to the widest line seen:
+                // scrolling right used to run away into empty space
+                // with no way to tell where the text ended.
+                let visible =
+                    (self.viewport.width - GUTTER_WIDTH - PADDING * 2.0).max(char_width());
+                let max_x = (self.longest_seen.get() - visible).max(0.0);
+                self.scroll_x = (self.scroll_x + dx).clamp(0.0, max_x);
+            }
+            Msg::ImePreedit(text) => {
+                if !self.read_only {
+                    self.preedit.clone_from(text);
+                }
+            }
+            Msg::ImeCommit(text) => {
+                self.preedit.clear();
+                if !self.read_only && !text.is_empty() {
+                    self.state.apply(Action::Insert(text.clone()));
+                    self.refresh_spans();
+                    self.refresh_folds();
+                    self.reveal_cursor();
+                }
             }
             Msg::Click { offset, extend } => {
                 self.focused = true;
@@ -1026,10 +1093,33 @@ where
 
             if index == cursor_line && editor.focused {
                 let prefix: String = line.chars().take(cursor_col).collect();
+                let cursor_x = content_x + visual_col(&prefix) as f32 * cw;
+                // IME preedit: composed text at the cursor, underlined,
+                // not yet part of the buffer.
+                if !editor.preedit.is_empty() {
+                    draw_text(
+                        renderer,
+                        editor.preedit.clone(),
+                        TEXT_MD,
+                        text::Alignment::Left,
+                        Point::new(cursor_x, y),
+                        to_iced(theme.foreground),
+                    );
+                    fill(
+                        renderer,
+                        Rectangle {
+                            x: cursor_x,
+                            y: y + EDITOR_LINE_HEIGHT - 3.0,
+                            width: visual_col(&editor.preedit) as f32 * cw,
+                            height: 1.0,
+                        },
+                        to_iced(theme.cursor),
+                    );
+                }
                 fill(
                     renderer,
                     Rectangle {
-                        x: content_x + visual_col(&prefix) as f32 * cw,
+                        x: cursor_x,
                         y: y + 2.0,
                         width: 2.0,
                         height: EDITOR_LINE_HEIGHT - 4.0,
@@ -1037,6 +1127,31 @@ where
                     to_iced(theme.cursor),
                 );
             }
+            let line_px = visual_col(line) as f32 * cw;
+            if line_px > editor.longest_seen.get() {
+                editor.longest_seen.set(line_px);
+            }
+        }
+        // Horizontal scrollbar: only when some line is wider than
+        // the viewport, thumb sized/positioned by scroll_x.
+        let visible_w = (area.width - GUTTER_WIDTH - PADDING * 2.0).max(1.0);
+        let longest = editor.longest_seen.get();
+        if longest > visible_w {
+            let track_x = area.x + GUTTER_WIDTH;
+            let track_w = (area.width - GUTTER_WIDTH).max(1.0);
+            let thumb_w = (track_w * visible_w / longest).clamp(24.0, track_w);
+            let max_x = (longest - visible_w).max(1.0);
+            let thumb_x = track_x + (track_w - thumb_w) * (editor.scroll_x / max_x).clamp(0.0, 1.0);
+            fill(
+                renderer,
+                Rectangle {
+                    x: thumb_x,
+                    y: area.y + area.height - 6.0,
+                    width: thumb_w,
+                    height: 4.0,
+                },
+                to_iced(theme.line_number),
+            );
         }
     }
 
@@ -1075,7 +1190,44 @@ where
                 height: area.height,
             });
         }
+        // Keep the OS input method pointed at the cursor while this
+        // editor has focus, so CJK/emoji composition opens here and
+        // its candidate window does not cover the text.
+        if self.editor.focused && !self.editor.read_only {
+            let cursor = self
+                .editor
+                .cursor_screen_position()
+                .map_or(Point::new(area.x, area.y), |pos| {
+                    Point::new(area.x + pos.x, area.y + pos.y)
+                });
+            shell.request_input_method(&iced_core::InputMethod::Enabled {
+                cursor: Rectangle::new(cursor, Size::new(2.0, EDITOR_LINE_HEIGHT)),
+                purpose: iced_core::input_method::Purpose::Normal,
+                preedit: (!self.editor.preedit.is_empty()).then(|| {
+                    iced_core::input_method::Preedit {
+                        content: self.editor.preedit.clone(),
+                        selection: None,
+                        text_size: Some(Pixels(TEXT_MD)),
+                    }
+                }),
+            });
+        }
         match event {
+            Event::InputMethod(iced_core::input_method::Event::Preedit(text, _))
+                if self.editor.focused =>
+            {
+                shell.publish(Msg::ImePreedit(text.clone()));
+                shell.capture_event();
+            }
+            Event::InputMethod(iced_core::input_method::Event::Commit(text))
+                if self.editor.focused =>
+            {
+                shell.publish(Msg::ImeCommit(text.clone()));
+                shell.capture_event();
+            }
+            Event::InputMethod(iced_core::input_method::Event::Closed) => {
+                shell.publish(Msg::ImePreedit(String::new()));
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(point) = cursor.position_over(area) {
                     if let Some(line) = self.fold_at(area, point) {
@@ -1320,6 +1472,25 @@ mod tests {
     fn char_width_is_the_bundled_mono_advance() {
         // JetBrains Mono: advance 0,6 em persis pada TEXT_MD.
         assert!((char_width() - TEXT_MD * 0.6).abs() < 0.01);
+    }
+
+    #[test]
+    fn wide_and_combining_chars_take_their_real_cells() {
+        assert_eq!(visual_col("a\u{4e2d}b"), 4, "CJK is two cells");
+        assert_eq!(visual_col("e\u{301}x"), 2, "combining mark is zero");
+        assert_eq!(visual_col("\u{1f600}x"), 3, "emoji is two cells");
+        assert_eq!(char_index_at_visual_col("a\u{4e2d}b", 2.4), 2);
+        assert_eq!(char_index_at_visual_col("a\u{4e2d}b", 3.6), 3);
+    }
+
+    #[test]
+    fn ime_commit_inserts_and_preedit_does_not() {
+        let mut editor = NyawitEditor::new("", "txt", false);
+        let _ = editor.update(&Msg::ImePreedit("\u{3042}".to_owned()));
+        assert_eq!(editor.content(), "");
+        let _ = editor.update(&Msg::ImeCommit("\u{3042}".to_owned()));
+        assert_eq!(editor.content(), "\u{3042}");
+        assert!(editor.preedit.is_empty());
     }
 
     #[test]

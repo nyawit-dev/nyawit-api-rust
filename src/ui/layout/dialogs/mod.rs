@@ -90,8 +90,12 @@ impl<'a> Dialog<'a> {
                     .align_y(Alignment::Center),
             );
         }
+        // Clamp to the viewport: a fixed 800 px codegen dialog must
+        // shrink inside a narrow window, not overflow it. The row
+        // below pads the card off the window edges.
         let card = container(content)
-            .width(self.width)
+            .width(Length::Fill)
+            .max_width(self.width)
             .padding(Padding {
                 top: SPACE_XL + SPACE_XS + HAIRLINE,
                 right: SPACE_2XL + HAIRLINE,
@@ -104,7 +108,7 @@ impl<'a> Dialog<'a> {
                 Space::new().height(Length::FillPortion(ABOVE)),
                 row![
                     Space::new().width(Length::Fill),
-                    card,
+                    container(card).padding([0.0, SPACE_XL]),
                     Space::new().width(Length::Fill)
                 ],
                 Space::new().height(Length::FillPortion(BELOW)),

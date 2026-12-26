@@ -16,7 +16,22 @@
 //!   anything around it; only the draw is transformed, about the
 //!   icon's own centre.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+/// Reduced motion (Settings → General, or `NYAWIT_REDUCED_MOTION=1`):
+/// icons draw untransformed and never request animation frames. A
+/// process-wide flag like the theme palette, because the widget is
+/// built from dozens of call sites that do not carry the setting.
+static REDUCED_MOTION: AtomicBool = AtomicBool::new(false);
+
+pub fn set_reduced_motion(on: bool) {
+    REDUCED_MOTION.store(on, Ordering::Relaxed);
+}
+
+pub fn reduced_motion() -> bool {
+    REDUCED_MOTION.load(Ordering::Relaxed)
+}
 
 use iced::advanced::widget::{Operation, Tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
@@ -140,6 +155,9 @@ impl State {
     /// `(scale, lift_px)` for the current progresses. Identity at
     /// rest, so idle icons draw exactly as before.
     fn transform(&self) -> (f32, f32) {
+        if reduced_motion() {
+            return (1.0, 0.0);
+        }
         let hover = ease_out_back(self.hover);
         let scale = (1.0 + (HOVER_SCALE - 1.0) * hover)
             * (1.0 - (1.0 - PRESS_SCALE) * ease_out(self.press));
@@ -247,7 +265,11 @@ where
                 }
             }
             Event::Window(window::Event::RedrawRequested(now)) => {
-                if state.animating() {
+                if reduced_motion() {
+                    state.hover = f32::from(state.hovered);
+                    state.press = f32::from(state.pressed);
+                    state.last_frame = None;
+                } else if state.animating() {
                     // First frame after a change has no predecessor;
                     // step one nominal frame so motion starts at once.
                     let dt = state
@@ -265,7 +287,7 @@ where
             }
             _ => {}
         }
-        if changed && state.animating() {
+        if changed && state.animating() && !reduced_motion() {
             shell.request_redraw();
         }
         self.content.as_widget_mut().update(

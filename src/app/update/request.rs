@@ -1896,14 +1896,30 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             tab.modified = true;
         }
         RequestMsg::WsMessageChanged(v) => tab.ws.draft = v,
+        RequestMsg::WsSubprotocolsChanged(v) => tab.ws.subprotocols_input = v,
+        RequestMsg::WsBinaryToggled => tab.ws.binary_draft = !tab.ws.binary_draft,
         RequestMsg::WsConnect => {
             let collection_id = tab.saved_as.as_ref().map(|(id, _)| id.clone());
             let env = state.scoped_env_for(collection_id.as_deref());
-            let tab = state.tabs.active_tab_mut();
-            match resolve_stream_url_and_headers(tab, env.as_ref()) {
-                Ok((url, headers)) => {
+            let resolved = {
+                let tab = state.tabs.active_tab_mut();
+                resolve_stream_url_and_headers(tab, env.as_ref())
+            };
+            match resolved {
+                Ok((url, mut headers)) => {
+                    let proxy = state.tabs.active_tab().network.proxy.clone();
+                    let network = capture_stream_network(
+                        &state.tls_options,
+                        &state.cookie_jar,
+                        proxy,
+                        &url,
+                        &mut headers,
+                    );
+                    let tab = state.tabs.active_tab_mut();
                     tab.ws.url = url;
                     tab.ws.headers = headers;
+                    tab.ws.network = network;
+                    tab.ws.protocol = None;
                     tab.ws.connecting = true;
                     tab.ws.connected = false;
                     tab.ws.notice = None;
@@ -1911,6 +1927,7 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
                     tab.ws.messages.clear();
                 }
                 Err(err) => {
+                    let tab = state.tabs.active_tab_mut();
                     tab.ws.connecting = false;
                     tab.ws.connected = false;
                     tab.ws.notice = Some(err);
@@ -1918,10 +1935,18 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
             }
         }
         RequestMsg::WsDisconnect => {
-            tab.ws.outgoing_tx = None;
+            // A proper close frame (1000 + reason) before the socket
+            // goes, so the server sees a clean goodbye, not a drop.
+            if let Some(tx) = tab.ws.outgoing_tx.take() {
+                let _ = tx.try_send(nyawit_http::websocket::WsOutgoing::Close {
+                    code: 1000,
+                    reason: "client disconnect".to_owned(),
+                });
+            }
             tab.ws.connected = false;
             tab.ws.connecting = false;
             tab.ws.notice = None;
+            tab.ws.protocol = None;
         }
         RequestMsg::WsClear => {
             tab.ws.messages.clear();
@@ -1935,17 +1960,40 @@ fn apply_tab(state: &mut AppState, msg: RequestMsg) -> Task<Message> {
         }
         RequestMsg::WsSend => {
             if let Some(tx) = tab.ws.outgoing_tx.clone() {
-                let msg = std::mem::take(&mut tab.ws.draft);
-                tab.ws.messages.push(crate::state::tabs::WsMessage::text(
-                    &msg,
-                    crate::state::tabs::WsFrame::Sent,
-                ));
-                return Task::perform(
-                    async move {
-                        let _ = tx.send(msg).await;
-                    },
-                    |_| Message::App(AppMsg::Noop),
-                );
+                let tab_id = tab.id.clone();
+                let frame = if tab.ws.binary_draft {
+                    match parse_hex_draft(&tab.ws.draft) {
+                        Ok(data) => {
+                            let mut message = crate::state::tabs::WsMessage::binary(&data);
+                            message.frame = crate::state::tabs::WsFrame::Sent;
+                            message.pending = true;
+                            tab.ws.messages.push(message);
+                            nyawit_http::websocket::WsOutgoing::Binary(data)
+                        }
+                        Err(err) => {
+                            tab.ws.notice = Some(err);
+                            return Task::none();
+                        }
+                    }
+                } else {
+                    let msg = std::mem::take(&mut tab.ws.draft);
+                    let mut message = crate::state::tabs::WsMessage::text(
+                        &msg,
+                        crate::state::tabs::WsFrame::Sent,
+                    );
+                    // Pending until the socket queue accepts it; the
+                    // SendSettled event clears or fails it. Claiming
+                    // "sent" before that was the old dishonesty.
+                    message.pending = true;
+                    tab.ws.messages.push(message);
+                    nyawit_http::websocket::WsOutgoing::Text(msg)
+                };
+                if tab.ws.binary_draft {
+                    tab.ws.draft.clear();
+                }
+                return Task::perform(async move { tx.send(frame).await.is_ok() }, move |ok| {
+                    Message::WebSocket(crate::message::WsMsg::SendSettled { tab_id, ok })
+                });
             }
         }
         RequestMsg::ImportCurl(cmd) => return import_command(state, cmd, curl::parse),
@@ -2663,7 +2711,116 @@ pub(super) fn resolve_stream_url_and_headers(
     }
     let headers = nyawit_http::auth::handshake_auth_headers("GET", &url, &user_headers, &auth)
         .map_err(|e| e.clone())?;
+    // An invalid header must be reported here, naming it — the dial
+    // used to skip it silently and the user debugged a phantom 401.
+    for (name, value) in &headers {
+        if name.trim().is_empty()
+            || name.chars().any(|c| {
+                !(c.is_ascii_graphic()
+                    && !matches!(
+                        c,
+                        ':' | '('
+                            | ')'
+                            | '<'
+                            | '>'
+                            | '@'
+                            | ','
+                            | ';'
+                            | '\\'
+                            | '"'
+                            | '/'
+                            | '['
+                            | ']'
+                            | '?'
+                            | '='
+                            | '{'
+                            | '}'
+                    ))
+            })
+        {
+            return Err(format!("invalid header name '{name}'"));
+        }
+        if value
+            .chars()
+            .any(|c| c == '\n' || c == '\r' || (c.is_control() && c != '\t'))
+        {
+            return Err(format!("invalid value for header '{name}'"));
+        }
+    }
     Ok((url, headers))
+}
+
+/// Captures Settings network behaviour for a streaming dial: the
+/// tab's proxy (or the environment's), TLS overrides with their PEM
+/// files read, and the cookie jar's header for the target added to
+/// `headers` when the user did not set Cookie themselves. Streaming
+/// used to ignore all three while HTTP sends honoured them.
+pub(super) fn capture_stream_network(
+    tls: &crate::services::http::TlsOptions,
+    cookie_jar: &crate::services::http::SharedCookieJar,
+    tab_proxy: Option<String>,
+    url: &str,
+    headers: &mut Vec<(String, String)>,
+) -> nyawit_http::websocket::WsNetworkOptions {
+    let mut proxy = tab_proxy;
+    if proxy.is_none() && !is_loopback_url(url) {
+        proxy = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]
+            .iter()
+            .find_map(|name| std::env::var(name).ok())
+            .filter(|value| value.starts_with("http://"));
+    }
+    if !headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+    {
+        let http_url = url
+            .replacen("wss://", "https://", 1)
+            .replacen("ws://", "http://", 1);
+        if let Some(cookie) = cookie_jar.header_for_url(&http_url) {
+            headers.push(("Cookie".to_owned(), cookie));
+        }
+    }
+    let read =
+        |path: &Option<std::path::PathBuf>| path.as_ref().and_then(|path| std::fs::read(path).ok());
+    nyawit_http::websocket::WsNetworkOptions {
+        proxy_url: proxy,
+        accept_invalid_certs: tls.accept_invalid_certs,
+        ca_cert_pem: read(&tls.ca_cert_path),
+        client_cert_pem: read(&tls.client_cert_path),
+        client_key_pem: read(&tls.client_key_path),
+    }
+}
+
+fn is_loopback_url(url: &str) -> bool {
+    let authority = url
+        .split_once("://")
+        .map_or(url, |(_, rest)| rest)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("");
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host)
+        .trim_start_matches('[')
+        .split([':', ']'])
+        .next()
+        .unwrap_or("");
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+/// A binary draft is hex, spaces allowed: `de ad be ef`.
+fn parse_hex_draft(draft: &str) -> Result<Vec<u8>, String> {
+    let compact: String = draft.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.is_empty() || compact.len() % 2 != 0 {
+        return Err("Binary draft must be hex bytes, e.g. de ad be ef".to_owned());
+    }
+    (0..compact.len())
+        .step_by(2)
+        .map(|i| {
+            u8::from_str_radix(&compact[i..i + 2], 16)
+                .map_err(|_| "Binary draft must be hex bytes, e.g. de ad be ef".to_owned())
+        })
+        .collect()
 }
 
 #[cfg(test)]

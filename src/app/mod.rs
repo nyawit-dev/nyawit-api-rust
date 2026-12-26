@@ -16,6 +16,7 @@ use crate::{
 
 mod boot;
 pub(crate) mod lazy;
+pub(crate) mod modal;
 pub(crate) mod request_ops;
 mod scripting;
 mod session;
@@ -191,6 +192,21 @@ pub struct AppState {
     pub _data_lock: Option<crate::services::storage::DataDirLock>,
     pub data_dir: PathBuf,
     pub status_message: Option<String>,
+    /// Explicit tone for `status_message`, recorded with the exact text
+    /// it belongs to (see `state::toast`). Direct assignments to
+    /// `status_message` simply stop matching and fall back to the
+    /// status bar's wording inference.
+    pub status_tone: Option<(crate::state::toast::ToastTone, String)>,
+    /// Contributed-extension right dock width / bottom dock height in
+    /// px, dragged like the sidebar and remembered between sessions.
+    pub ext_dock_sidebar_width: f32,
+    pub ext_dock_panel_height: f32,
+    /// Either extension dock folded to its slim reopen bar.
+    pub ext_dock_sidebar_collapsed: bool,
+    pub ext_dock_panel_collapsed: bool,
+    /// Settings → General: icon micro-motion off (also honoured from
+    /// `NYAWIT_REDUCED_MOTION=1` at boot).
+    pub reduced_motion: bool,
     /// Recent notifications for the bottom-right notifications
     /// panel, newest last. Status toasts and update events land
     /// Announcements & releases fetched from GitHub.
@@ -507,8 +523,19 @@ impl AppState {
         }
     }
 
-    /// A dialog, the palette or Settings covers the window and owns the
-    /// keyboard.
+    /// Raises a status toast with an explicit tone — the typed path
+    /// new code should use instead of assigning `status_message` and
+    /// letting the status bar guess the tone from the wording.
+    pub(crate) fn set_status(
+        &mut self,
+        tone: crate::state::toast::ToastTone,
+        text: impl Into<String>,
+    ) {
+        let text = text.into();
+        self.status_tone = Some((tone, text.clone()));
+        self.status_message = Some(text);
+    }
+
     /// A transport over `client` that shares the cookie jar and can
     /// rebuild for a request's own TLS/proxy settings.
     pub(crate) fn transport(
@@ -520,44 +547,6 @@ impl AppState {
             self.tls_options.clone(),
             self.cookie_jar.clone(),
         )
-    }
-
-    pub(crate) fn modal_open(&self) -> bool {
-        self.global_search.is_some()
-            || self.palette_open
-            || self.quit_confirm
-            || self.close_confirm_tab.is_some()
-            || self.git_restore_confirm.is_some()
-            || self.git.prompt.is_some()
-            || self.git.conflict_dialog.is_some()
-            || self.export_dialog_collection.is_some()
-            || self.runner_dialog.is_some()
-            || self.save_dialog.is_some()
-            || self.example_dialog.is_some()
-            || self.sidebar.folder_dialog.is_some()
-            || self.sidebar.confirm_delete.is_some()
-            || self.sidebar.collection_location.is_some()
-            || self.sidebar.import_clash.is_some()
-            || self.refresh.is_some()
-            || self.codegen_dialog.is_some()
-            || self.tools_dialog.is_some()
-            || self.import_dialog_open
-            || self.workspace_dialog.is_some()
-            || (self.bru_migration_detail_open && self.bru_migration_dialog.is_some())
-            || self.collab_dialog.is_some()
-            || self.settings_page.is_some()
-            || self.sidebar.create_collection.is_some()
-            || self.sidebar.new_file.is_some()
-            || self.sidebar.share_collection.is_some()
-            || self.sidebar.remove_collection.is_some()
-            || self.sidebar.move_workspace.is_some()
-            || self.sidebar.info_dialog.is_some()
-            || self.sidebar.openapi_dialog.is_some()
-            || self.sidebar.collection_settings.is_some()
-            || self.sidebar.extension_confirm.is_some()
-            || self.sidebar.extension_notice.is_some()
-            || self.sidebar.env_compare_picker.is_some()
-            || self.productivity.open
     }
 
     /// The timeout requests are sent with: the typed one, or the stock one
@@ -1193,6 +1182,9 @@ pub fn run() -> iced::Result {
     // the traffic lights stay, with the title bar hidden behind the content.
     let window = iced::window::Settings {
         size: WINDOW_SIZE,
+        // Below this the panes, rail and status bar cannot lay out
+        // readably even shrunk; dialogs clamp to the viewport inside it.
+        min_size: Some(Size::new(720.0, 480.0)),
         icon: app_icon(),
         decorations: cfg!(target_os = "macos"),
         #[cfg(target_os = "linux")]

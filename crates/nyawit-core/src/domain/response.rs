@@ -23,6 +23,12 @@ pub struct HttpResponse {
     #[serde(skip)]
     pub binary_data: Option<Vec<u8>>,
     pub duration_ms: u64,
+    /// Measured phase split, when the transport could measure it:
+    /// wait (send → response headers) and download (headers → body
+    /// complete). DNS/TCP/TLS are inside wait — reqwest does not
+    /// expose them separately, and inventing them would be a lie.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<ResponseTiming>,
     pub error: Option<String>,
     /// The redirects followed to get here, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -37,6 +43,16 @@ pub struct HttpResponse {
     pub file_path: Option<String>,
     #[serde(skip)]
     pub file_sha256: Option<String>,
+}
+
+/// The two phases of an exchange that are honestly measurable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResponseTiming {
+    /// Send start until response headers arrived (connect, TLS and
+    /// server think time included).
+    pub wait_ms: u64,
+    /// Headers arrived until the body finished downloading.
+    pub download_ms: u64,
 }
 
 fn one_attempt() -> u32 {

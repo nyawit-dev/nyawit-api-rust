@@ -169,7 +169,7 @@ fn modal_shell<'a>(
     const MODAL_RADIUS: f32 = 12.0;
     let mut heading_col = column![
         text(eyebrow)
-            .size(10.5)
+            .size(crate::ui::theme::TEXT_CAPTION)
             .font(UI_FONT_MEDIUM)
             .color(eyebrow_color),
         text(title)

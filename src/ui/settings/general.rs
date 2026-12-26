@@ -72,6 +72,17 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 ),
                 setting_row(
                     t,
+                    "Reduce motion".to_owned(),
+                    "Turns off icon hover/press animation everywhere. Also honoured from NYAWIT_REDUCED_MOTION=1 at launch."
+                        .to_owned(),
+                    switch(
+                        t,
+                        state.reduced_motion,
+                        Message::Settings(SettingsMsg::ReducedMotionToggled)
+                    ),
+                ),
+                setting_row(
+                    t,
                     t!("settings.general.timeout").to_string(),
                     if state.timeout_overridden() {
                         t!("settings.general.timeout_desc_overridden").to_string()
