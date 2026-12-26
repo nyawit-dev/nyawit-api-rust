@@ -80,6 +80,11 @@ pub enum BruOpenAction {
     /// migrates first, then the save lands in YAML; refusing leaves
     /// the edits in memory, unsaved, and the `.bru` files untouched.
     SaveCollection(String),
+    /// The opening was abandoned while its migration kept running in
+    /// the background (the user switched to another workspace): the
+    /// migration still finishes and reports, but nothing opens, saves
+    /// or switches when it lands.
+    Detached,
 }
 
 /// Per-project legacy `.bru` migration lifecycle state.

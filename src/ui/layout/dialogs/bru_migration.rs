@@ -217,7 +217,7 @@ fn tier_banner<'a>(
                     "Legacy .bru {scope} detected ({} folder(s), {count} files). Migrate to YAML or open without migrating to continue.",
                     folders.len()
                 ),
-                BruOpenAction::Boot | BruOpenAction::Reload => format!(
+                BruOpenAction::Boot | BruOpenAction::Reload | BruOpenAction::Detached => format!(
                     "Legacy .bru {scope} detected ({} folder(s), {count} files). Opened read-safe without changing disk.",
                     folders.len()
                 ),

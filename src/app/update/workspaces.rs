@@ -373,7 +373,12 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
                 &state.bru_migration_dialog,
                 Some(BruMigrationDialog::Progress { .. })
             );
+            // A prompt already pending (say a workspace switch waiting
+            // on its answer) keeps its pending action: a badge click
+            // shows that prompt instead of silently replacing what
+            // its buttons would do.
             if !already_migrating
+                && state.bru_migration_dialog.is_none()
                 && let Some(root) = state.folder_collections.get(&collection_id).cloned()
                 && let Some(info) = nyawit_store::collection_folder::legacy_bru_info(&root)
             {
@@ -620,6 +625,18 @@ fn ask_bru_migration(
     if folders.is_empty() {
         return false;
     }
+    if matches!(
+        state.bru_migration_dialog,
+        Some(BruMigrationDialog::Progress { .. })
+    ) {
+        // A migration is already running: this opening waits instead
+        // of replacing the progress dialog, which would orphan the
+        // running migration and lose the opening it was for.
+        state.bru_migration_detail_open = true;
+        state.status_message =
+            Some("A .bru migration is already running; wait for it to finish first.".to_owned());
+        return true;
+    }
     for folder in &folders {
         state.bru_migration_states.insert(
             folder.path.clone(),
@@ -674,6 +691,9 @@ fn open_without_migration(state: &mut AppState) -> Task<Message> {
         );
     }
     let task = match pending {
+        // Only a running migration is ever detached, and it has no
+        // "open without" answer; closing the prompt is all that is left.
+        BruOpenAction::Detached => return Task::none(),
         BruOpenAction::SaveCollection(_) => {
             for folder in &folders {
                 remember_folder(&mut state.bru_save_declined, &folder.path);
@@ -894,6 +914,9 @@ fn finish_bru_migration(
     }
     let environments = summary.environments;
     let task = match pending {
+        // The user switched away while this migrated in the
+        // background: report the migration, open nothing.
+        BruOpenAction::Detached => Task::none(),
         BruOpenAction::CollectionFolder(path) => {
             open_collection_folder_now(state, path);
             Task::none()
@@ -1233,6 +1256,7 @@ fn switch_now(state: &mut AppState, id: &str) -> Task<Message> {
         .unwrap_or_else(|| format!("Switched to workspace '{}'.", info.name));
     let title_bar_before = state.window_prefs.system_title_bar;
     apply(state, loaded, dir);
+    detach_bru_prompt_after_switch(state);
     state.collection_folders = target_folders;
     state.status_message = Some(status);
 
@@ -1245,6 +1269,23 @@ fn switch_now(state: &mut AppState, id: &str) -> Task<Message> {
         tasks.push(super::window_decorations_toggle());
     }
     Task::batch(tasks)
+}
+
+/// A `.bru` prompt belongs to the workspace (or the abandoned
+/// opening) it was asked in, never to the workspace just switched
+/// to: an unanswered ask — its banner included — is dropped, so its
+/// Dismiss/Migrate buttons cannot later switch or migrate behind
+/// the user's back from a clean workspace. A migration already
+/// running keeps running in the background, but its pending opening
+/// is detached so finishing it opens and switches nothing. The boot
+/// banner is untouched: boot loading does not come through here.
+fn detach_bru_prompt_after_switch(state: &mut AppState) {
+    state.bru_migration_detail_open = false;
+    if let Some(BruMigrationDialog::Progress { pending, .. }) = &mut state.bru_migration_dialog {
+        *pending = BruOpenAction::Detached;
+    } else {
+        state.bru_migration_dialog = None;
+    }
 }
 
 /// Replaces everything that belongs to the old workspace with the loaded
@@ -3089,6 +3130,154 @@ mod tests {
         assert!(state.collections.iter().any(|c| c.name == "Legacy API"));
         assert!(legacy.join("ping.bru").is_file());
         assert!(!legacy.join("ping.yml").exists());
+    }
+
+    #[test]
+    fn switching_elsewhere_drops_a_pending_bru_switch_prompt() {
+        let dir = TempDir::new("bru-switch-prompt-dropped");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        create(&mut state, "Team");
+        let team_id = state.workspaces.active_id().to_owned();
+        let legacy = state.workspace_dir.join("collections/legacy");
+        write_bru_folder(&legacy);
+        send(&mut state, WorkspaceMsg::Switch("default".into()));
+        create(&mut state, "Clean");
+        let clean_id = state.workspaces.active_id().to_owned();
+        send(&mut state, WorkspaceMsg::Switch("default".into()));
+
+        // Asking about Team, then closing the dialog detail leaves
+        // the banner pending in Default; switching to Clean instead
+        // must drop that prompt, not carry it into Clean.
+        send(&mut state, WorkspaceMsg::Switch(team_id));
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(BruMigrationDialog::Ask {
+                pending: BruOpenAction::SwitchWorkspace(_),
+                ..
+            })
+        ));
+        send(&mut state, WorkspaceMsg::BruMigrationDetailClosed);
+        assert!(state.bru_migration_dialog.is_some());
+        send(&mut state, WorkspaceMsg::Switch(clean_id));
+        assert_eq!(state.workspaces.active().name, "Clean");
+        assert!(
+            state.bru_migration_dialog.is_none(),
+            "the .bru banner must not leak into the clean workspace"
+        );
+        assert!(!state.bru_migration_detail_open);
+        // A stale Dismiss answer afterwards switches nowhere.
+        send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
+        assert_eq!(state.workspaces.active().name, "Clean");
+        assert!(legacy.join("ping.bru").is_file());
+        assert!(!legacy.join("ping.yml").exists());
+
+        // The same for a prompt pending in the workspace left behind
+        // (boot/reload banner): switching away drops it too.
+        state.bru_migration_dialog = Some(BruMigrationDialog::Ask {
+            folders: vec![bru_folder_summary(&legacy).unwrap()],
+            pending: BruOpenAction::Reload,
+        });
+        send(&mut state, WorkspaceMsg::Switch("default".into()));
+        assert_eq!(state.workspaces.active().name, "Default");
+        assert!(state.bru_migration_dialog.is_none());
+    }
+
+    #[test]
+    fn a_running_bru_migration_is_not_overwritten_or_finished_into_a_switch() {
+        let dir = TempDir::new("bru-migration-progress-detached");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        create(&mut state, "Team");
+        let team_id = state.workspaces.active_id().to_owned();
+        let legacy = state.workspace_dir.join("collections/legacy");
+        write_bru_folder(&legacy);
+        send(&mut state, WorkspaceMsg::Switch("default".into()));
+        create(&mut state, "Clean");
+        let clean_id = state.workspaces.active_id().to_owned();
+        send(&mut state, WorkspaceMsg::Switch("default".into()));
+
+        // A background migration whose opening was switching to Team.
+        state.bru_migration_dialog = Some(BruMigrationDialog::Progress {
+            folders: vec![bru_folder_summary(&legacy).unwrap()],
+            pending: BruOpenAction::SwitchWorkspace(team_id.clone()),
+            folder_index: 0,
+            stage: nyawit_store::collection_folder::BruMigrationStage::Scanning,
+            done: 0,
+            total: 2,
+            current: String::new(),
+            log: Vec::new(),
+        });
+        // Switching to the .bru workspace now must not replace the
+        // running migration's dialog with a fresh ask.
+        send(&mut state, WorkspaceMsg::Switch(team_id));
+        assert_eq!(state.workspaces.active().name, "Default");
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(BruMigrationDialog::Progress {
+                pending: BruOpenAction::SwitchWorkspace(_),
+                ..
+            })
+        ));
+        // Switching elsewhere lets it run on, detached: finishing it
+        // reports the migration but switches nowhere.
+        send(&mut state, WorkspaceMsg::Switch(clean_id));
+        assert_eq!(state.workspaces.active().name, "Clean");
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(BruMigrationDialog::Progress {
+                pending: BruOpenAction::Detached,
+                ..
+            })
+        ));
+        send(
+            &mut state,
+            WorkspaceMsg::BruMigrationFinished(Ok(BruMigrationSummary {
+                requests: 1,
+                folders: 1,
+                yaml_files: 2,
+                bru_files_removed: 2,
+                environments: Vec::new(),
+                warnings: Vec::new(),
+            })),
+        );
+        assert!(state.bru_migration_dialog.is_none());
+        assert_eq!(state.workspaces.active().name, "Clean");
+    }
+
+    #[test]
+    fn a_bru_badge_click_does_not_replace_a_pending_switch_prompt() {
+        let dir = TempDir::new("bru-badge-keeps-pending");
+        let mut state = crate::app::boot::load(dir.path().join("data"));
+        let legacy = dir.path().join("legacy");
+        write_bru_folder(&legacy);
+        send(
+            &mut state,
+            WorkspaceMsg::CollectionFolderOpen(legacy.clone()),
+        );
+        send(&mut state, WorkspaceMsg::BruOpenWithoutMigration);
+        let collection_id = state
+            .collections
+            .iter()
+            .find(|c| c.name == "Legacy API")
+            .unwrap()
+            .id
+            .clone();
+
+        state.bru_migration_dialog = Some(BruMigrationDialog::Ask {
+            folders: vec![bru_folder_summary(&legacy).unwrap()],
+            pending: BruOpenAction::SwitchWorkspace("default".into()),
+        });
+        send(
+            &mut state,
+            WorkspaceMsg::BruMigrationDetailOpened(collection_id),
+        );
+        assert!(matches!(
+            &state.bru_migration_dialog,
+            Some(BruMigrationDialog::Ask {
+                pending: BruOpenAction::SwitchWorkspace(_),
+                ..
+            })
+        ));
+        assert!(state.bru_migration_detail_open);
     }
 
     #[test]
