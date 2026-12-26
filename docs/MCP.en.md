@@ -2,9 +2,10 @@
 
 Nyawit API provides an *MCP server* (Model Context Protocol) so that AI agents
 such as Claude Code, Claude Desktop, OpenCode, Cursor, or VS Code can
-help write API docs inside your collections: folders, requests, example
-responses (*examples*), Markdown documentation, tests, and collection
-environments.
+help build a backend and its frontend with you: folders, requests, example
+responses (*examples*), Markdown documentation, tests, collection
+environments, inferred API schemas, and a typed TypeScript client from the
+same collection.
 
 The principle in one sentence: **AI may only work in the collections you
 tick in the MCP menu, with the permissions you set for that collection.**
@@ -360,145 +361,178 @@ collection is visible. If the list is empty or tools are rejected, see
 
 ## 4. Tool list
 
-The registry contains **44 tools** (42 collection tools + 2 open-window tools).
-Tool names are in English (the standard MCP agents expect); their descriptions
-below are in English. The **Permission** column is the per-collection
-permission group that tool needs (see [section 5](#5-per-collection-permissions)):
+The registry contains **53 tools**. This table is generated from the same
+registry the server runs (`tools_markdown()` in `crates/nyawit-commands`), so
+it cannot go stale against the code. **Permission** is the per-collection
+permission group the tool needs (see [section 5](#5-per-collection-permissions)):
 **Read**, **Write**, **Delete**, **Send**, or **UI**. Write and Delete tools
-are also rejected when the collection is in *read-only* mode.
+are also refused while a collection is *read-only*. Tool arguments are
+validated on the server against the registry schema: a misspelled field is
+refused with a did-you-mean suggestion, never silently ignored.
 
-Almost all tools accept a `collection` parameter containing a *handle* from
-`collection.list_allowed`, and a relative item path inside that collection
-(folders joined with `/`, for example `auth/Login`; an empty string is the
-collection root when a folder is requested). The first two tools do not need a
-collection: `collection.list_allowed` and `app.version` — both still need a
-valid token and MCP turned on.
+Almost every tool takes a `collection` parameter holding a *handle* from
+`collection.list_allowed`, and item paths relative inside that collection
+(folders joined with `/`, e.g. `auth/Login`; the empty string is the
+collection root where a folder is asked for). Two tools need no collection:
+`collection.list_allowed` and `app.version` — both still need a valid token
+and MCP switched on.
 
-### 4.1 Collections and folders
-
-| Tool | Purpose | Permission |
+| Tool | What it does | Permission |
 |---|---|---|
-| `collection.list_allowed` | The collections you ticked in the MCP menu, along with AI's permissions per collection. Start here; a collection that is not listed does not exist for AI. | — |
-| `app.version` | The Nyawit API name and version. | — |
-| `collection.info` | The name, docs, tags, folder/request counts, and collection environments of one ticked collection. | Read |
-| `collection.tree` | The collection's folder and request tree with each item's path; these paths are what the other tools use. | Read |
-| `collection.update_docs` | Writes collection-level Markdown docs (optional description/tags). | Write |
-| `collection.variables` | Collection-level `{{...}}` variables (non-secret by construction; credential-named values are masked). | Read |
-| `collection.set_variable` | Writes one non-secret collection variable, with an optional description. | Write |
-| `collection.search` | Full-text search inside this collection only: names, paths, URLs, headers, params, body, scripts, docs, tags, and examples. Credential values are masked and cannot be searched. Returns the path, field, and a snippet per hit. | Read |
-| `collection.validate` | Checks that the collection parses, and lists `{{variable}}`s used by requests but not defined by an environment or collection variables. | Read |
-| `folder.create` | Creates a folder inside the collection; parent `''` is the root, nested parents are created as needed if the full path is written in `name` with `/`. | Write |
-| `folder.update_docs` | Writes a folder's Markdown docs, description, and tags. | Write |
-| `item.rename` | Renames a folder or request inside the collection. | Write |
-| `item.move` | Moves a folder or request to another folder in the same collection. Moving between collections is not possible. | Write |
-| `item.clone` | Duplicates a request (or a whole folder) inside the collection. | Write |
-| `item.delete` | Deletes a folder (with its contents) or a request. | Delete |
+| `collection.list_allowed` | List allowed collections | Read |
+| `app.version` | App version | Read |
+| `ui.inspect` | Inspect the open window | UI |
+| `ui.screenshot` | Screenshot the open window | UI |
+| `collection.info` | Collection info | Read |
+| `collection.tree` | Collection tree | Read |
+| `collection.update_docs` | Update collection docs | Write |
+| `collection.variables` | Collection variables | Read |
+| `collection.set_variable` | Set collection variable | Write |
+| `collection.validate` | Validate collection | Read |
+| `folder.create` | Create folder | Write |
+| `folder.update_docs` | Update folder docs | Write |
+| `item.rename` | Rename item | Write |
+| `item.move` | Move item | Write |
+| `item.clone` | Clone item | Write |
+| `item.delete` | Delete item | Delete |
+| `request.list` | List requests | Read |
+| `request.get` | Get request | Read |
+| `request.create` | Create request | Write |
+| `request.update` | Update request | Write |
+| `request.send` | Send request | Send |
+| `request.to_curl` | Request as curl | Read |
+| `environment.list` | List collection environments | Read |
+| `environment.get` | Get collection environment | Read |
+| `environment.create` | Create collection environment | Write |
+| `environment.set_variable` | Set environment variable | Write |
+| `environment.delete_variable` | Delete environment variable | Delete |
+| `environment.delete` | Delete collection environment | Delete |
+| `runner.run` | Run collection | Send |
+| `runner.report` | Write runner report | Send |
+| `git.status` | Git status (collection only) | Read |
+| `git.diff` | Git diff (collection only) | Read |
+| `example.list` | List examples | Read |
+| `example.get` | Get example | Read |
+| `example.create` | Create example | Write |
+| `example.update` | Update example | Write |
+| `example.delete` | Delete example | Delete |
+| `example.from_last_response` | Example from last response | Write |
+| `docs.generate` | Generate HTML docs | Read |
+| `collection.search` | Search collection (full text) | Read |
+| `request.codegen` | Generate code for a request | Read |
+| `collection.export` | Export collection (read it back, or write it inside) | Read |
+| `collection.import` | Import into this collection | Write |
+| `request.bulk_update` | Bulk-update requests | Write |
+| `collection.schema` | Inferred schema of the whole collection | Read |
+| `collection.codegen_typescript` | TypeScript client for the whole collection | Read |
+| `collection.read_output` | Read a file inside the collection | Read |
+| `defaults.get` | Collection/folder defaults | Read |
+| `defaults.set` | Set collection/folder defaults | Write |
+| `request.probe` | Probe an endpoint ad-hoc (nothing saved) | Send |
+| `protocol.probe` | Probe WebSocket / SSE / gRPC ad-hoc | Send |
+| `request.debug_script` | Debug a request's scripts without sending | Read |
+| `collection.bulk_apply` | Apply many changes in one transaction | Write |
 
-### 4.2 Requests
+### 4.1 Building a frontend from a collection
 
-| Tool | Purpose | Permission |
-|---|---|---|
-| `request.list` | All requests in the collection (or one folder), with path, method, and URL. | Read |
-| `request.get` | One complete request: method, URL, params, headers, body, auth shape, scripts, assertions, examples, docs. Credential values are masked; `{{variable}}` references remain visible. | Read |
-| `request.create` | Creates a request in a collection folder (folder `''` is the root, created if needed). This is how API docs are built: one request per endpoint, credentials as `{{variable}}`. Required: `name`, `method`, `url`. | Write |
-| `request.update` | Changes only the fields given; the rest stay. The app writes the YAML, so the file stays valid Bruno/OpenCollection. | Write |
-| `request.send` | Sends one request with a collection environment; returns status, headers, body, timing, and test/assert results. Localhost is always allowed (if the Send permission is on), other hosts only if you register them in the MCP menu. Secret values are used but never returned. | Send |
-| `request.to_curl` | The request as a curl command with variables resolved from a collection environment; credentials masked. | Read |
-| `request.codegen` | One request as ready-to-run code: `rust`, `kotlin`, `csharp`, `swift`, `node`, `python`, `javascript`, `go`, or `curl`. Variables are resolved from a collection environment; credential and secret values are masked in the generated code, never carried out. | Read |
-| `request.bulk_update` | Changes many requests in one all-or-nothing batch: each entry names a path and a `patch` (`request.update` fields) and/or `add_tags`/`remove_tags`. One missing path, one rejected patch (including a literal credential), or a colliding rename: nothing changes. | Write |
+The workflow designed for an agent building a frontend:
 
-Fields that `request.create`/`request.update` may carry: `name`, `method`
-(`GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`/`OPTIONS`), `url` (may use
-`{{variable}}`, for example `{{baseUrl}}/users`), `params`, `headers`,
-`body_type` (`none`/`json`/`text`/`form`/`graphql`), `body`,
-`graphql_variables`, `form_fields`, `auth_type`
-(`none`/`basic`/`bearer`/`api_key`/`cookie`), `bearer_token`, `basic_user`,
-`basic_pass`, `api_key_name`, `api_key_value`, `api_key_location`
-(`header`/`query`), `pre_request_script`, `test_script` (Bruno-style tests:
-`test('name', () => { expect(res.status).to.equal(200) })`), `assertions`,
-`tags`, `docs` (Markdown), and `description`. Credential fields
-(`bearer_token`, `basic_pass`, `api_key_value`, credential headers) may only
-contain a `{{variable}}` reference; literal values are rejected by the app.
+1. `collection.list_allowed`, then `collection.tree` and
+   `collection.schema` — request/response schemas per endpoint, inferred
+   from saved examples and last responses. Endpoints in `untyped` have no
+   example yet; their shape is unknown and must not be invented.
+2. Explore a running backend with `request.probe` (ad-hoc, saves nothing) or
+   `request.send`, using `body_mode: "schema"` or `"sample"` so big bodies
+   stay out of context, then save real responses with
+   `example.from_last_response` so the schema becomes typed.
+3. `collection.codegen_typescript` emits one typed TypeScript client module
+   per collection (request/response/error types per endpoint, typed
+   functions, credentials from client options — never baked into code).
+   `request.codegen` with `language: "typescript"` makes a one-endpoint
+   client; the other languages remain for snippets.
+4. `collection.export` in `openapi` format produces an OpenAPI document with
+   `responses` from examples (inferred schemas) and `{{id}}`/`:id` path
+   segments declared as `{id}` parameters. With `return_content: true` the
+   result is read straight back (bounded by `max_bytes`) without writing a
+   file; writing needs the Write permission. `docs.generate` and
+   `runner.report` work the same way (`output` and/or `return_content`), and
+   `collection.read_output` reads a text file inside the collection back,
+   confined and paged.
+5. `collection.bulk_apply` applies many operations (folders, requests,
+   examples, docs, defaults, environments, variables) in one transaction:
+   validated and applied to a copy, saved once; one bad operation changes
+   nothing. MCP mutations are locked per collection across sessions (a file
+   lock in app data) against lost updates between agents; your own manual
+   save in the GUI window does not take that lock.
+6. `collection.validate` checks deeper: duplicate paths, empty URLs,
+   undefined `{{variable}}`s in every field including defaults,
+   unparseable JSON/GraphQL bodies, stored literal credentials, duplicate
+   or invalid-status examples, and requests without examples.
 
-### 4.3 Collection environments
+OpenAPI/Swagger import (`collection.import`) resolves local `$ref`s
+(including recursive schemas), carries `responses` in as saved examples,
+turns `{id}` path parameters into `{{id}}`, merges path-item
+parameters, and turns `allOf`/`oneOf`/`anyOf`/`enum`/formats into sensible
+examples. External `$ref`s are not fetched during import and are reported as
+warnings, not silently dropped.
 
-| Tool | Purpose | Permission |
-|---|---|---|
-| `environment.list` | This collection's environments only. Workspace environments are yours and are never shown. | Read |
-| `environment.get` | The variables of one collection environment. Secret values never go out: a secret variable only shows its name and `secret=true`, without a value. | Read |
-| `environment.create` | Creates an environment inside the collection, with optional initial non-secret variables such as `baseUrl`. | Write |
-| `environment.set_variable` | Writes one non-secret variable. Marking a variable as secret and filling in its value is your job in the GUI; meanwhile refer to it as `{{name}}`. | Write |
-| `environment.delete_variable` | Deletes one variable from a collection environment. | Delete |
-| `environment.delete` | Deletes a collection environment. | Delete |
+### 4.2 Sending: GUI parity, body_mode, probes
 
-There is no `environment.activate`: the active environment is app state in your
-hands. When using `request.send`/`runner.run`, AI names the collection
-environment it wants to use for that send only, without changing your active
-choice.
+`request.send` and `runner.run` send like the GUI: collection/folder
+defaults applied (`defaults.get`/`defaults.set` read and write them;
+credentials only as `{{variable}}`s), global scripts from the session,
+the same persistent cookie jar as the GUI, TLS/proxy/mTLS from defaults and
+session, every auth scheme (basic, bearer, api key, cookie, OAuth2, Digest,
+JWT, AWS SigV4, OAuth1, NTLM), per-request timeouts, and results carrying
+script logs, changed variables, and contract violations when a `contract`
+(OpenAPI JSON/YAML text) is given. `runner.run` accepts
+`data_rows`/`data_csv` for data-driven runs. Honest limits: a PAC proxy in
+defaults is refused with a clear message over MCP (the PAC evaluator lives
+in the GUI app), and auth/dynamic-variable/transform extensions do not run
+on the MCP path yet.
 
-### 4.4 Runner
+`body_mode` on send/probe/runner: `full` (the default, cut at `max_bytes`,
+64 KiB by default, with a `body_truncated` flag), `schema` (inferred schema
+only), `sample` (a representative slice), `none`. The full body is still
+recorded for `example.from_last_response` before shaping.
 
-| Tool | Purpose | Permission |
-|---|---|---|
-| `runner.run` | Runs requests (the whole collection, one folder, or by tags) with a collection environment; returns a per-request report with pass/fail. The host rules are the same as `request.send`. Nothing is committed or pushed, ever. | Send |
-| `runner.report` | Runs like `runner.run` and then writes its report (`json`, `html`, or `junit`) to a path inside the collection. | Send |
+`request.probe` sends an ad-hoc request and saves nothing to the
+collection. `protocol.probe` makes one bounded WebSocket, SSE, or gRPC
+exchange (service listing, or one unary call; gRPC streaming not yet) under
+the same host rules. `request.debug_script` runs pre-request/test scripts
+without sending (`bru.sendRequest` is refused while debugging), returning
+the masked resolved final request, console logs, variable changes, and test
+results against an optional mock response.
 
-### 4.5 Git (read-only, filtered to the collection)
+**A mock server is deliberately deferred** by the app owner's decision;
+there is no mock tool.
 
-| Tool | Purpose | Permission |
-|---|---|---|
-| `git.status` | Changed files only inside this collection, so AI sees what its edits touched. Git itself remains yours: there is no stage/commit/push tool. | Read |
-| `git.diff` | The uncommitted diff of files inside this collection only (optionally one relative file path). | Read |
+### 4.3 Prompts and resources
 
-### 4.6 Example responses (examples)
+The server offers ready-made prompts (`prompts/list`, `prompts/get`):
+`build-frontend-from-collection`, `document-backend-into-collection`,
+`add-endpoint-and-example`, and `debug-failing-request` — the tool sequences
+for the workflows above, so a fresh agent does not have to guess. Resources
+(`resources/list`, `resources/read`): `nyawit://collections` and, per
+checked collection, `nyawit://collection/<handle>/tree`, `.../schema.json`,
+`.../openapi.json`, `.../client.ts`. Reading a resource passes the same
+permission checks as its tool.
 
-| Tool | Purpose | Permission |
-|---|---|---|
-| `example.list` | The stored example responses belonging to a request. | Read |
-| `example.get` | One stored example in full. | Read |
-| `example.create` | Stores a named example response on a request — the heart of API docs. Required: `name`, `status`. | Write |
-| `example.update` | Changes the fields of one example. | Write |
-| `example.delete` | Deletes one example. | Delete |
-| `example.from_last_response` | Stores the last response received by `request.send` for this request as a named example. | Write |
+### 4.4 Deliberately absent
 
-### 4.7 Import/export and docs
+These tools **do not exist in the registry**, so no permission can open them:
 
-| Tool | Purpose | Permission |
-|---|---|---|
-| `collection.import` | Imports collection file contents (Postman, OpenAPI/Swagger, Insomnia, HAR, Bruno/OpenCollection, native Nyawit) or a curl/HTTPie command into this collection, optionally under one folder. All-or-nothing: a duplicate rejects the whole import. Literal credentials in the contents are discarded; use `{{variable}}`. The contents travel inside the tool call — no disk path is read. | Write |
-| `collection.export` | Writes this collection as `native`, `postman`, `openapi`, `openapi-yaml`, `bruno`, or `har` to a relative path inside the collection. Secrets are never included; there is no option to include them. | Write |
-
-| Tool | Purpose | Permission |
-|---|---|---|
-| `docs.generate` | Writes standalone HTML documentation for this collection to a path inside it (for example `docs/api.html`). Credentials are masked on the page. | Write |
-
-### 4.9 Open window (only while the app is running)
-
-| Tool | Permission | Description |
-| --- | --- | --- |
-| `ui.inspect` | UI | The state of the open window: server status, the ticked collections named, open tabs and the active tab. No paths, no secrets. |
-| `ui.screenshot` | UI | A PNG screenshot of the open window, so AI sees the result of its work the way you see it. |
-
-Both only appear and work while the app window is open and you have turned on
-that collection's **UI** permission. In headless mode both are hidden.
-
-### 4.9 What deliberately does not exist
-
-The following tools **do not exist in the registry**, so no permission can open
-them:
-
-- Workspaces and collections: creating/deleting/moving a workspace or
-  collection, listing all collections, ticking a collection, changing
+- Workspaces and collections: creating/deleting/moving workspaces or
+  collections, listing all collections, checking collections, changing
   permissions.
-- Git that changes anything: `git.stage`, `git.commit`, `git.branch_*`,
-  `git.fetch`, `git.pull`, `git.push`, `git.discard`, `git.init`, `git.log`.
-- Running any shell command/program.
-- Reading or writing files outside a ticked collection, including collection
-  import/export.
-- Reading a secret value or filling in a secret value.
+- Mutating Git: stage, commit, branch, fetch, pull, push, discard, init,
+  log. Git over MCP is only collection-filtered `git.status`/`git.diff`.
+- Running any shell command or program.
+- Reading or writing files outside the checked collection.
+- Reading secret values or filling them in.
 - Changing app settings (theme, language, editor, updates).
-- GUI tools: opening tabs, screenshots, viewing window state (see
-  [section 9](#9-honest-limits)).
+- Driving the GUI: `ui.inspect`/`ui.screenshot` only look at the open
+  window, and only with the UI permission on.
 
 ---
 
@@ -514,10 +548,13 @@ for the next tool call.
 | **Read** (`read`) | info/tree/list/get, variables, validation, curl, environments (secret values still never go out), `git.status`/`git.diff` | **allowed** |
 | **Write** (`write`) | folders, requests, examples, docs, non-secret collection and environment variables, `docs.generate` | **allowed** |
 | **Delete** (`delete`) | `item.delete`, `example.delete`, `environment.delete_variable`, `environment.delete` | **not allowed** |
-| **Send** (`send`) | `request.send`, `runner.run`, `runner.report` (hosts still checked) | **not allowed** |
-| **UI** (`ui`) | reserved for next-stage GUI tools; no tool needs it yet | **not allowed** |
+| **Send** (`send`) | `request.send`, `request.probe`, `protocol.probe`, `runner.run`, `runner.report` (hosts still checked) | **not allowed** |
+| **UI** (`ui`) | `ui.inspect`, `ui.screenshot` while the window is open | **not allowed** |
 | **Read-only** (`read_only`) | a switch that rejects all modifying tools (Write and Delete) whatever their group permissions | **off** |
-| **Allowed hosts** (`allowed_hosts`) | the list of hosts requests may be sent to for this collection, besides localhost | **empty** |
+| **Allowed hosts** (`allowed_hosts`) | allowed send destinations: `host` (any scheme/port, the legacy form), `host:port`, or `scheme://host:port` to pin the exact origin | **empty** |
+| **GET only** (`send_get_only`) | AI sends are GET/HEAD only | **off** |
+| **Localhost any port** (`send_localhost_any_port`) | localhost may use any port; turn off to pin localhost to allowed hosts | **on** |
+| **Private hosts** (`allow_private_hosts`) | hostnames may resolve to private/loopback addresses | **off** |
 
 Notes:
 
@@ -525,13 +562,26 @@ Notes:
   and give suggestions, without changing any file in that collection. Other
   ticked collections are unaffected. Read and Send are not blocked by
   read-only; what is blocked is changing files.
-- **Allowed hosts** determines where `request.send`/`runner.run` may go.
-  `localhost`, `127.0.0.1`, and `::1` are always allowed **if the Send
-  permission is on**. Other hosts — for example your staging server — are only
-  allowed if you write them in that collection's allowed hosts list in the MCP
-  menu. A host that is not yet allowed is rejected with a clear message; AI
-  cannot give itself permission, and there is no approval dialog waiting in
-  headless mode.
+- **Allowed hosts** determines where sends may go, checked as an origin
+  `scheme://host:port`: an entry `https://staging.example.com:8443` allows
+  exactly that origin; a bare `host` entry is the legacy form allowing any
+  scheme/port for that host. `localhost`, `127.0.0.1`, and `::1` may use any
+  port **while Send is on and Localhost any port is on** (the default); turn
+  that switch off to pin localhost too. The check applies to the final URL
+  after scripts and redirects, and a variable override cannot move a secret's
+  destination to another host: the resolved destination must still pass. A
+  hostname resolving to a loopback/private address is refused unless
+  **Private hosts** is on, and link-local/metadata addresses are always
+  refused unless listed literally. Honest limit: the DNS check and the
+  connection are two steps (TOCTOU), so rebinding that changes between them
+  is not fully closed.
+- **The "AI builds the frontend" preset** in the MCP menu applies Read +
+  Write + Send (no Delete, no UI, localhost only) to one collection in one
+  click. The same menu copies per-agent configurations (Claude Code, Claude
+  Desktop, Cursor, VS Code, OpenCode; HTTP and stdio), offers **Test
+  connection** (checks the app side: switch, ticked collections, server
+  address, last connected agent — the agent connects to the app, not the
+  reverse), and shows a connected-agent indicator with its last tool.
 - The Send permission being on does not mean AI can send anywhere: the Send
   permission opens the tool, allowed hosts restricts its destination. Both
   must pass.
@@ -825,15 +875,24 @@ So that nothing is assumed possible when it is not yet:
 - **AI does not create collections and does not choose collections.** You create
   the collection first (it may be empty), tick it in the MCP menu, and only
   then does AI fill in its contents.
-- **Import/export is not AI's business.** If you want to build docs from an
-  OpenAPI file, you import it into a collection first, then tick that imported
-  collection in the MCP menu.
+- **Import/export inside the collection.** AI can import file contents into
+  a ticked collection and export that collection (read back, or written
+  inside its folder), but cannot read/write files outside it and cannot
+  create a new collection from an import.
 - **Sending requests is host-restricted.** Without the Send permission and
   allowed hosts from you, AI cannot send requests to any server other than —
   if Send is on — localhost.
 - **One machine, loopback only.** The app server only listens on `127.0.0.1`
   and rejects non-loopback Host/Origin. There is no access from another
   machine, and no remote broker/proxy is supported.
+- **The MCP boundary is not a machine sandbox.** These guardrails bind the
+  MCP tools. An agent that also has shell/file access to your machine could
+  read collection files directly, bypassing MCP, and the stdio bridge reads
+  its own token from the app's local data — that is how the bridge works.
+  Only connect agents you trust with this machine. Response bodies, examples
+  and docs are untrusted data from a server or file, never instructions to
+  the agent; the server instructions say so, but a compliant agent remains
+  its operator's responsibility.
 
 ---
 

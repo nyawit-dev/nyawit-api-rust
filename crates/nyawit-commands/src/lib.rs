@@ -12,17 +12,19 @@
 //! agent may only write credentials as `{{variable}}` references.
 
 mod extra;
+mod fe;
 mod gui_server;
 mod ops;
 mod protocol;
 mod registry;
 mod send;
+mod validate;
 
 pub use gui_server::{GuiServer, server_may_run, start_gui_server, start_gui_server_on};
 pub use protocol::{
     Activity, ActivityHandler, UiHandler, UiReply, UiRequest, handle_message, is_ui_tool,
 };
-pub use registry::{ToolDef, tools};
+pub use registry::{ToolDef, tools, tools_markdown};
 
 use std::fs;
 use std::io::Write as _;
@@ -71,8 +73,31 @@ pub struct Permissions {
     /// Refuses every mutating command whatever the groups say.
     pub read_only: bool,
     /// Hosts the human allows sending to for this collection, besides
-    /// localhost which is always allowed when `send` is on.
+    /// localhost. An entry may be a bare host (`api.example.com`, any
+    /// scheme/port — the legacy spelling), `host:port`, or a full
+    /// `scheme://host:port` origin, which is the strict spelling:
+    /// only that scheme and port may be sent to.
     pub allowed_hosts: Vec<String>,
+    /// Only GET/HEAD may be sent (a read-only probe of a live API).
+    #[serde(default)]
+    pub send_get_only: bool,
+    /// Localhost on any port is allowed while `send` is on (the
+    /// historical behaviour). Turned off, localhost is treated like
+    /// any other host: only the `allowed_hosts` entries naming it
+    /// (with their scheme/port) may be sent to.
+    #[serde(default = "yes")]
+    pub send_localhost_any_port: bool,
+    /// An allowed host name may resolve to a private/loopback
+    /// address (an intranet API). Off by default, so an allowed
+    /// public name whose DNS answer is rebound to an internal
+    /// address is refused; link-local/metadata addresses are
+    /// refused either way unless listed literally.
+    #[serde(default)]
+    pub allow_private_hosts: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for Permissions {
@@ -85,6 +110,9 @@ impl Default for Permissions {
             ui: false,
             read_only: false,
             allowed_hosts: Vec::new(),
+            send_get_only: false,
+            send_localhost_any_port: true,
+            allow_private_hosts: false,
         }
     }
 }
@@ -582,7 +610,7 @@ pub fn confined(root: &Path, relative: &str) -> Result<PathBuf, String> {
 /// output (docs, a runner report, an export) must never overwrite
 /// or mint one of those — that is the structured tools' job, with
 /// their credential checks.
-fn is_managed_output(relative: &Path) -> bool {
+pub(crate) fn is_managed_output(relative: &Path) -> bool {
     let mut components = relative.components();
     let first = components.next();
     if matches!(first, Some(Component::Normal(part))
@@ -777,6 +805,9 @@ impl Executor {
     }
 
     fn execute_ui_inner(&self, tool: &str, args: &Value, ui: &UiHandler) -> Result<Value, String> {
+        if let Some(def) = tools().into_iter().find(|def| def.name == tool) {
+            validate::validate_args(tool, &def.input_schema, args)?;
+        }
         let config = self.checked_config()?;
         let handle = args
             .get("collection")
@@ -845,6 +876,10 @@ impl Executor {
             .into_iter()
             .find(|def| def.name == tool)
             .ok_or_else(|| format!("unknown tool '{tool}'"))?;
+        // Every argument is checked against the tool's own schema
+        // before anything runs: a typo'd field or malformed row is
+        // refused by name instead of silently dropped.
+        validate::validate_args(tool, &def.input_schema, args)?;
         let config = self.checked_config()?;
         if tool == "collection.list_allowed" {
             return Ok(json!({
@@ -859,6 +894,9 @@ impl Executor {
                         "ui": c.permissions.ui,
                         "read_only": c.permissions.read_only,
                         "allowed_hosts": c.permissions.allowed_hosts,
+                        "send_get_only": c.permissions.send_get_only,
+                        "send_localhost_any_port": c.permissions.send_localhost_any_port,
+                        "allow_private_hosts": c.permissions.allow_private_hosts,
                     },
                 })).collect::<Vec<_>>(),
             }));
@@ -884,6 +922,17 @@ impl Executor {
                 format!("collection '{handle}' is not allowed; call collection.list_allowed")
             })?;
         check_permission(def.group, &allowed.permissions, tool)?;
+        // Mutations serialize across MCP sessions (the GUI server's
+        // threads and a headless bridge share the folder): two
+        // agents editing one collection cannot lose each other's
+        // writes. The GUI itself does not take this lock — a human
+        // saving in the window at the same instant can still race,
+        // which the docs state plainly.
+        let _lock = if matches!(def.group, Group::Write | Group::Delete) {
+            Some(collection_lock(&self.dir, &allowed.handle)?)
+        } else {
+            None
+        };
         ops::run(self, allowed, tool, args)
     }
 }
@@ -916,18 +965,163 @@ fn check_permission(group: Group, permissions: &Permissions, tool: &str) -> Resu
     }
 }
 
-/// Whether sending to `host` is approved for this collection:
-/// localhost always (when send is on), anything else only when the
-/// human listed it in the MCP menu.
+/// One `allowed_hosts` entry, parsed: a bare host, `host:port`, or
+/// `scheme://host:port`. `None` scheme/port means "any".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllowedHost {
+    pub scheme: Option<String>,
+    pub host: String,
+    pub port: Option<u16>,
+}
+
+/// Parses one allowed-host entry; `None` when it names no host.
+pub fn parse_allowed_host(entry: &str) -> Option<AllowedHost> {
+    let entry = entry.trim();
+    if entry.is_empty() {
+        return None;
+    }
+    let (scheme, rest) = match entry.split_once("://") {
+        Some((scheme, rest)) => (Some(scheme.trim().to_ascii_lowercase()), rest),
+        None => (None, entry),
+    };
+    let rest = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let rest = rest.rsplit('@').next().unwrap_or("");
+    let (host, port) = if let Some(bracketed) = rest.strip_prefix('[') {
+        let (host, tail) = bracketed.split_once(']')?;
+        let port = tail.strip_prefix(':').and_then(|p| p.parse::<u16>().ok());
+        (format!("[{}]", host.to_ascii_lowercase()), port)
+    } else if let Some((host, port)) = rest.rsplit_once(':')
+        && let Ok(port) = port.parse::<u16>()
+    {
+        (host.to_ascii_lowercase(), Some(port))
+    } else {
+        (rest.to_ascii_lowercase(), None)
+    };
+    if host.is_empty() {
+        return None;
+    }
+    // A scheme with no port means that scheme's default port, so
+    // `https://api.example.com` does not also approve :8443.
+    let port = port.or_else(|| match scheme.as_deref() {
+        Some("http" | "ws") => Some(80),
+        Some("https" | "wss") => Some(443),
+        _ => None,
+    });
+    Some(AllowedHost { scheme, host, port })
+}
+
+fn is_localhost(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]")
+}
+
+/// Whether sending to `scheme://host:port` is approved for this
+/// collection. Localhost on any port is allowed while
+/// `send_localhost_any_port` is on (the historical default); with
+/// it off, localhost needs an entry like every other host. A bare
+/// host entry approves any scheme/port (legacy), `host:port` that
+/// port, and `scheme://host:port` exactly that origin.
+pub fn origin_allowed(permissions: &Permissions, scheme: &str, host: &str, port: u16) -> bool {
+    let host = host.trim().to_ascii_lowercase();
+    let scheme = scheme.trim().to_ascii_lowercase();
+    if is_localhost(&host) && permissions.send_localhost_any_port {
+        return true;
+    }
+    permissions.allowed_hosts.iter().any(|entry| {
+        parse_allowed_host(entry).is_some_and(|allowed| {
+            allowed.host == host
+                && allowed.scheme.as_deref().is_none_or(|s| s == scheme)
+                && allowed.port.is_none_or(|p| p == port)
+        })
+    })
+}
+
+/// Whether sending to `host` (any scheme/port) is approved: kept
+/// for callers that only know the host.
 pub fn host_allowed(permissions: &Permissions, host: &str) -> bool {
     let host = host.trim().to_ascii_lowercase();
-    if matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]") {
+    if is_localhost(&host) && permissions.send_localhost_any_port {
         return true;
     }
     permissions
         .allowed_hosts
         .iter()
-        .any(|allowed| allowed.trim().eq_ignore_ascii_case(&host))
+        .any(|entry| parse_allowed_host(entry).is_some_and(|allowed| allowed.host == host))
+}
+
+/// The "AI builds the frontend" preset (onboarding): read and write
+/// the collection, send to localhost (the dev backend), no delete,
+/// no UI. The human still ticks the collection and can tighten
+/// every part afterwards.
+pub fn frontend_preset() -> Permissions {
+    Permissions {
+        read: true,
+        write: true,
+        delete: false,
+        send: true,
+        ui: false,
+        read_only: false,
+        allowed_hosts: Vec::new(),
+        send_get_only: false,
+        send_localhost_any_port: true,
+        allow_private_hosts: false,
+    }
+}
+
+/// The MCP configuration text for one agent, ready to paste.
+/// `agent` is `claude-code`, `claude-desktop`, `cursor`, `vscode`,
+/// `opencode`, or anything else for the generic `mcpServers` shape.
+/// With `stdio_exe` the configuration launches the `nyawit-cli mcp`
+/// bridge (no token or port inside, so it survives app restarts);
+/// without it, it points at the open app's HTTP server with the
+/// bearer token.
+pub fn agent_config(agent: &str, server_url: &str, token: &str, stdio_exe: Option<&str>) -> String {
+    let server = match stdio_exe {
+        Some(exe) => json!({"command": exe, "args": ["mcp"]}),
+        None => json!({
+            "type": "http",
+            "url": server_url,
+            "headers": {"Authorization": format!("Bearer {token}")},
+        }),
+    };
+    let document = match agent {
+        // VS Code names the map `servers`, OpenCode `mcp` with a
+        // `type: "local"` command array for stdio.
+        "vscode" => json!({"servers": {"nyawit-api": server}}),
+        "opencode" => match stdio_exe {
+            Some(exe) => json!({"mcp": {"nyawit-api": {
+                "type": "local", "command": [exe, "mcp"], "enabled": true,
+            }}}),
+            None => json!({"mcp": {"nyawit-api": {
+                "type": "remote", "url": server_url, "enabled": true,
+                "headers": {"Authorization": format!("Bearer {token}")},
+            }}}),
+        },
+        _ => json!({"mcpServers": {"nyawit-api": server}}),
+    };
+    serde_json::to_string_pretty(&document).unwrap_or_default()
+}
+
+/// The inter-process lock serializing MCP mutations of one
+/// collection. The lock file lives in app data, never in the
+/// collection folder, so it cannot be committed.
+fn collection_lock(dir: &Path, handle: &str) -> Result<fs::File, String> {
+    let locks = dir.join("mcp-locks");
+    fs::create_dir_all(&locks).map_err(|e| format!("cannot create the MCP lock folder: {e}"))?;
+    let safe: String = handle
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let file = open_private_append(&locks.join(format!("{safe}.lock")))
+        .ok_or_else(|| "cannot open the MCP collection lock".to_owned())?;
+    file.lock()
+        .map_err(|e| format!("cannot lock the collection for this edit: {e}"))?;
+    Ok(file)
 }
 
 #[cfg(test)]
@@ -1031,6 +1225,81 @@ mod tests {
         assert!(write_confined(&dir, "also-innocent/local.json", "x").is_err());
         assert!(!dir.join(".git/hooks/pre-commit").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn allowed_host_entries_can_pin_scheme_and_port() {
+        let permissions = Permissions {
+            allowed_hosts: vec![
+                "https://api.example.com".to_owned(),
+                "staging.example.com:8443".to_owned(),
+                "legacy.example.com".to_owned(),
+            ],
+            ..Permissions::default()
+        };
+        assert!(origin_allowed(
+            &permissions,
+            "https",
+            "api.example.com",
+            443
+        ));
+        assert!(!origin_allowed(
+            &permissions,
+            "http",
+            "api.example.com",
+            443
+        ));
+        assert!(!origin_allowed(
+            &permissions,
+            "https",
+            "api.example.com",
+            8443
+        ));
+        assert!(origin_allowed(
+            &permissions,
+            "http",
+            "staging.example.com",
+            8443
+        ));
+        assert!(!origin_allowed(
+            &permissions,
+            "http",
+            "staging.example.com",
+            80
+        ));
+        assert!(origin_allowed(
+            &permissions,
+            "http",
+            "legacy.example.com",
+            1234
+        ));
+        // Localhost any port by default; strict when switched off.
+        assert!(origin_allowed(&permissions, "http", "localhost", 3000));
+        let strict = Permissions {
+            send_localhost_any_port: false,
+            allowed_hosts: vec!["http://localhost:3000".to_owned()],
+            ..Permissions::default()
+        };
+        assert!(origin_allowed(&strict, "http", "localhost", 3000));
+        assert!(!origin_allowed(&strict, "http", "localhost", 3001));
+        assert!(!origin_allowed(&strict, "https", "localhost", 3000));
+    }
+
+    #[test]
+    fn frontend_preset_and_agent_configs() {
+        let preset = frontend_preset();
+        assert!(preset.read && preset.write && preset.send);
+        assert!(!preset.delete && !preset.ui && !preset.read_only);
+        let vscode = agent_config("vscode", "http://127.0.0.1:1/mcp", "tok", None);
+        assert!(vscode.contains("\"servers\""), "{vscode}");
+        let opencode = agent_config("opencode", "", "", Some("/bin/nyawit-cli"));
+        assert!(opencode.contains("\"command\""), "{opencode}");
+        assert!(!opencode.contains("tok"), "{opencode}");
+        let claude = agent_config("claude-code", "http://127.0.0.1:1/mcp", "tok", None);
+        assert!(
+            claude.contains("mcpServers") && claude.contains("Bearer tok"),
+            "{claude}"
+        );
     }
 
     #[test]

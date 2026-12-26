@@ -2168,6 +2168,14 @@ pub enum SettingsMsg {
     McpCopyConfig,
     /// Copy the stdio MCP configuration (`nyawit-cli mcp` bridge).
     McpCopyStdioConfig,
+    /// Copy the configuration in one agent's own shape
+    /// (agent name, stdio bridge instead of HTTP).
+    McpCopyAgentConfig(String, bool),
+    /// Apply the "AI builds the frontend" preset to a collection
+    /// (by handle): read + write + send, localhost only.
+    McpFrontendPreset(String),
+    /// Check the MCP setup end to end and report in the status line.
+    McpTestConnection,
     /// What `nyawit-cli mcp` does while the app is closed.
     McpWhenClosedChanged(String),
     /// Issue a fresh token; the old one stops working at once.
@@ -2202,6 +2210,12 @@ pub enum McpPermission {
     Send,
     Ui,
     ReadOnly,
+    /// Sends are GET/HEAD only.
+    GetOnly,
+    /// Localhost sends may use any port (off: pin it in allowed hosts).
+    LocalhostAnyPort,
+    /// Hostnames may resolve to private/loopback addresses.
+    PrivateHosts,
 }
 
 /// The individual TLS/connection settings, for `SettingsMsg::TlsOptionToggled`.

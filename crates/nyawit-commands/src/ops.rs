@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use nyawit_core::domain::collection::{
-    Assertion, ExampleRequest, ExampleResponse, RequestExample, SavedRequest,
+    Assertion, AuthDefaults, CollectionDefaults, ExampleRequest, ExampleResponse, RequestExample,
+    SavedRequest,
 };
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::group::{Group, ImportedCollection, ImportedGroup};
@@ -381,6 +382,47 @@ fn request_json(request: &SavedRequest, path: &str) -> Value {
         "basic_pass": clean.basic_pass,
         "api_key_name": clean.api_key_name,
         "api_key_value": clean.api_key_value,
+        "cookie_string": clean.cookie_string,
+        "oauth_grant": clean.oauth_grant,
+        "oauth_token_url": clean.oauth_token_url,
+        "oauth_auth_url": clean.oauth_auth_url,
+        "oauth_device_url": clean.oauth_device_url,
+        "oauth_revoke_url": clean.oauth_revoke_url,
+        "oauth_client_id": clean.oauth_client_id,
+        "oauth_client_secret": clean.oauth_client_secret,
+        "oauth_scopes": clean.oauth_scopes,
+        "oauth_access_token": clean.oauth_access_token,
+        "oauth_refresh_token": clean.oauth_refresh_token,
+        "oauth_username": clean.oauth_username,
+        "oauth_password": clean.oauth_password,
+        "oauth_credentials_placement": clean.oauth_credentials_placement,
+        "digest_user": clean.digest_user,
+        "digest_pass": clean.digest_pass,
+        "jwt_secret": clean.jwt_secret,
+        "jwt_subject": clean.jwt_subject,
+        "jwt_algo": clean.jwt_algo,
+        "aws_access_key_id": clean.aws_access_key_id,
+        "aws_secret_access_key": clean.aws_secret_access_key,
+        "aws_session_token": clean.aws_session_token,
+        "aws_service": clean.aws_service,
+        "aws_region": clean.aws_region,
+        "aws_profile_name": clean.aws_profile_name,
+        "oauth1_consumer_key": clean.oauth1_consumer_key,
+        "oauth1_consumer_secret": clean.oauth1_consumer_secret,
+        "oauth1_access_token": clean.oauth1_access_token,
+        "oauth1_access_token_secret": clean.oauth1_access_token_secret,
+        "oauth1_callback_url": clean.oauth1_callback_url,
+        "oauth1_signature_method": clean.oauth1_signature_method,
+        "oauth1_realm": clean.oauth1_realm,
+        "oauth1_placement": clean.oauth1_placement,
+        "ntlm_user": clean.ntlm_user,
+        "ntlm_pass": clean.ntlm_pass,
+        "ntlm_domain": clean.ntlm_domain,
+        "timeout_ms": clean.timeout_ms,
+        "verify_tls": clean.network.verify_tls,
+        "proxy": clean.network.proxy.as_deref().map(mask_secret_text),
+        "follow_redirects": clean.network.follow_redirects,
+        "max_redirects": clean.network.max_redirects,
         "pre_request_script": mask_secret_text(&clean.pre_request_script),
         "test_script": mask_secret_text(&clean.test_script),
         "assertions": clean.assertions.iter().map(|a| json!({
@@ -550,30 +592,110 @@ pub(crate) fn apply_request_fields(request: &mut SavedRequest, args: &Value) -> 
             "none" => AuthType::None,
             "basic" => AuthType::Basic,
             "bearer" => AuthType::Bearer,
-            "api_key" => AuthType::ApiKey,
+            "api_key" | "apikey" => AuthType::ApiKey,
             "cookie" => AuthType::Cookie,
+            "oauth2" => AuthType::OAuth2,
+            "digest" => AuthType::Digest,
+            "jwt" | "jwt-user" => AuthType::JwtUser,
+            "aws_v4" | "awsv4" => AuthType::AwsV4,
+            "oauth1" => AuthType::OAuth1,
+            "ntlm" => AuthType::Ntlm,
             other => {
                 return Err(format!(
-                    "auth_type '{other}' is not writable by an agent; use none/basic/bearer/api_key/cookie with {{{{variables}}}}"
+                    "unknown auth_type '{other}'; use none/basic/bearer/api_key/cookie/oauth2/digest/jwt/aws_v4/oauth1/ntlm with {{{{variables}}}} for credentials"
                 ));
             }
         };
     }
+    // Credential slots: a {{variable}} reference or nothing, for
+    // every auth scheme the app can send — never a literal secret.
     for (key, slot) in [
         ("bearer_token", &mut request.bearer_token),
         ("basic_pass", &mut request.basic_pass),
         ("api_key_value", &mut request.api_key_value),
+        ("cookie_string", &mut request.cookie_string),
+        ("oauth_client_secret", &mut request.oauth_client_secret),
+        ("oauth_access_token", &mut request.oauth_access_token),
+        ("oauth_refresh_token", &mut request.oauth_refresh_token),
+        ("oauth_password", &mut request.oauth_password),
+        ("digest_pass", &mut request.digest_pass),
+        ("jwt_secret", &mut request.jwt_secret),
+        ("aws_secret_access_key", &mut request.aws_secret_access_key),
+        ("aws_session_token", &mut request.aws_session_token),
+        (
+            "oauth1_consumer_secret",
+            &mut request.oauth1_consumer_secret,
+        ),
+        ("oauth1_access_token", &mut request.oauth1_access_token),
+        (
+            "oauth1_access_token_secret",
+            &mut request.oauth1_access_token_secret,
+        ),
+        ("ntlm_pass", &mut request.ntlm_pass),
     ] {
         if let Some(value) = s(args, key) {
             check_credential(key, value)?;
             slot.clone_from(&value.to_owned());
         }
     }
-    if let Some(user) = s(args, "basic_user") {
-        request.basic_user.clone_from(&user.to_owned());
+    // Plain (non-credential) auth fields.
+    for (key, slot) in [
+        ("basic_user", &mut request.basic_user),
+        ("api_key_name", &mut request.api_key_name),
+        ("oauth_grant", &mut request.oauth_grant),
+        ("oauth_token_url", &mut request.oauth_token_url),
+        ("oauth_auth_url", &mut request.oauth_auth_url),
+        ("oauth_device_url", &mut request.oauth_device_url),
+        ("oauth_revoke_url", &mut request.oauth_revoke_url),
+        ("oauth_client_id", &mut request.oauth_client_id),
+        ("oauth_scopes", &mut request.oauth_scopes),
+        ("oauth_username", &mut request.oauth_username),
+        (
+            "oauth_credentials_placement",
+            &mut request.oauth_credentials_placement,
+        ),
+        ("digest_user", &mut request.digest_user),
+        ("jwt_subject", &mut request.jwt_subject),
+        ("jwt_algo", &mut request.jwt_algo),
+        ("aws_access_key_id", &mut request.aws_access_key_id),
+        ("aws_service", &mut request.aws_service),
+        ("aws_region", &mut request.aws_region),
+        ("aws_profile_name", &mut request.aws_profile_name),
+        ("oauth1_consumer_key", &mut request.oauth1_consumer_key),
+        ("oauth1_callback_url", &mut request.oauth1_callback_url),
+        (
+            "oauth1_signature_method",
+            &mut request.oauth1_signature_method,
+        ),
+        ("oauth1_realm", &mut request.oauth1_realm),
+        ("oauth1_placement", &mut request.oauth1_placement),
+        ("ntlm_user", &mut request.ntlm_user),
+        ("ntlm_domain", &mut request.ntlm_domain),
+    ] {
+        if let Some(value) = s(args, key) {
+            slot.clone_from(&value.to_owned());
+        }
     }
-    if let Some(name) = s(args, "api_key_name") {
-        request.api_key_name.clone_from(&name.to_owned());
+    if let Some(timeout) = args.get("timeout_ms").and_then(Value::as_u64) {
+        request.timeout_ms = (timeout > 0).then_some(timeout);
+    }
+    if let Some(verify) = args.get("verify_tls").and_then(Value::as_bool) {
+        request.network.verify_tls = Some(verify);
+    }
+    if let Some(proxy) = s(args, "proxy") {
+        // A proxy URL can carry a password; only a variable may.
+        if proxy.contains('@') && !proxy.contains("{{") {
+            return Err(
+                "'proxy' carries credentials; write it as a {{variable}} reference".to_owned(),
+            );
+        }
+        request.network.proxy = (!proxy.is_empty()).then(|| proxy.to_owned());
+    }
+    if let Some(follow) = args.get("follow_redirects").and_then(Value::as_bool) {
+        request.network.follow_redirects = follow;
+    }
+    if let Some(max) = args.get("max_redirects").and_then(Value::as_u64) {
+        request.network.max_redirects = u32::try_from(max).unwrap_or(u32::MAX);
     }
     if let Some(location) = s(args, "api_key_location") {
         request.api_key_location = match location {
@@ -654,6 +776,311 @@ fn reid(group: &mut ImportedGroup) {
     }
 }
 
+/// The deep collection check behind `collection.validate`: every
+/// issue an agent building a frontend (or the human reviewing one)
+/// would trip over, with severity and path. `valid` means no
+/// errors; warnings (no example to type from, a literal credential
+/// the user typed) do not block.
+pub(crate) fn validate_collection(loaded: &Loaded) -> Value {
+    let imported = &loaded.imported;
+    let mut defined: BTreeSet<String> = imported.collection.variables.keys().cloned().collect();
+    defined.extend(imported.collection.defaults.variables.keys().cloned());
+    defined.extend(
+        imported
+            .collection
+            .defaults
+            .secret_variables
+            .keys()
+            .cloned(),
+    );
+    for env in &loaded.environments {
+        defined.extend(env.variables.keys().cloned());
+        defined.extend(env.var_meta.keys().cloned());
+    }
+    let mut issues: Vec<Value> = Vec::new();
+    let mut issue = |severity: &str, path: &str, message: String| {
+        issues.push(json!({"severity": severity, "path": path, "message": message}));
+    };
+    let mut seen_paths: BTreeSet<String> = BTreeSet::new();
+    let mut unresolved: BTreeSet<String> = BTreeSet::new();
+    for (path, request) in all_paths(imported) {
+        if !seen_paths.insert(path.to_lowercase()) {
+            issue(
+                "error",
+                &path,
+                "another request has this path (case-insensitively); paths must be unique"
+                    .to_owned(),
+            );
+        }
+        if request.url.trim().is_empty() {
+            issue("error", &path, "the URL is empty".to_owned());
+        }
+        // Variables used anywhere a value can carry one.
+        let mut texts: Vec<String> = vec![
+            request.url.clone(),
+            request.body.clone(),
+            request.graphql_variables.clone(),
+            request.bearer_token.clone(),
+            request.basic_pass.clone(),
+            request.api_key_value.clone(),
+            request.oauth_client_secret.clone(),
+            request.oauth_access_token.clone(),
+        ];
+        texts.extend(request.headers.iter().map(|h| h.value.clone()));
+        texts.extend(request.params.iter().map(|p| p.value.clone()));
+        texts.extend(request.form_data_fields.iter().map(|f| f.value.clone()));
+        let defaults = defaults_for_path(imported, &path);
+        let mut local_defined = defined.clone();
+        local_defined.extend(defaults.variables.keys().cloned());
+        local_defined.extend(defaults.secret_variables.keys().cloned());
+        for text in &texts {
+            for name in variable_names(text) {
+                if !local_defined.contains(&name) && !name.starts_with('$') {
+                    unresolved.insert(name.clone());
+                    issue(
+                        "warning",
+                        &path,
+                        format!(
+                            "{{{{{name}}}}} is not defined by any collection variable, defaults or collection environment"
+                        ),
+                    );
+                }
+            }
+        }
+        if matches!(request.body_type, BodyType::Raw(RawBodyType::Json))
+            && !request.body.trim().is_empty()
+            && !request.body.contains("{{")
+            && serde_json::from_str::<Value>(&request.body).is_err()
+        {
+            issue("error", &path, "the JSON body does not parse".to_owned());
+        }
+        if request.body_type == BodyType::GraphQL
+            && !request.graphql_variables.trim().is_empty()
+            && !request.graphql_variables.contains("{{")
+            && serde_json::from_str::<Value>(&request.graphql_variables).is_err()
+        {
+            issue(
+                "error",
+                &path,
+                "the GraphQL variables do not parse as JSON".to_owned(),
+            );
+        }
+        // A literal credential in the file: the user may have typed
+        // it, but it will be committed with the collection.
+        let mut clean = request.clone();
+        strip_secrets(&mut clean);
+        if clean.bearer_token != request.bearer_token
+            || clean.basic_pass != request.basic_pass
+            || clean.api_key_value != request.api_key_value
+            || clean.oauth_client_secret != request.oauth_client_secret
+            || clean.oauth_access_token != request.oauth_access_token
+        {
+            issue(
+                "warning",
+                &path,
+                "a literal credential is stored in this request; move it to a secret environment variable and reference {{variable}}".to_owned(),
+            );
+        }
+        let mut example_names: BTreeSet<&str> = BTreeSet::new();
+        for example in &request.examples {
+            if !example_names.insert(example.name.as_str()) {
+                issue(
+                    "error",
+                    &path,
+                    format!("two examples are named '{}'", example.name),
+                );
+            }
+            if !(100..=599).contains(&example.response.status) {
+                issue(
+                    "warning",
+                    &path,
+                    format!(
+                        "example '{}' has status {}, not an HTTP status",
+                        example.name, example.response.status
+                    ),
+                );
+            }
+        }
+        if request.examples.is_empty() {
+            issue(
+                "warning",
+                &path,
+                "no saved example: a frontend cannot be typed from this request until one is sent and saved (example.from_last_response) or written".to_owned(),
+            );
+        }
+    }
+    let errors = issues.iter().filter(|i| i["severity"] == "error").count();
+    json!({
+        "valid": errors == 0,
+        "requests": imported.all_requests().len(),
+        "errors": errors,
+        "warnings": issues.len() - errors,
+        "issues": issues,
+        "unresolved_variables": unresolved.into_iter().collect::<Vec<_>>(),
+    })
+}
+
+/// The defaults at `chain` (collection root when empty), as the
+/// agent may see them: credential values masked unless they are
+/// `{{variable}}` references, secret variables named only.
+pub(crate) fn defaults_json(defaults: &CollectionDefaults, path: &str) -> Value {
+    let masked = |value: &str| {
+        if value.is_empty() || value.starts_with("{{") {
+            value.to_owned()
+        } else {
+            "••••••".to_owned()
+        }
+    };
+    let mut probe = SavedRequest::new_in(String::new(), String::new());
+    defaults.auth.apply_to(&mut probe);
+    json!({
+        "path": path,
+        "headers": defaults.headers.iter().map(|h| json!({
+            "key": h.key,
+            "value": if is_credential_name(&h.key) { masked(&h.value) } else { h.value.clone() },
+            "enabled": h.enabled,
+        })).collect::<Vec<_>>(),
+        "variables": defaults.variables.iter().map(|(name, value)| json!({
+            "name": name,
+            "value": if is_credential_name(name) { masked(value) } else { value.clone() },
+            "description": defaults.variable_descriptions.get(name),
+            "enabled": !defaults.disabled_variables.contains(name),
+        })).collect::<Vec<_>>(),
+        "secret_variables": defaults.secret_variables.keys().collect::<Vec<_>>(),
+        "auth_type": probe.auth_type.as_str(),
+        "auth": {
+            "bearer_token": masked(&probe.bearer_token),
+            "basic_user": probe.basic_user,
+            "api_key_name": probe.api_key_name,
+            "api_key_value": masked(&probe.api_key_value),
+            "oauth_grant": probe.oauth_grant,
+            "oauth_token_url": probe.oauth_token_url,
+            "oauth_auth_url": probe.oauth_auth_url,
+            "oauth_client_id": probe.oauth_client_id,
+            "oauth_scopes": probe.oauth_scopes,
+            "digest_user": probe.digest_user,
+            "jwt_subject": probe.jwt_subject,
+            "jwt_algo": probe.jwt_algo,
+            "aws_service": probe.aws_service,
+            "aws_region": probe.aws_region,
+        },
+        "pre_request_script": mask_secret_text(&defaults.pre_request_script),
+        "test_script": mask_secret_text(&defaults.test_script),
+        "assertions": defaults.assertions.iter().map(|a| json!({
+            "expression": a.expression, "operator": a.operator,
+            "value": a.value, "enabled": a.enabled,
+        })).collect::<Vec<_>>(),
+        "preset_method": defaults.preset_method,
+        "preset_url": defaults.preset_url,
+        "preset_body_type": defaults.preset_body_type,
+        "proxy_mode": defaults.proxy_mode,
+        "proxy_url": mask_secret_text(&defaults.proxy_url),
+        "proxy_no_proxy": defaults.proxy_no_proxy,
+        "client_cert_path": defaults.client_cert_path,
+        "client_key_path": defaults.client_key_path,
+        "ca_cert_path": defaults.ca_cert_path,
+    })
+}
+
+/// Applies the `defaults.set` fields present in `args`.
+pub(crate) fn apply_defaults(
+    defaults: &mut CollectionDefaults,
+    args: &Value,
+) -> Result<(), String> {
+    if let Some(headers) = parse_kv(args, "headers") {
+        for header in &headers {
+            if is_credential_name(&header.key) {
+                check_credential(&header.key, &header.value)?;
+            }
+        }
+        defaults.headers = headers;
+    }
+    if let Some(vars) = args.get("variables").and_then(Value::as_object) {
+        for (name, value) in vars {
+            let value = value.as_str().unwrap_or_default();
+            if is_credential_name(name) {
+                check_credential(name, value)?;
+            }
+            defaults.variables.insert(name.clone(), value.to_owned());
+            defaults.secret_variables.remove(name);
+            defaults.disabled_variables.remove(name);
+        }
+    }
+    if let Some(auth) = args.get("auth") {
+        if !auth.is_object() {
+            return Err("'auth' must be an object of auth fields".to_owned());
+        }
+        // Through a probe request, so every credential check
+        // request.create applies applies here too.
+        let mut probe = SavedRequest::new_in(String::new(), String::new());
+        defaults.auth.apply_to(&mut probe);
+        apply_request_fields(&mut probe, auth)?;
+        defaults.auth = AuthDefaults::from_request(&probe);
+    }
+    if let Some(script) = s(args, "pre_request_script") {
+        defaults.pre_request_script.clone_from(&script.to_owned());
+    }
+    if let Some(script) = s(args, "test_script") {
+        defaults.test_script.clone_from(&script.to_owned());
+    }
+    if let Some(assertions) = args.get("assertions").and_then(Value::as_array) {
+        defaults.assertions = assertions
+            .iter()
+            .filter_map(|item| {
+                Some(Assertion {
+                    expression: item.get("expression")?.as_str()?.to_owned(),
+                    operator: item.get("operator")?.as_str()?.to_owned(),
+                    value: item
+                        .get("value")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    enabled: item.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+                })
+            })
+            .collect();
+    }
+    for (key, slot) in [
+        ("preset_method", &mut defaults.preset_method),
+        ("preset_url", &mut defaults.preset_url),
+        ("preset_body_type", &mut defaults.preset_body_type),
+        ("proxy_mode", &mut defaults.proxy_mode),
+        ("proxy_url", &mut defaults.proxy_url),
+        ("proxy_no_proxy", &mut defaults.proxy_no_proxy),
+        ("client_cert_path", &mut defaults.client_cert_path),
+        ("client_key_path", &mut defaults.client_key_path),
+        ("ca_cert_path", &mut defaults.ca_cert_path),
+    ] {
+        if let Some(value) = s(args, key) {
+            if key == "proxy_url" && value.contains('@') && !value.contains("{{") {
+                return Err(
+                    "'proxy_url' carries credentials; write it as a {{variable}} reference"
+                        .to_owned(),
+                );
+            }
+            slot.clone_from(&value.to_owned());
+        }
+    }
+    defaults.normalize();
+    Ok(())
+}
+
+/// The defaults in force for the request at `path`: collection,
+/// then ancestor folders root-first — the same merge the GUI
+/// runner applies (`requests_with_defaults`), found by path.
+pub(crate) fn defaults_for_path(imported: &ImportedCollection, path: &str) -> CollectionDefaults {
+    let (chain, _) = split_path(path).unwrap_or_default();
+    let mut defaults = imported.collection.defaults.clone();
+    let mut prefix: Vec<String> = Vec::new();
+    for segment in &chain {
+        prefix.push(segment.clone());
+        if let Some(group) = find_group(&imported.groups, &prefix) {
+            defaults = group.defaults.merged_over(&defaults);
+        }
+    }
+    defaults
+}
+
 #[allow(clippy::too_many_lines)]
 pub(crate) fn run(
     executor: &Executor,
@@ -662,14 +1089,22 @@ pub(crate) fn run(
     args: &Value,
 ) -> Result<Value, String> {
     match tool {
-        "request.send" | "runner.run" | "runner.report" => {
+        "request.send"
+        | "runner.run"
+        | "runner.report"
+        | "request.probe"
+        | "protocol.probe"
+        | "request.debug_script" => {
             return send::run(executor, allowed, tool, args);
         }
         "collection.search"
         | "request.codegen"
         | "collection.export"
         | "collection.import"
-        | "request.bulk_update" => {
+        | "request.bulk_update"
+        | "collection.schema"
+        | "collection.codegen_typescript"
+        | "collection.bulk_apply" => {
             return crate::extra::run(executor, allowed, tool, args);
         }
         _ => {}
@@ -728,44 +1163,7 @@ pub(crate) fn run(
             save(&loaded)?;
             Ok(json!({"updated": true}))
         }
-        "collection.validate" => {
-            let mut defined: BTreeSet<String> =
-                imported.collection.variables.keys().cloned().collect();
-            for env in &loaded.environments {
-                defined.extend(env.variables.keys().cloned());
-                defined.extend(env.var_meta.keys().cloned());
-            }
-            let mut unresolved: BTreeSet<String> = BTreeSet::new();
-            for (_, request) in all_paths(imported) {
-                let text = format!(
-                    "{} {} {} {}",
-                    request.url,
-                    request.body,
-                    request
-                        .headers
-                        .iter()
-                        .map(|h| h.value.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                    request
-                        .params
-                        .iter()
-                        .map(|p| p.value.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                );
-                for name in variable_names(&text) {
-                    if !defined.contains(&name) && !name.starts_with('$') {
-                        unresolved.insert(name);
-                    }
-                }
-            }
-            Ok(json!({
-                "valid": true,
-                "requests": imported.all_requests().len(),
-                "unresolved_variables": unresolved.into_iter().collect::<Vec<_>>(),
-            }))
-        }
+        "collection.validate" => Ok(validate_collection(&loaded)),
         "folder.create" => {
             let parent = chain_of(s(args, "parent").unwrap_or_default())?;
             let name = req_s(args, "name")?;
@@ -1253,8 +1651,26 @@ pub(crate) fn run(
             Ok(json!({"name": name, "created": true}))
         }
         "docs.generate" => {
-            let output = req_s(args, "output")?;
-            confined(&loaded.root, output)?;
+            let output = s(args, "output");
+            let return_content = args
+                .get("return_content")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if output.is_none() && !return_content {
+                return Err(
+                    "give 'output' (a path inside the collection), 'return_content': true, or both"
+                        .to_owned(),
+                );
+            }
+            if output.is_some() && !(allowed.permissions.write && !allowed.permissions.read_only) {
+                return Err(
+                    "writing docs into the collection needs the write permission; use return_content to read them instead"
+                        .to_owned(),
+                );
+            }
+            if let Some(output) = output {
+                confined(&loaded.root, output)?;
+            }
             let environments: Vec<AppEnvironment> = match s(args, "environment") {
                 Some(name) => loaded
                     .environments
@@ -1264,12 +1680,92 @@ pub(crate) fn run(
                     .collect(),
                 None => Vec::new(),
             };
+            if let Some(name) = s(args, "environment")
+                && environments.is_empty()
+            {
+                return Err(format!("no collection environment named '{name}'"));
+            }
             let page = nyawit_formats::docs::generate(
                 std::slice::from_ref(&loaded.imported),
                 &environments,
             );
-            write_confined(&loaded.root, output, &page)?;
-            Ok(json!({"output": output, "written": true}))
+            let mut result = json!({"bytes": page.len()});
+            if let Some(output) = output {
+                write_confined(&loaded.root, output, &page)?;
+                result["output"] = json!(output);
+                result["written"] = json!(true);
+            }
+            if return_content {
+                let cap = crate::fe::return_cap(args);
+                let (content, truncated) = crate::fe::truncate_bytes(&page, cap);
+                result["content"] = json!(content);
+                result["content_truncated"] = json!(truncated);
+            }
+            Ok(result)
+        }
+        "collection.read_output" => {
+            let path = req_s(args, "path")?;
+            // Same confinement as writes: no .git, no managed
+            // collection files, no symlink escape.
+            let target = confined(&loaded.root, path)?;
+            if crate::is_managed_output(std::path::Path::new(path)) {
+                return Err(format!(
+                    "'{path}' is part of the collection itself; use the structured tools to read it"
+                ));
+            }
+            let bytes = std::fs::read(&target)
+                .map_err(|e| format!("cannot read '{path}' inside the collection: {e}"))?;
+            let text = String::from_utf8(bytes)
+                .map_err(|_| format!("'{path}' is not UTF-8 text and cannot be returned"))?;
+            let offset = args
+                .get("offset")
+                .and_then(Value::as_u64)
+                .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX))
+                .min(text.len());
+            let mut start = offset;
+            while start < text.len() && !text.is_char_boundary(start) {
+                start += 1;
+            }
+            let cap = crate::fe::return_cap(args);
+            let (content, truncated) = crate::fe::truncate_bytes(&text[start..], cap);
+            Ok(json!({
+                "path": path,
+                "bytes": text.len(),
+                "offset": start,
+                "content": content,
+                "truncated": truncated,
+                "next_offset": if truncated { json!(start + content.len()) } else { Value::Null },
+            }))
+        }
+        "defaults.get" => {
+            let chain = chain_of(s(args, "path").unwrap_or_default())?;
+            if chain.is_empty() {
+                Ok(defaults_json(&imported.collection.defaults, ""))
+            } else {
+                let group = find_group(&imported.groups, &chain)
+                    .ok_or_else(|| format!("no folder at '{}'", chain.join("/")))?;
+                Ok(defaults_json(&group.defaults, &chain.join("/")))
+            }
+        }
+        "defaults.set" => {
+            let chain = chain_of(s(args, "path").unwrap_or_default())?;
+            if chain.is_empty() {
+                apply_defaults(&mut imported.collection.defaults, args)?;
+            } else {
+                ensure_folder(imported, &chain);
+                let group = find_group_mut(&mut imported.groups, &chain)
+                    .ok_or_else(|| format!("no folder at '{}'", chain.join("/")))?;
+                apply_defaults(&mut group.defaults, args)?;
+            }
+            save(&loaded)?;
+            let defaults = if chain.is_empty() {
+                &loaded.imported.collection.defaults
+            } else {
+                &find_group(&loaded.imported.groups, &chain)
+                    .ok_or_else(|| "folder vanished".to_owned())?
+                    .defaults
+            };
+            Ok(defaults_json(defaults, &chain.join("/")))
         }
         other => Err(format!("unknown tool '{other}'")),
     }

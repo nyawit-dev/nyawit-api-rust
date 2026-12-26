@@ -2,8 +2,10 @@
 
 Nyawit API menyediakan *MCP server* (Model Context Protocol) supaya AI agent
 seperti Claude Code, Claude Desktop, OpenCode, Cursor, atau VS Code bisa
-membantu menulis API docs di dalam collection Anda: folder, request, contoh
-response (*example*), dokumentasi Markdown, tests, dan environment collection.
+membantu membangun backend dan frontend-nya bersama Anda: folder, request,
+contoh response (*example*), dokumentasi Markdown, tests, environment
+collection, skema API terinferensi, dan klien TypeScript bertipe dari
+collection yang sama.
 
 Prinsipnya satu kalimat: **AI hanya boleh bekerja di collection yang Anda
 centang di menu MCP, dengan izin yang Anda tetapkan untuk collection itu.**
@@ -355,144 +357,179 @@ kosong atau tool ditolak, lihat [bagian 8](#8-pemecahan-masalah).
 
 ## 4. Daftar tool
 
-Registry berisi **44 tool** (42 tool collection + 2 tool jendela terbuka). Nama tool berbahasa Inggris (standar yang
-diharapkan agent MCP); deskripsinya di bawah ini dalam Bahasa Indonesia.
-Kolom **Izin** adalah kelompok izin per collection yang dibutuhkan tool itu
-(lihat [bagian 5](#5-izin-per-collection)): **Baca**, **Tulis**, **Hapus**,
-**Kirim**, atau **UI**. Tool Tulis dan Hapus juga ditolak bila collection dalam mode
-*read-only*.
+Registry berisi **53 tool**. Tabel ini di-generate dari registry yang sama
+yang dijalankan server (`tools_markdown()` di `crates/nyawit-commands`), jadi
+daftarnya tidak bisa basi terhadap kode; judul tool berbahasa Inggris seperti
+yang dilihat agent. Kolom **Permission** adalah kelompok izin per collection
+yang dibutuhkan tool itu (lihat [bagian 5](#5-izin-per-collection)): **Read**,
+**Write**, **Delete**, **Send**, atau **UI**. Tool Write dan Delete juga
+ditolak bila collection dalam mode *read-only*. Argumen tool divalidasi server
+terhadap skema registry-nya: field salah ketik ditolak dengan saran nama yang
+benar, bukan diabaikan diam-diam.
 
 Hampir semua tool menerima parameter `collection` berisi *handle* dari
 `collection.list_allowed`, dan path item relatif di dalam collection itu
 (folder digabung dengan `/`, misalnya `auth/Login`; string kosong adalah root
-collection bila yang diminta folder). Dua tool pertama tidak butuh collection:
+collection bila yang diminta folder). Dua tool tidak butuh collection:
 `collection.list_allowed` dan `app.version` — keduanya tetap butuh token yang
 valid dan MCP yang menyala.
 
-### 4.1 Collection dan folder
-
-| Tool | Guna | Izin |
+| Tool | What it does | Permission |
 |---|---|---|
-| `collection.list_allowed` | Collection yang Anda centang di menu MCP, beserta izin AI per collection. Mulai dari sini; collection yang tidak terdaftar tidak ada bagi AI. | — |
-| `app.version` | Nama dan versi Nyawit API. | — |
-| `collection.info` | Nama, docs, tags, jumlah folder/request, dan environment collection dari satu collection tercentang. | Baca |
-| `collection.tree` | Pohon folder dan request collection beserta path tiap item; path ini yang dipakai tool lain. | Baca |
-| `collection.update_docs` | Menulis docs Markdown tingkat collection (opsional description/tags). | Tulis |
-| `collection.variables` | Variabel `{{...}}` tingkat collection (non-secret menurut konstruksinya; nilai bernama kredensial termasking). | Baca |
-| `collection.set_variable` | Menulis satu variabel collection non-secret, dengan description opsional. | Tulis |
-| `collection.search` | Pencarian teks penuh di dalam collection ini saja: nama, path, URL, headers, params, body, scripts, docs, tags, dan example. Nilai kredensial termasking dan tidak bisa dicari. Mengembalikan path, field, dan cuplikan per temuan. | Baca |
-| `collection.validate` | Memeriksa collection bisa di-parse, dan mendaftar `{{variable}}` yang dipakai request tetapi tidak didefinisikan environment maupun variabel collection. | Baca |
-| `folder.create` | Membuat folder di dalam collection; parent `''` adalah root, parent bersarang dibuat seperlunya bila path penuh ditulis di `name` dengan `/`. | Tulis |
-| `folder.update_docs` | Menulis docs Markdown, description, dan tags sebuah folder. | Tulis |
-| `item.rename` | Mengganti nama folder atau request di dalam collection. | Tulis |
-| `item.move` | Memindah folder atau request ke folder lain di collection yang sama. Pindah antar-collection tidak bisa. | Tulis |
-| `item.clone` | Menduplikasi request (atau satu folder utuh) di dalam collection. | Tulis |
-| `item.delete` | Menghapus folder (beserta isinya) atau request. | Hapus |
+| `collection.list_allowed` | List allowed collections | Read |
+| `app.version` | App version | Read |
+| `ui.inspect` | Inspect the open window | UI |
+| `ui.screenshot` | Screenshot the open window | UI |
+| `collection.info` | Collection info | Read |
+| `collection.tree` | Collection tree | Read |
+| `collection.update_docs` | Update collection docs | Write |
+| `collection.variables` | Collection variables | Read |
+| `collection.set_variable` | Set collection variable | Write |
+| `collection.validate` | Validate collection | Read |
+| `folder.create` | Create folder | Write |
+| `folder.update_docs` | Update folder docs | Write |
+| `item.rename` | Rename item | Write |
+| `item.move` | Move item | Write |
+| `item.clone` | Clone item | Write |
+| `item.delete` | Delete item | Delete |
+| `request.list` | List requests | Read |
+| `request.get` | Get request | Read |
+| `request.create` | Create request | Write |
+| `request.update` | Update request | Write |
+| `request.send` | Send request | Send |
+| `request.to_curl` | Request as curl | Read |
+| `environment.list` | List collection environments | Read |
+| `environment.get` | Get collection environment | Read |
+| `environment.create` | Create collection environment | Write |
+| `environment.set_variable` | Set environment variable | Write |
+| `environment.delete_variable` | Delete environment variable | Delete |
+| `environment.delete` | Delete collection environment | Delete |
+| `runner.run` | Run collection | Send |
+| `runner.report` | Write runner report | Send |
+| `git.status` | Git status (collection only) | Read |
+| `git.diff` | Git diff (collection only) | Read |
+| `example.list` | List examples | Read |
+| `example.get` | Get example | Read |
+| `example.create` | Create example | Write |
+| `example.update` | Update example | Write |
+| `example.delete` | Delete example | Delete |
+| `example.from_last_response` | Example from last response | Write |
+| `docs.generate` | Generate HTML docs | Read |
+| `collection.search` | Search collection (full text) | Read |
+| `request.codegen` | Generate code for a request | Read |
+| `collection.export` | Export collection (read it back, or write it inside) | Read |
+| `collection.import` | Import into this collection | Write |
+| `request.bulk_update` | Bulk-update requests | Write |
+| `collection.schema` | Inferred schema of the whole collection | Read |
+| `collection.codegen_typescript` | TypeScript client for the whole collection | Read |
+| `collection.read_output` | Read a file inside the collection | Read |
+| `defaults.get` | Collection/folder defaults | Read |
+| `defaults.set` | Set collection/folder defaults | Write |
+| `request.probe` | Probe an endpoint ad-hoc (nothing saved) | Send |
+| `protocol.probe` | Probe WebSocket / SSE / gRPC ad-hoc | Send |
+| `request.debug_script` | Debug a request's scripts without sending | Read |
+| `collection.bulk_apply` | Apply many changes in one transaction | Write |
 
-### 4.2 Request
+### 4.1 Membangun frontend dari collection
 
-| Tool | Guna | Izin |
-|---|---|---|
-| `request.list` | Semua request di collection (atau satu folder), dengan path, method, dan URL. | Baca |
-| `request.get` | Satu request utuh: method, URL, params, headers, body, bentuk auth, scripts, assertions, examples, docs. Nilai kredensial termasking; rujukan `{{variable}}` tetap terlihat. | Baca |
-| `request.create` | Membuat request di folder collection (folder `''` adalah root, dibuat bila perlu). Inilah cara API docs dibangun: satu request per endpoint, kredensial sebagai `{{variable}}`. Wajib: `name`, `method`, `url`. | Tulis |
-| `request.update` | Mengubah hanya field yang diberikan; sisanya tetap. Aplikasi yang menulis YAML, jadi file tetap valid Bruno/OpenCollection. | Tulis |
-| `request.send` | Mengirim satu request dengan environment collection; mengembalikan status, headers, body, timing, dan hasil test/assert. Localhost selalu boleh (bila izin Kirim menyala), host lain hanya bila Anda daftarkan di menu MCP. Nilai secret dipakai tetapi tidak pernah dikembalikan. | Kirim |
-| `request.to_curl` | Request sebagai perintah curl dengan variabel ter-resolve dari environment collection; kredensial termasking. | Baca |
-| `request.codegen` | Satu request sebagai kode siap jalan: `rust`, `kotlin`, `csharp`, `swift`, `node`, `python`, `javascript`, `go`, atau `curl`. Variabel ter-resolve dari environment collection; nilai kredensial dan secret termasking di kode yang dihasilkan, tidak pernah terbawa keluar. | Baca |
-| `request.bulk_update` | Mengubah banyak request dalam satu batch semua-atau-tidak-sama-sekali: tiap entri menyebut path dan `patch` (field `request.update`) dan/atau `add_tags`/`remove_tags`. Satu path hilang, satu patch ditolak (termasuk kredensial literal), atau rename bertabrakan: tidak ada yang berubah. | Tulis |
+Alur yang dirancang untuk agent yang membangun frontend:
 
-Field yang boleh dibawa `request.create`/`request.update`: `name`, `method`
-(`GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`/`OPTIONS`), `url` (boleh memakai
-`{{variable}}`, misalnya `{{baseUrl}}/users`), `params`, `headers`,
-`body_type` (`none`/`json`/`text`/`form`/`graphql`), `body`,
-`graphql_variables`, `form_fields`, `auth_type`
-(`none`/`basic`/`bearer`/`api_key`/`cookie`), `bearer_token`, `basic_user`,
-`basic_pass`, `api_key_name`, `api_key_value`, `api_key_location`
-(`header`/`query`), `pre_request_script`, `test_script` (tests gaya Bruno:
-`test('nama', () => { expect(res.status).to.equal(200) })`), `assertions`,
-`tags`, `docs` (Markdown), dan `description`. Field kredensial
-(`bearer_token`, `basic_pass`, `api_key_value`, header kredensial) hanya boleh
-berisi rujukan `{{variable}}`; nilai literal ditolak aplikasi.
+1. `collection.list_allowed`, lalu `collection.tree` dan
+   `collection.schema` — skema request/response per endpoint terinferensi dari
+   example tersimpan dan response terakhir. Endpoint di daftar `untyped`
+   belum punya example; bentuknya belum diketahui dan tidak boleh dikarang.
+2. Jelajahi backend yang berjalan dengan `request.probe` (ad-hoc, tidak
+   disimpan) atau `request.send`, pakai `body_mode: "schema"` atau `"sample"`
+   supaya body besar tidak memenuhi konteks, lalu simpan response asli dengan
+   `example.from_last_response` agar skemanya bertipe.
+3. `collection.codegen_typescript` menghasilkan satu modul klien TypeScript
+   bertipe per collection (tipe request/response/error per endpoint, fungsi
+   bertipe, kredensial dari opsi klien — tidak pernah dibakar ke kode).
+   `request.codegen` dengan `language: "typescript"` membuat klien satu
+   endpoint; bahasa lain tetap tersedia untuk snippet.
+4. `collection.export` format `openapi` menghasilkan dokumen OpenAPI dengan
+   `responses` dari example (skema terinferensi) dan parameter path
+   `{id}`/`:id` menjadi `{id}` yang dideklarasikan. Dengan
+   `return_content: true` hasilnya dibaca balik langsung (terbatas
+   `max_bytes`), tanpa menulis file; menulis file butuh izin Write.
+   `docs.generate` dan `runner.report` sama: `output` dan/atau
+   `return_content`, dan `collection.read_output` membaca balik file teks di
+   dalam collection secara terkurung dan terpaginasi.
+5. `collection.bulk_apply` menerapkan banyak operasi (folder, request,
+   example, docs, defaults, environment, variabel) dalam satu transaksi:
+   divalidasi dan diterapkan ke salinan, disimpan sekali; satu operasi gagal,
+   tidak ada yang berubah. Mutasi MCP antar-sesi dikunci per collection
+   (file lock di data aplikasi) supaya tidak ada *lost update* antar-agent;
+   simpan manual Anda di jendela GUI tidak ikut kunci itu.
+6. `collection.validate` memeriksa lebih dalam: path duplikat, URL kosong,
+   `{variable}` tak terdefinisi di semua field termasuk defaults, body
+   JSON/GraphQL tidak ter-parse, kredensial literal tersimpan, example
+   duplikat/status tidak valid, dan request tanpa example.
 
-### 4.3 Environment collection
+Impor OpenAPI/Swagger (`collection.import`) menyelesaikan `$ref` lokal
+(termasuk skema rekursif), membawa `responses` menjadi example tersimpan,
+parameter path `{id}` menjadi `{{id}}`, parameter tingkat path-item
+digabung, dan `allOf`/`oneOf`/`anyOf`/`enum`/format menjadi contoh yang
+masuk akal. `$ref` eksternal tidak di-fetch saat impor dan dilaporkan sebagai
+peringatan, bukan hilang diam-diam.
 
-| Tool | Guna | Izin |
-|---|---|---|
-| `environment.list` | Environment collection ini saja. Environment workspace milik Anda dan tidak pernah ditampilkan. | Baca |
-| `environment.get` | Variabel satu environment collection. Nilai secret tidak pernah keluar: variabel secret hanya tampil nama dan `secret=true`, tanpa nilai. | Baca |
-| `environment.create` | Membuat environment di dalam collection, dengan variabel awal non-secret opsional seperti `baseUrl`. | Tulis |
-| `environment.set_variable` | Menulis satu variabel non-secret. Menandai variabel sebagai secret dan mengisi nilainya adalah pekerjaan Anda di GUI; sementara itu rujuk sebagai `{{nama}}`. | Tulis |
-| `environment.delete_variable` | Menghapus satu variabel dari environment collection. | Hapus |
-| `environment.delete` | Menghapus environment collection. | Hapus |
+### 4.2 Kirim: paritas GUI, body_mode, probe
 
-Tidak ada `environment.activate`: environment aktif adalah keadaan aplikasi di
-tangan Anda. Saat `request.send`/`runner.run`, AI menyebut nama environment
-collection yang mau dipakai untuk kiriman itu saja, tanpa mengubah pilihan
-aktif Anda.
+`request.send` dan `runner.run` mengirim seperti GUI: defaults
+collection/folder diterapkan (`defaults.get`/`defaults.set` membaca dan
+menulisnya; kredensial hanya `{{variable}}`), script global dari sesi,
+cookie jar persisten yang sama dengan GUI, TLS/proxy/mTLS dari defaults dan
+sesi, semua skema auth (basic, bearer, api key, cookie, OAuth2, Digest, JWT,
+AWS SigV4, OAuth1, NTLM), timeout per-request, serta hasil berisi log script,
+variabel yang berubah, dan pelanggaran kontrak bila `contract` (teks
+OpenAPI JSON/YAML) diberikan. `runner.run` menerima `data_rows`/`data_csv`
+untuk menjalankan data-driven. Batas jujur: defaults proxy mode PAC ditolak
+dengan pesan jelas di MCP (evaluator PAC ada di aplikasi GUI), dan ekstensi
+auth/dynamic-variable/transform belum dijalankan di jalur MCP.
 
-### 4.4 Runner
+`body_mode` pada send/probe/runner: `full` (bawaan, terpotong di `max_bytes`,
+bawaan 64 KiB, dengan flag `body_truncated`), `schema` (hanya skema
+terinferensi), `sample` (potongan representatif), `none`. Body penuh tetap
+direkam untuk `example.from_last_response` sebelum dibentuk.
 
-| Tool | Guna | Izin |
-|---|---|---|
-| `runner.run` | Menjalankan request (seluruh collection, satu folder, atau berdasarkan tags) dengan environment collection; mengembalikan laporan per request dengan lulus/gagal. Aturan host sama seperti `request.send`. Tidak ada yang di-commit atau di-push, selamanya. | Kirim |
-| `runner.report` | Menjalankan seperti `runner.run` lalu menulis laporannya (`json`, `html`, atau `junit`) ke path di dalam collection. | Kirim |
+`request.probe` mengirim request ad-hoc tanpa menyimpan apa pun ke
+collection. `protocol.probe` melakukan satu pertukaran terbatas WebSocket,
+SSE, atau gRPC (daftar service, atau satu panggilan unary; streaming gRPC
+belum) dengan aturan host yang sama. `request.debug_script` menjalankan
+script pre-request/test tanpa mengirim (`bru.sendRequest` ditolak saat
+debug), mengembalikan request final ter-resolve termasking, log console,
+perubahan variabel, dan hasil test terhadap mock response opsional.
 
-### 4.5 Git (baca saja, tersaring collection)
+**Mock server sengaja ditunda** atas keputusan pemilik aplikasi; tidak ada
+tool mock.
 
-| Tool | Guna | Izin |
-|---|---|---|
-| `git.status` | File berubah hanya di dalam collection ini, supaya AI melihat apa yang disentuh edit-nya. Git sendiri tetap milik Anda: tidak ada tool stage/commit/push. | Baca |
-| `git.diff` | Diff belum ter-commit dari file di dalam collection ini saja (opsional satu path file relatif). | Baca |
+### 4.3 Prompts dan resources
 
-### 4.6 Contoh response (example)
+Server menyediakan prompt siap pakai (`prompts/list`, `prompts/get`):
+`build-frontend-from-collection`, `document-backend-into-collection`,
+`add-endpoint-and-example`, dan `debug-failing-request` — urutan tool untuk
+alur di atas, supaya agent baru tidak menebak. Resources (`resources/list`,
+`resources/read`): `nyawit://collections` dan per collection tercentang
+`nyawit://collection/<handle>/tree`, `.../schema.json`, `.../openapi.json`,
+`.../client.ts`. Membaca resource melewati pemeriksa izin yang sama dengan
+tool-nya.
 
-| Tool | Guna | Izin |
-|---|---|---|
-| `example.list` | Contoh response tersimpan milik sebuah request. | Baca |
-| `example.get` | Satu contoh tersimpan secara utuh. | Baca |
-| `example.create` | Menyimpan contoh response bernama pada request — jantungnya API docs. Wajib: `name`, `status`. | Tulis |
-| `example.update` | Mengubah field satu contoh. | Tulis |
-| `example.delete` | Menghapus satu contoh. | Hapus |
-| `example.from_last_response` | Menyimpan response terakhir yang diterima `request.send` untuk request ini sebagai contoh bernama. | Tulis |
-
-### 4.7 Import/export dan docs
-
-| Tool | Guna | Izin |
-|---|---|---|
-| `collection.import` | Mengimpor isi file collection (Postman, OpenAPI/Swagger, Insomnia, HAR, Bruno/OpenCollection, native Nyawit) atau perintah curl/HTTPie ke collection ini, opsional di bawah satu folder. Semua-atau-tidak-sama-sekali: duplikat menolak seluruh impor. Kredensial literal di isi dibuang; pakai `{{variable}}`. Isi berjalan di dalam panggilan tool — tidak ada path disk yang dibaca. | Tulis |
-| `collection.export` | Menulis collection ini sebagai `native`, `postman`, `openapi`, `openapi-yaml`, `bruno`, atau `har` ke path relatif di dalam collection. Secret tidak pernah disertakan; tidak ada opsi untuk menyertakannya. | Tulis |
-
-| Tool | Guna | Izin |
-|---|---|---|
-| `docs.generate` | Menulis dokumentasi HTML mandiri untuk collection ini ke path di dalamnya (misalnya `docs/api.html`). Kredensial termasking di halaman. | Tulis |
-
-### 4.9 Jendela terbuka (hanya saat aplikasi berjalan)
-
-| Tool | Izin | Keterangan |
-| --- | --- | --- |
-| `ui.inspect` | UI | Keadaan jendela terbuka: status server, collection tercentang yang disebut, tab terbuka dan tab aktif. Tanpa path, tanpa secret. |
-| `ui.screenshot` | UI | Screenshot PNG jendela terbuka, supaya AI melihat hasil kerjanya seperti Anda melihatnya. |
-
-Keduanya hanya muncul dan bekerja saat jendela aplikasi terbuka dan izin
-**UI** collection itu Anda nyalakan. Di mode headless keduanya disembunyikan.
-
-### 4.9 Yang sengaja tidak ada
+### 4.4 Yang sengaja tidak ada
 
 Tool berikut **tidak ada di registry**, jadi tidak ada izin yang bisa
 membukanya:
 
 - Workspace dan collection: membuat/menghapus/memindah workspace atau
   collection, daftar semua collection, mencentang collection, mengubah izin.
-- Git yang mengubah apa pun: `git.stage`, `git.commit`, `git.branch_*`,
-  `git.fetch`, `git.pull`, `git.push`, `git.discard`, `git.init`, `git.log`.
+- Git yang mengubah apa pun: stage, commit, branch, fetch, pull, push,
+  discard, init, log. Git di MCP hanya `git.status`/`git.diff` tersaring
+  collection.
 - Menjalankan perintah shell/program apa pun.
-- Membaca atau menulis file di luar collection tercentang, termasuk
-  import/export collection.
+- Membaca atau menulis file di luar collection tercentang.
 - Membaca nilai secret atau mengisi nilai secret.
 - Mengubah pengaturan aplikasi (tema, bahasa, editor, update).
-- Tool GUI: membuka tab, screenshot, melihat keadaan jendela (lihat
-  [bagian 9](#9-batas-jujur)).
+- Menggerakkan GUI: `ui.inspect`/`ui.screenshot` hanya melihat jendela
+  terbuka, dan hanya bila izin UI menyala.
 
 ---
 
@@ -508,10 +545,13 @@ berikutnya.
 | **Baca** (`read`) | info/tree/list/get, variabel, validasi, curl, environment (nilai secret tetap tidak keluar), `git.status`/`git.diff` | **boleh** |
 | **Tulis** (`write`) | folder, request, example, docs, variabel collection dan environment non-secret, `docs.generate` | **boleh** |
 | **Hapus** (`delete`) | `item.delete`, `example.delete`, `environment.delete_variable`, `environment.delete` | **tidak** |
-| **Kirim** (`send`) | `request.send`, `runner.run`, `runner.report` (tetap diperiksa host-nya) | **tidak** |
-| **UI** (`ui`) | dicadangkan untuk tool GUI tahap berikutnya; belum ada tool yang membutuhkannya | **tidak** |
+| **Kirim** (`send`) | `request.send`, `request.probe`, `protocol.probe`, `runner.run`, `runner.report` (tetap diperiksa host-nya) | **tidak** |
+| **UI** (`ui`) | `ui.inspect`, `ui.screenshot` saat jendela terbuka | **tidak** |
 | **Read-only** (`read_only`) | saklar yang menolak semua tool pengubah (Tulis dan Hapus) apa pun izin kelompoknya | **mati** |
-| **Allowed hosts** (`allowed_hosts`) | daftar host yang boleh dikirimi request untuk collection ini, selain localhost | **kosong** |
+| **Allowed hosts** (`allowed_hosts`) | tujuan kirim yang diizinkan: `host` (semua skema/port, bentuk lama), `host:port`, atau `scheme://host:port` untuk memaku origin persis | **kosong** |
+| **GET only** (`send_get_only`) | kiriman AI hanya GET/HEAD | **mati** |
+| **Localhost any port** (`send_localhost_any_port`) | localhost boleh port berapa pun; matikan untuk memaku localhost ke allowed hosts | **menyala** |
+| **Private hosts** (`allow_private_hosts`) | hostname boleh resolve ke alamat privat/loopback | **mati** |
 
 Catatan:
 
@@ -519,13 +559,27 @@ Catatan:
   membaca dan memberi saran, tanpa mengubah file apa pun di collection itu.
   Collection tercentang lain tidak terpengaruh. Baca dan Kirim tidak diblokir
   read-only; yang diblokir adalah pengubahan file.
-- **Allowed hosts** menentukan ke mana `request.send`/`runner.run` boleh
-  pergi. `localhost`, `127.0.0.1`, dan `::1` selalu boleh **bila izin Kirim
-  menyala**. Host lain — misalnya server staging Anda — hanya boleh bila Anda
-  menuliskannya di daftar allowed hosts collection itu di menu MCP. Host yang
-  belum diizinkan ditolak dengan pesan jelas; AI tidak bisa memberi izin untuk
-  dirinya sendiri, dan tidak ada dialog persetujuan yang menunggu di mode
-  headless.
+- **Allowed hosts** menentukan ke mana kiriman boleh pergi, diperiksa sebagai
+  origin `scheme://host:port`: entri `https://staging.example.com:8443` hanya
+  mengizinkan origin itu persis; entri `host` polos adalah bentuk lama yang
+  mengizinkan semua skema/port host itu. `localhost`, `127.0.0.1`, dan `::1`
+  boleh port berapa pun **bila izin Kirim menyala dan Localhost any port
+  menyala** (bawaannya); matikan sakelar itu untuk memaku localhost juga.
+  Pemeriksaan berlaku untuk URL akhir sesudah script dan redirect, dan
+  override variabel tidak bisa memindah tujuan secret ke host lain: host
+  tujuan hasil resolve tetap harus lolos. Hostname yang resolve ke alamat
+  loopback/privat ditolak kecuali **Private hosts** menyala, dan alamat
+  link-local/metadata selalu ditolak kecuali didaftarkan literal. Batas
+  jujur: pemeriksaan DNS dan koneksi adalah dua langkah (TOCTOU), jadi
+  rebinding yang berubah di antara keduanya tidak tertutup penuh.
+- **Preset "AI builds the frontend"** di menu MCP menerapkan Read + Write +
+  Send (tanpa Delete, tanpa UI, localhost saja) ke satu collection dalam
+  satu klik. Menu yang sama menyalin konfigurasi per agent (Claude Code,
+  Claude Desktop, Cursor, VS Code, OpenCode; HTTP dan stdio), menyediakan
+  **Test connection** (memeriksa sisi aplikasi: sakelar, collection
+  tercentang, alamat server, agent terakhir tersambung — agent yang
+  menyambung ke aplikasi, bukan sebaliknya), dan menunjukkan indikator agent
+  tersambung beserta tool terakhirnya.
 - Izin Kirim menyala tidak berarti AI bisa mengirim ke mana saja: izin Kirim
   membuka tool-nya, allowed hosts membatasi tujuannya. Keduanya harus lolos.
 - AI melihat izin efektifnya lewat `collection.list_allowed`, termasuk
@@ -817,15 +871,24 @@ Supaya tidak ada yang dikira bisa padahal belum:
 - **AI tidak membuat collection dan tidak memilih collection.** Anda membuat
   collection-nya dulu (boleh kosong), mencentangnya di menu MCP, barulah AI
   mengisi isinya.
-- **Import/export bukan urusan AI.** Bila ingin membangun docs dari file
-  OpenAPI, Anda yang meng-import-nya menjadi collection dulu, lalu mencentang
-  collection hasil import itu di menu MCP.
+- **Import/export di dalam collection.** AI bisa mengimpor isi file ke
+  collection tercentang dan mengekspor collection itu (dibaca balik atau
+  ditulis di dalam foldernya), tetapi tidak membaca/menulis file di luar
+  collection itu dan tidak membuat collection baru dari impor.
 - **Kirim request dibatasi host.** Tanpa izin Kirim dan allowed hosts dari
   Anda, AI tidak bisa mengirim request ke server mana pun selain — bila Kirim
   menyala — localhost.
 - **Satu mesin, loopback saja.** Server aplikasi hanya mendengarkan
   `127.0.0.1` dan menolak Host/Origin non-loopback. Tidak ada akses dari
   mesin lain, dan tidak ada broker/proxy jarak jauh yang didukung.
+- **Batas MCP bukan sandbox mesin.** Pembatas ini mengikat tool MCP. Agent
+  yang juga punya akses shell/file ke mesin Anda bisa membaca file collection
+  langsung melewati MCP, dan bridge stdio membaca tokennya sendiri dari data
+  lokal aplikasi — itu memang cara bridge bekerja. Hanya sambungkan agent
+  yang Anda percaya dengan mesin ini. Isi response, example, dan docs adalah
+  data tak tepercaya dari server/file, bukan instruksi untuk agent; instruksi
+  server menyatakannya, tetapi agent yang patuh tetap tanggung jawab
+  operatornya.
 
 ---
 

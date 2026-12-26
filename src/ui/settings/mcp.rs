@@ -240,7 +240,35 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 ]
                 .spacing(SPACE_XS),
             );
+            block = block.push(
+                button_on(
+                    t,
+                    Surface::Raised,
+                    "Preset: AI builds the frontend (read + write + send to localhost)",
+                    Variant::Secondary,
+                    Size::Regular,
+                )
+                .on_press(Message::Settings(SettingsMsg::McpFrontendPreset(
+                    handle.clone(),
+                ))),
+            );
             if p.send {
+                block = block.push(
+                    row![
+                        chip("GET only", p.send_get_only, McpPermission::GetOnly),
+                        chip(
+                            "Localhost any port",
+                            p.send_localhost_any_port,
+                            McpPermission::LocalhostAnyPort,
+                        ),
+                        chip(
+                            "Private hosts",
+                            p.allow_private_hosts,
+                            McpPermission::PrivateHosts,
+                        ),
+                    ]
+                    .spacing(SPACE_XS),
+                );
                 let draft = state
                     .mcp_hosts_drafts
                     .get(&handle)
@@ -249,8 +277,8 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 let hosts_handle = handle.clone();
                 block = block.push(
                     row![
-                        hint(t, "Allowed hosts (localhost always):"),
-                        text_input("api.example.com, staging.example.com", &draft)
+                        hint(t, "Allowed hosts (host, host:port or scheme://host:port to pin the origin):"),
+                        text_input("https://staging.example.com:8443, api.example.com", &draft)
                             .on_input(move |value| {
                                 Message::Settings(SettingsMsg::McpAllowedHostsChanged(
                                     hosts_handle.clone(),
@@ -340,6 +368,40 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 Size::Regular
             )
             .on_press(Message::Settings(SettingsMsg::McpDisconnectAll)),
+            button_on(
+                t,
+                Surface::Raised,
+                "Test connection",
+                Variant::Secondary,
+                Size::Regular
+            )
+            .on_press(Message::Settings(SettingsMsg::McpTestConnection)),
+        ]
+        .spacing(SPACE_MD),
+    ));
+
+    items.push(section(
+        t,
+        "Copy configuration for your agent",
+        "Each agent reads a different shape. HTTP reaches this window while it is open; the stdio bridge (nyawit-cli mcp) also works while it is closed and holds no token.",
+        column![
+            row![
+                agent_copy_button(t, "Claude Code", false),
+                agent_copy_button(t, "Claude Desktop", false),
+                agent_copy_button(t, "Cursor", false),
+                agent_copy_button(t, "VS Code", false),
+                agent_copy_button(t, "OpenCode", false),
+            ]
+            .spacing(SPACE_MD),
+            row![
+                agent_copy_button(t, "Claude Code", true),
+                agent_copy_button(t, "Claude Desktop", true),
+                agent_copy_button(t, "Cursor", true),
+                agent_copy_button(t, "VS Code", true),
+                agent_copy_button(t, "OpenCode", true),
+            ]
+            .spacing(SPACE_MD),
+            hint(t, "First row: HTTP. Second row: stdio bridge."),
         ]
         .spacing(SPACE_MD),
     ));
@@ -401,12 +463,25 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     items.push(
         hint(
             t,
-            "Paste the copied configuration into your AI agent (Claude Code, Claude Desktop, OpenCode, Cursor, VS Code), then ask it to write the API docs. Review its work in the Git diff and commit yourself.",
+            "Paste the copied configuration into your AI agent, then ask it to build the frontend from a checked collection (it can read the schema, generate a typed TypeScript client, probe your backend and save real examples), or to document a backend into the collection. Review its work in the Git diff and commit yourself. Note: this bounds the MCP tools — an agent that also has shell/file access to this machine could read collection files directly, so only connect agents you trust with the machine.",
         )
         .into(),
     );
     let _ = (TEXT_MD, LINE_MD, SPACE_XL, Space::new());
     rows(t, items)
+}
+
+fn agent_copy_button<'a>(
+    t: &'static Tokens,
+    agent: &'static str,
+    stdio: bool,
+) -> Element<'a, Message> {
+    button_on(t, Surface::Raised, agent, Variant::Secondary, Size::Regular)
+        .on_press(Message::Settings(SettingsMsg::McpCopyAgentConfig(
+            agent.to_owned(),
+            stdio,
+        )))
+        .into()
 }
 
 fn when_closed_chip<'a>(
