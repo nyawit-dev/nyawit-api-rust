@@ -365,33 +365,35 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
     .into()
 }
 
-type RailIcon = (SidebarPanel, fn() -> Text<'static>, String);
+/// Rail glyph, or `None` for Extensions, whose modern blocks mark
+/// is a vector icon (the subsetted font has no such glyph).
+type RailIcon = (SidebarPanel, Option<fn() -> Text<'static>>, String);
 
 fn icon_rail(state: &AppState) -> Element<'_, Message> {
     let top_icons: [RailIcon; 5] = [
         (
             SidebarPanel::Collections,
-            icons::collections,
+            Some(icons::collections),
             t!("sidebar.collections").to_string(),
         ),
         (
             SidebarPanel::History,
-            icons::history,
+            Some(icons::history),
             t!("sidebar.history").to_string(),
         ),
         (
             SidebarPanel::Environments,
-            icons::environments,
+            Some(icons::environments),
             t!("sidebar.environments").to_string(),
         ),
         (
             SidebarPanel::Git,
-            icons::git_branch,
+            Some(icons::git_branch),
             t!("sidebar.source_control").to_string(),
         ),
         (
             SidebarPanel::Extensions,
-            icons::extensions,
+            None,
             t!("sidebar.extensions").to_string(),
         ),
     ];
@@ -399,8 +401,24 @@ fn icon_rail(state: &AppState) -> Element<'_, Message> {
     let mut top_col = column![].spacing(crate::ui::theme::SPACE_XS);
     for (panel, icon, label) in top_icons {
         let active = state.sidebar.panel == panel;
+        let color = if active {
+            Palette::accent()
+        } else {
+            Palette::text_subtle()
+        };
+        let icon: Element<'static, Message> = match icon {
+            Some(glyph) => crate::ui::components::animated_icon(
+                container(glyph().size(ICON_LG).color(color))
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+            ),
+            None => container(icons::extensions_element(ICON_LG, color))
+                .center_x(Length::Fill)
+                .center_y(Length::Fill)
+                .into(),
+        };
         top_col = top_col.push(icon_btn(
-            icon(),
+            icon,
             Message::Sidebar(SidebarMsg::PanelSelected(panel)),
             active,
             label,
@@ -415,7 +433,17 @@ fn icon_rail(state: &AppState) -> Element<'_, Message> {
             Space::new().height(Length::Fill),
             collapse_toggle_btn(collapsed),
             icon_btn(
-                icons::settings(),
+                crate::ui::components::animated_icon(
+                    container(
+                        icons::settings().size(ICON_LG).color(if settings_active {
+                            Palette::accent()
+                        } else {
+                            Palette::text_subtle()
+                        }),
+                    )
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+                ),
                 Message::Settings(crate::message::SettingsMsg::PageSelected(
                     crate::ui::settings::Page::General
                 )),
@@ -486,20 +514,12 @@ fn collapse_toggle_btn(collapsed: bool) -> Element<'static, Message> {
 }
 
 fn icon_btn(
-    icon: Text<'static>,
+    icon: Element<'static, Message>,
     on_press: Message,
     active: bool,
     label: String,
 ) -> Element<'static, Message> {
-    let btn = button(crate::ui::components::animated_icon(
-        container(icon.size(ICON_LG).color(if active {
-            Palette::accent()
-        } else {
-            Palette::text_subtle()
-        }))
-        .center_x(Length::Fill)
-        .center_y(Length::Fill),
-    ))
+    let btn = button(icon)
     .on_press(on_press)
     .style(move |t, s| icon_btn_style(t, s, active))
     .width(34)
