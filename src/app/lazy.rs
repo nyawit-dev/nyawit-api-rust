@@ -218,6 +218,9 @@ fn apply_level(
             bucket.push(request);
         }
     }
+    if !level.warnings.is_empty() {
+        state.status_message = Some(level.warnings.join("; "));
+    }
     *state.sidebar.tree_cache.borrow_mut() = Default::default();
 }
 
@@ -517,8 +520,23 @@ pub fn ensure_collection(state: &mut AppState, collection_id: &str) {
         }
     }
     // Requests created in memory that the disk does not know yet stay.
+    // A stable on-disk id (`oc-…`) missing from disk was deleted
+    // externally: resurrecting it here would undo that deletion on
+    // the next save. It only stays when a modified tab still holds
+    // unsaved edits for it — then the tab is the user's to save.
+    let dirty_tab_requests: HashSet<String> = state
+        .tabs
+        .tabs
+        .iter()
+        .filter(|tab| tab.modified)
+        .filter_map(|tab| tab.saved_as.as_ref())
+        .filter(|(collection, _)| collection == collection_id)
+        .map(|(_, request)| request.clone())
+        .collect();
     for (id, edit) in &edited {
-        if !requests.iter().any(|r| &r.id == id) {
+        if !requests.iter().any(|r| &r.id == id)
+            && (!id.starts_with("oc-") || dirty_tab_requests.contains(id))
+        {
             requests.push(edit.clone());
         }
     }
@@ -530,6 +548,9 @@ pub fn ensure_collection(state: &mut AppState, collection_id: &str) {
     for group in state.groups.iter().filter(|g| {
         crate::app::tree::root_collection_of(&state.groups, &g.id).as_deref() == Some(collection_id)
             && !known.contains(&g.id)
+            // Same rule as requests: a stable-id folder missing
+            // from disk was deleted externally, not created here.
+            && !g.id.starts_with("oc-")
     }) {
         groups.push(group.clone());
     }
@@ -658,7 +679,11 @@ pub fn index_task(state: &AppState) -> iced::Task<crate::message::Message> {
             tokio::task::spawn_blocking(move || {
                 let mut entries = Vec::new();
                 for (collection_id, collection_name, root) in roots {
-                    for meta in nyawit_store::collection_folder::index_metadata(&root) {
+                    let report = nyawit_store::collection_folder::index_metadata_reported(&root);
+                    for skipped in &report.skipped {
+                        log::warn!("search index {}: {skipped}", root.display());
+                    }
+                    for meta in report.metas {
                         entries.push(IndexEntry {
                             collection_id: collection_id.clone(),
                             request_id: meta.id,

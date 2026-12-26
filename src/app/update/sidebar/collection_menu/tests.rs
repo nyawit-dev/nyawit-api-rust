@@ -89,7 +89,7 @@ fn create_collision_gets_bruno_space_suffix() {
 }
 
 #[test]
-fn create_bru_format_writes_bruno_json() {
+fn create_bru_format_is_refused() {
     let (mut state, dir) = app();
     let location = dir.path().join("picked");
     std::fs::create_dir_all(&location).unwrap();
@@ -109,8 +109,10 @@ fn create_bru_format_writes_bruno_json() {
         ),
     );
     send(&mut state, SidebarMsg::CreateCollectionConfirmed);
-    let manifest = std::fs::read_to_string(location.join("Bru Coll/bruno.json")).unwrap();
-    assert!(manifest.contains("\"name\": \"Bru Coll\""), "{manifest}");
+    // New collections are OpenCollection YAML only: creating the
+    // legacy .bru format is refused and writes no bruno.json.
+    assert!(!location.join("Bru Coll/bruno.json").exists());
+    assert!(!location.join("Bru Coll/opencollection.yml").exists());
 }
 
 #[test]

@@ -1592,6 +1592,29 @@ pub(super) fn apply_reload(
     }
     *state.sidebar.tree_cache.borrow_mut() = Default::default();
     super::sidebar::refresh_collection_files(state);
+    // A modified tab whose request vanished from disk keeps its
+    // edits in the tab (persisted in the session); say so instead
+    // of letting the save later resurrect or drop it silently.
+    let orphaned: Vec<String> = state
+        .tabs
+        .tabs
+        .iter()
+        .filter(|tab| tab.modified)
+        .filter_map(|tab| tab.saved_as.as_ref())
+        .filter(|(collection, request)| {
+            !state
+                .requests
+                .get(collection)
+                .is_some_and(|bucket| bucket.iter().any(|r| &r.id == request))
+        })
+        .map(|(_, request)| request.clone())
+        .collect();
+    if !orphaned.is_empty() {
+        state.status_message = Some(format!(
+            "{} modified tab(s) point at requests deleted on disk; the edits stay in the tabs — save them as new requests or close the tabs",
+            orphaned.len()
+        ));
+    }
 }
 
 /// Reloads the workspace's data side from its files, keeping live
@@ -1609,9 +1632,10 @@ pub(super) fn reload_workspace_data(state: &mut AppState) -> bool {
     if ask_bru_migration_if_needed(state) {
         return false;
     }
-    // Land queued writes first. Nothing is persisted on the reload's
-    // behalf: the session on disk is whatever the last manual save
-    // (Ctrl+Shift+S) or session autosave tick wrote.
+    // Persist the live session (tabs, including modified ones)
+    // before replacing data from disk, so a reload can never lose
+    // an unsaved tab edit that only existed in memory.
+    crate::app::session::persist_session(state);
     if let Some(store) = &state.store
         && let Err(e) = store.flush()
     {
@@ -1828,7 +1852,9 @@ pub(super) fn move_into_workspace(state: &mut AppState, collection_id: &str) -> 
     {
         return abort(state, format!("Couldn't move the collection: {e}"));
     }
-    if let Err(e) = std::fs::rename(&root, &target) {
+    // move_dir falls back to copy-verify-delete across
+    // filesystems, where a plain rename fails with EXDEV.
+    if let Err(e) = nyawit_store::collection_folder::move_dir(&root, &target) {
         return abort(state, format!("Couldn't move the collection: {e}"));
     }
     let remote = crate::services::vcs::remote_url(&target);
@@ -1845,7 +1871,7 @@ pub(super) fn move_into_workspace(state: &mut AppState, collection_id: &str) -> 
         },
     );
     if let Err(e) = listed {
-        let _ = std::fs::rename(&target, &root);
+        let _ = nyawit_store::collection_folder::move_dir(&target, &root);
         return abort(
             state,
             format!("Couldn't list the collection in the workspace: {e}"),
@@ -2108,6 +2134,7 @@ pub(super) fn reload_from_files(state: &mut AppState, dir: std::path::PathBuf) {
 /// otherwise make that open read-only ("already open in another window"
 /// — our own lock), silently keeping the old in-memory state.
 fn reload_from_files_now(state: &mut AppState, dir: std::path::PathBuf) {
+    crate::app::session::persist_session(state);
     if let Some(store) = &state.store
         && let Err(e) = store.flush()
     {
@@ -2303,6 +2330,24 @@ fn open_request_history(state: &mut AppState, request_id: &str) {
         let path = format!("{}/{}", root.to_string_lossy().replace('\\', "/"), rel);
         let (repo_dir, rel_path) =
             split_collection_path(&state.workspace_dir, &state.folder_collections, &path);
+        // A collection tracked by the workspace (parent) repository
+        // has history in that repository, under its relative path:
+        // it is not "not a repo".
+        let (repo_dir, rel_path) = match crate::services::vcs::repo_context(&repo_dir) {
+            crate::services::vcs::RepoContext::TrackedByParent { root, .. } => {
+                let prefix = repo_dir
+                    .strip_prefix(&root)
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_default();
+                let rel = if prefix.is_empty() {
+                    rel_path
+                } else {
+                    format!("{prefix}/{rel_path}")
+                };
+                (root, rel)
+            }
+            _ => (repo_dir, rel_path),
+        };
         // Not a repository: file_log would only log the failure and
         // hand back an empty list, so the dialog looked like a dead
         // click. Say so in the dialog and the status line instead.

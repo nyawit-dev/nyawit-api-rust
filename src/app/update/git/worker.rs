@@ -134,7 +134,15 @@ fn refresh_inner(
             let health = match vcs::status_summary(&repo.path) {
                 Ok((branch, changes)) => RepoHealth::Ready { branch, changes },
                 Err(GitError::Missing(_)) => RepoHealth::Missing,
-                Err(GitError::NotARepository(_)) => RepoHealth::NotARepository,
+                Err(GitError::NotARepository(_)) => match vcs::repo_context(&repo.path) {
+                    vcs::RepoContext::TrackedByParent { root, branch } => {
+                        RepoHealth::TrackedByParent {
+                            root: root.display().to_string(),
+                            branch,
+                        }
+                    }
+                    _ => RepoHealth::NotARepository,
+                },
                 Err(e) => RepoHealth::Failed(e.to_string()),
             };
             view.summaries.push(RepoSummary {
@@ -182,7 +190,15 @@ fn refresh_inner(
                 }
                 match e {
                     GitError::Missing(_) => RepoHealth::Missing,
-                    GitError::NotARepository(_) => RepoHealth::NotARepository,
+                    GitError::NotARepository(_) => match vcs::repo_context(&repo.path) {
+                        vcs::RepoContext::TrackedByParent { root, branch } => {
+                            RepoHealth::TrackedByParent {
+                                root: root.display().to_string(),
+                                branch,
+                            }
+                        }
+                        _ => RepoHealth::NotARepository,
+                    },
                     e => RepoHealth::Failed(e.to_string()),
                 }
             }

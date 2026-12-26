@@ -3133,4 +3133,45 @@ nope = \"x\"
         assert!(env.var_meta["token"].secret);
         assert!(!env.var_meta["debug"].enabled);
     }
+
+    #[test]
+    fn case_colliding_and_reserved_group_names_export_to_distinct_folders() {
+        let files: Vec<(String, String)> = [
+            (
+                "opencollection.yml",
+                "opencollection: 1.0.0\ninfo:\n  name: Collide\n",
+            ),
+            (
+                "Auth/folder.yml",
+                "info:\n  name: Auth\n  type: folder\nrequest: {}\n",
+            ),
+            (
+                "Auth/login.yml",
+                "info:\n  name: Login\n  type: http\nhttp:\n  method: GET\n  url: https://example.com/login\n",
+            ),
+            (
+                "auth/folder.yml",
+                "info:\n  name: auth\n  type: folder\nrequest: {}\n",
+            ),
+            (
+                "auth/token.yml",
+                "info:\n  name: Token\n  type: http\nhttp:\n  method: GET\n  url: https://example.com/token\n",
+            ),
+        ]
+        .into_iter()
+        .map(|(path, text)| (path.to_owned(), text.to_owned()))
+        .collect();
+        let outcome = import_project(&files).expect("imports");
+        let collection = outcome.collections.into_iter().next().unwrap();
+        let exported = export_opencollection_tree(&collection, &[], ExportOptions::default());
+        let paths: Vec<String> = exported.iter().map(|(path, _)| path.clone()).collect();
+        let lowered: Vec<String> = paths.iter().map(|p| p.to_ascii_lowercase()).collect();
+        let unique: std::collections::HashSet<&String> = lowered.iter().collect();
+        assert_eq!(unique.len(), lowered.len(), "no case collisions: {paths:?}");
+        assert!(
+            paths.iter().filter(|p| p.ends_with("login.yml")).count() == 1
+                && paths.iter().filter(|p| p.ends_with("token.yml")).count() == 1,
+            "{paths:?}"
+        );
+    }
 }

@@ -218,12 +218,15 @@ fn delete_file(state: &mut AppState, id: &str) {
     if crate::app::boot::bru_file_op_blocked(state, &file.collection_id) {
         return;
     }
-    if let Some(root) = state.folder_collections.get(&file.collection_id) {
+    if let Some(root) = state.folder_collections.get(&file.collection_id).cloned() {
         let path = root.join(&file.relative);
         if let Err(e) = std::fs::remove_file(&path) {
             state.status_message = Some(format!("Couldn't delete {}: {e}", path.display()));
             return;
         }
+        // Our own deletion is not an external edit: re-baseline
+        // so the next save does not report a false conflict.
+        nyawit_store::collection_folder::refresh_baseline(&root);
     }
     if state
         .sidebar

@@ -235,6 +235,19 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                         .color(t.status.error),
                 );
             }
+            Some(RepoHealth::TrackedByParent { branch, .. }) => {
+                content = content.push(
+                    text(crate::i18n::tr("In workspace repo"))
+                        .size(TEXT_CAPTION)
+                        .color(t.text_subtle),
+                );
+                content = content.push(
+                    text(branch.as_str())
+                        .size(TEXT_CAPTION)
+                        .font(MONO)
+                        .color(t.text_subtle),
+                );
+            }
             Some(RepoHealth::Failed(_)) => {
                 content = content.push(
                     text(crate::i18n::tr("Unreadable"))
@@ -321,6 +334,19 @@ pub fn repositories<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
                     text(crate::i18n::tr("Not a repo"))
                         .size(TEXT_CAPTION)
                         .color(t.status.error),
+                );
+            }
+            Some(RepoHealth::TrackedByParent { branch, .. }) => {
+                content = content.push(
+                    text(crate::i18n::tr("In workspace repo"))
+                        .size(TEXT_CAPTION)
+                        .color(t.text_subtle),
+                );
+                content = content.push(
+                    text(branch.as_str())
+                        .size(TEXT_CAPTION)
+                        .font(MONO)
+                        .color(t.text_subtle),
                 );
             }
             Some(RepoHealth::Failed(_)) => {

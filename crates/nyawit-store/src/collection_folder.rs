@@ -6738,4 +6738,28 @@ mod tests {
             collection_id(&dir.path().join("real/../real"))
         );
     }
+
+    #[test]
+    fn clone_excludes_state_and_secrets_and_move_preserves_everything() {
+        let dir = TempDir::new("clone-move");
+        let source = dir.path().join("source");
+        create(&source, "Source").unwrap();
+        fs::write(source.join("ping.yml"), "info:\n  name: Ping\n").unwrap();
+        fs::create_dir_all(source.join(".nyawit/bru-backup-x")).unwrap();
+        fs::write(source.join(".nyawit/bru-backup-x/ping.bru"), "secret").unwrap();
+        fs::write(source.join(".env"), "TOKEN=literal\n").unwrap();
+        fs::create_dir_all(source.join(".git")).unwrap();
+        fs::write(source.join(".git/config"), "x").unwrap();
+        let cloned = dir.path().join("cloned");
+        clone_collection_tree(&source, &cloned).unwrap();
+        assert!(cloned.join("ping.yml").is_file());
+        assert!(!cloned.join(".nyawit").exists());
+        assert!(!cloned.join(".env").exists());
+        assert!(!cloned.join(".git").exists());
+        let moved = dir.path().join("moved");
+        move_dir(&source, &moved).unwrap();
+        assert!(!source.exists());
+        assert!(moved.join(".git/config").is_file());
+        assert!(moved.join(".env").is_file());
+    }
 }

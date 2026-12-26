@@ -1087,6 +1087,7 @@ fn rename_collection_file(state: &mut AppState, id: &str, _original: &str) {
         editor.path = target;
         editor.name.clone_from(&file.name);
     }
+    nyawit_store::collection_folder::refresh_baseline(&root);
     super::collection_menu::refresh_collection_files(state);
 }
 

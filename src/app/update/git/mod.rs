@@ -1313,6 +1313,15 @@ fn connect_collection_git(state: &mut AppState, collection_id: &str) -> Task<Mes
             Some(crate::i18n::tr("Enter the collection's remote URL first").to_owned());
         return Task::none();
     }
+    // Validate before anything is written: an ext:: remote must
+    // not be recorded, let alone contacted.
+    let url = match vcs::validate_remote_url(&url) {
+        Ok(url) => url.to_owned(),
+        Err(e) => {
+            state.status_message = Some(e.to_string());
+            return Task::none();
+        }
+    };
     let Some(root) = state.folder_collections.get(collection_id).cloned() else {
         state.status_message =
             Some(crate::i18n::tr("That collection is not a folder collection").to_owned());
@@ -1328,6 +1337,42 @@ fn connect_collection_git(state: &mut AppState, collection_id: &str) -> Task<Mes
         .iter()
         .find(|c| c.id == collection_id)
         .map_or_else(|| "Collection".to_owned(), |c| c.name.clone());
+    // Atomic: snapshot everything the connect touches and roll it
+    // all back if any step fails, so a half-connected collection
+    // (manifest entry without repo, repo without remote,
+    // gitignore without either) never persists.
+    let manifest_path = state.workspace_dir.join("workspace.yml");
+    let manifest_before = std::fs::read(&manifest_path).ok();
+    let workspace_gitignore = state.workspace_dir.join(".gitignore");
+    let workspace_gitignore_before = std::fs::read(&workspace_gitignore).ok();
+    let git_before = root.join(".git").exists();
+    let origin_before = vcs::remote_url(&root);
+    let rollback = |state: &mut AppState| {
+        match &manifest_before {
+            Some(bytes) => {
+                let _ = std::fs::write(&manifest_path, bytes);
+            }
+            None => {
+                let _ = std::fs::remove_file(&manifest_path);
+            }
+        }
+        match &workspace_gitignore_before {
+            Some(bytes) => {
+                let _ = std::fs::write(&workspace_gitignore, bytes);
+            }
+            None => {
+                let _ = std::fs::remove_file(&workspace_gitignore);
+            }
+        }
+        if !git_before {
+            let _ = std::fs::remove_dir_all(root.join(".git"));
+        } else if let Some(previous) = &origin_before {
+            let _ = vcs::set_remote(&root, previous);
+        } else {
+            let _ = vcs::remove_remote(&root, "origin");
+        }
+        let _ = state;
+    };
     match nyawit_store::bruno_workspace::set_collection_remote(
         &state.workspace_dir,
         &root,
@@ -1348,12 +1393,18 @@ fn connect_collection_git(state: &mut AppState, collection_id: &str) -> Task<Mes
                     nyawit_store::bruno_workspace::write_manifest(&state.workspace_dir, &manifest)
                 });
             if let Err(e) = listed {
-                state.status_message = Some(format!("Couldn't record the remote: {e}"));
+                rollback(state);
+                state.status_message = Some(format!(
+                    "Couldn't record the remote: {e}; nothing was changed"
+                ));
                 return Task::none();
             }
         }
         Err(e) => {
-            state.status_message = Some(format!("Couldn't record the remote: {e}"));
+            rollback(state);
+            state.status_message = Some(format!(
+                "Couldn't record the remote: {e}; nothing was changed"
+            ));
             return Task::none();
         }
     }
@@ -1362,27 +1413,37 @@ fn connect_collection_git(state: &mut AppState, collection_id: &str) -> Task<Mes
         crate::services::vcs::Folder::Repository
     ) && let Err(e) = crate::services::vcs::init(&root)
     {
+        rollback(state);
         state.status_message = Some(format!(
-            "Couldn't initialise the collection's repository: {e}"
+            "Couldn't initialise the collection's repository: {e}; nothing was changed"
         ));
         return Task::none();
     }
     if let Err(e) = crate::services::vcs::set_remote(&root, &url) {
-        state.status_message = Some(format!("Couldn't set the collection's remote: {e}"));
+        rollback(state);
+        state.status_message = Some(format!(
+            "Couldn't set the collection's remote: {e}; nothing was changed"
+        ));
         return Task::none();
     }
-    exclude_from_workspace_git(state, &root);
+    if let Err(e) = exclude_from_workspace_git(state, &root) {
+        rollback(state);
+        state.status_message = Some(format!(
+            "Couldn't exclude the collection from the workspace Git: {e}; nothing was changed"
+        ));
+        return Task::none();
+    }
     state.git_remote_input.clear();
     state.status_message = Some(format!("Connected '{name}' to {url}"));
     jobs::enqueue(state, GitJob::Refresh)
 }
 
 /// Keeps a separately-linked collection out of the workspace's Git: its
-/// workspace-relative path joins the workspace `.gitignore`. Best
-/// effort — a folder outside the workspace has nothing to exclude.
-fn exclude_from_workspace_git(state: &AppState, folder: &std::path::Path) {
+/// workspace-relative path joins the workspace `.gitignore`. A folder
+/// outside the workspace has nothing to exclude.
+fn exclude_from_workspace_git(state: &AppState, folder: &std::path::Path) -> std::io::Result<()> {
     let Ok(relative) = folder.strip_prefix(&state.workspace_dir) else {
-        return;
+        return Ok(());
     };
     let line = format!("/{}/", relative.to_string_lossy().replace('\\', "/"));
     let gitignore = state.workspace_dir.join(".gitignore");
@@ -1391,7 +1452,7 @@ fn exclude_from_workspace_git(state: &AppState, folder: &std::path::Path) {
         .lines()
         .any(|existing_line| existing_line.trim() == line)
     {
-        return;
+        return Ok(());
     }
     let mut text = existing;
     if !text.is_empty() && !text.ends_with('\n') {
@@ -1399,12 +1460,7 @@ fn exclude_from_workspace_git(state: &AppState, folder: &std::path::Path) {
     }
     text.push_str(&line);
     text.push('\n');
-    if let Err(e) = std::fs::write(&gitignore, text) {
-        log::warn!(
-            "couldn't exclude {} from the workspace Git: {e}",
-            folder.display()
-        );
-    }
+    std::fs::write(&gitignore, text)
 }
 
 fn pick_folder() -> Task<Message> {

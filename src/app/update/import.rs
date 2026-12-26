@@ -821,8 +821,12 @@ fn import_project_folder(root: std::path::PathBuf) -> Task<Message> {
     Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
-                let files = read_project_folder(&root)?;
-                nyawit_formats::import::project::import_project(&files)
+                let (files, skipped) = read_project_folder_reported(&root)?;
+                let mut outcome = nyawit_formats::import::project::import_project(&files)?;
+                // Caps and skips are reported, never silent: the
+                // summary names what did not come in.
+                outcome.warnings.extend(skipped);
+                Ok(outcome)
             })
             .await
             .map_err(|e| e.to_string())
@@ -840,8 +844,10 @@ fn import_project_folder(root: std::path::PathBuf) -> Task<Message> {
 /// bounded by [`PROJECT_MAX_FILES`] and [`PROJECT_MAX_FILE_BYTES`]. Only a
 /// failure to read `root` itself is an error; an unreadable entry below it
 /// is skipped, as are symlinks (a link could leave the picked folder).
-fn read_project_folder(root: &std::path::Path) -> Result<Vec<(String, String)>, String> {
-    collect_project_files(root, PROJECT_MAX_FILES, PROJECT_MAX_FILE_BYTES)
+fn read_project_folder_reported(
+    root: &std::path::Path,
+) -> Result<(Vec<(String, String)>, Vec<String>), String> {
+    collect_project_files_reported(root, PROJECT_MAX_FILES, PROJECT_MAX_FILE_BYTES)
 }
 
 fn collect_project_files(
@@ -849,49 +855,99 @@ fn collect_project_files(
     max_files: usize,
     max_bytes: usize,
 ) -> Result<Vec<(String, String)>, String> {
+    Ok(collect_project_files_reported(root, max_files, max_bytes)?.0)
+}
+
+/// [`collect_project_files`] plus a named report of everything
+/// skipped: past the file cap, past the size cap, not UTF-8, or
+/// a symlink. Names are capped; the rest are counted.
+fn collect_project_files_reported(
+    root: &std::path::Path,
+    max_files: usize,
+    max_bytes: usize,
+) -> Result<(Vec<(String, String)>, Vec<String>), String> {
     let mut files = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    let mut skipped_total = 0usize;
+    let mut note = |skipped: &mut Vec<String>, total: &mut usize, what: String| {
+        *total += 1;
+        if skipped.len() < 20 {
+            skipped.push(what);
+        }
+    };
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        if files.len() >= max_files {
-            break;
-        }
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(e) if dir == root => {
                 return Err(format!("Couldn't read {}: {e}", dir.display()));
             }
-            Err(_) => continue,
+            Err(e) => {
+                note(
+                    &mut skipped,
+                    &mut skipped_total,
+                    format!("skipped unreadable folder {}: {e}", dir.display()),
+                );
+                continue;
+            }
         };
-        // Sorted, so the truncation at `max_files` is the same every run.
         let mut entries: Vec<std::fs::DirEntry> = entries.flatten().collect();
         entries.sort_by_key(std::fs::DirEntry::file_name);
         let mut subdirs = Vec::new();
         for entry in entries {
-            if files.len() >= max_files {
-                break;
-            }
             let Ok(file_type) = entry.file_type() else {
                 continue;
             };
+            let path = entry.path();
             if file_type.is_symlink() {
+                if is_project_file(&path) || path.is_dir() {
+                    note(
+                        &mut skipped,
+                        &mut skipped_total,
+                        format!("skipped symlink {}", path.display()),
+                    );
+                }
                 continue;
             }
-            let path = entry.path();
             if file_type.is_dir() {
                 if !is_skipped_project_dir(&entry.file_name().to_string_lossy()) {
                     subdirs.push(path);
                 }
-            } else if file_type.is_file()
-                && let Some(pair) = read_project_file(root, &path, max_bytes)
-            {
-                files.push(pair);
+            } else if file_type.is_file() && is_project_file(&path) {
+                if files.len() >= max_files {
+                    note(
+                        &mut skipped,
+                        &mut skipped_total,
+                        format!(
+                            "skipped {}: import cap of {max_files} files reached",
+                            path.display()
+                        ),
+                    );
+                    continue;
+                }
+                match read_project_file(root, &path, max_bytes) {
+                    Some(pair) => files.push(pair),
+                    None => note(
+                        &mut skipped,
+                        &mut skipped_total,
+                        format!(
+                            "skipped {}: larger than {max_bytes} bytes or not UTF-8 text",
+                            path.display()
+                        ),
+                    ),
+                }
             }
         }
-        // Reversed, so subdirectories are visited in their sorted order.
         subdirs.reverse();
         stack.extend(subdirs);
     }
-    Ok(files)
+    if skipped_total > skipped.len() {
+        skipped.push(format!(
+            "… and {} more skipped files",
+            skipped_total - skipped.len()
+        ));
+    }
+    Ok((files, skipped))
 }
 
 /// One file's `(relative path, text)`, or `None` when it is not a project

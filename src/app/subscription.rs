@@ -560,8 +560,12 @@ struct WorkspaceWatcher {
 /// were created, deleted or renamed inside them.
 struct FolderWatch {
     root: std::path::PathBuf,
-    /// Collection file -> `(mtime-nanos, size)`.
-    files: std::collections::HashMap<std::path::PathBuf, (u64, u64)>,
+    /// Collection file -> `(mtime-nanos, size, content hash)`.
+    /// The hash catches an edit that preserves mtime+size
+    /// (`touch -r`, a coarse filesystem clock), checked on a
+    /// rotating slice each poll so no poll reads the whole tree.
+    files: std::collections::HashMap<std::path::PathBuf, (u64, u64, Option<String>)>,
+    hash_cursor: usize,
     /// Directories seen at the last poll.
     dirs: std::collections::HashMap<std::path::PathBuf, u64>,
     /// The first poll only baselines; it reports nothing.
@@ -599,6 +603,7 @@ impl FolderWatch {
         Self {
             root,
             files: std::collections::HashMap::new(),
+            hash_cursor: 0,
             dirs: std::collections::HashMap::new(),
             baselined: false,
             pending: std::collections::HashSet::new(),
@@ -613,15 +618,46 @@ impl FolderWatch {
             std::collections::HashSet::new();
 
         // Known files: stat each; a vanished or restamped file changed.
-        let known: Vec<std::path::PathBuf> = self.files.keys().cloned().collect();
+        let mut known: Vec<std::path::PathBuf> = self.files.keys().cloned().collect();
+        known.sort();
+        // Rotating hash slice: every known file is content-checked
+        // about every 15 polls (~30 s), a few files per poll.
+        let slice = (known.len() / 15).max(8).min(known.len().max(1));
+        let hash_paths: std::collections::HashSet<std::path::PathBuf> = if known.is_empty() {
+            Default::default()
+        } else {
+            (0..slice)
+                .map(|i| known[(self.hash_cursor + i) % known.len()].clone())
+                .collect()
+        };
+        self.hash_cursor = self.hash_cursor.wrapping_add(slice);
         for path in known {
             match std::fs::metadata(&path) {
                 Ok(meta) => {
-                    let now = stamp(&meta);
-                    if self.files.get(&path) != Some(&now) {
-                        self.files.insert(path.clone(), now);
-                        changed.insert(path);
+                    let (mtime, size) = stamp(&meta);
+                    let previous = self.files.get(&path).cloned();
+                    let stamp_changed = previous.as_ref().is_none_or(|(old_mtime, old_size, _)| {
+                        (*old_mtime, *old_size) != (mtime, size)
+                    });
+                    let mut hash = previous.and_then(|(_, _, hash)| hash);
+                    if stamp_changed || hash_paths.contains(&path) || hash.is_none() {
+                        if size <= 4 * 1024 * 1024
+                            && let Ok(bytes) = std::fs::read(&path)
+                        {
+                            let now_hash = nyawit_core::auth_sign::sha256_hex(&bytes);
+                            if let Some(old_hash) = &hash
+                                && *old_hash != now_hash
+                                && !stamp_changed
+                            {
+                                changed.insert(path.clone());
+                            }
+                            hash = Some(now_hash);
+                        }
                     }
+                    if stamp_changed {
+                        changed.insert(path.clone());
+                    }
+                    self.files.insert(path, (mtime, size, hash));
                 }
                 Err(_) => {
                     self.files.remove(&path);
@@ -651,10 +687,20 @@ impl FolderWatch {
                     }
                 } else if watched_file(&path)
                     && let Ok(meta) = entry.metadata()
-                    && self.files.insert(path.clone(), stamp(&meta)).is_none()
-                    && self.baselined
+                    && !self.files.contains_key(&path)
                 {
-                    changed.insert(path);
+                    let (mtime, size) = stamp(&meta);
+                    let hash = if size <= 4 * 1024 * 1024 {
+                        std::fs::read(&path)
+                            .ok()
+                            .map(|bytes| nyawit_core::auth_sign::sha256_hex(&bytes))
+                    } else {
+                        None
+                    };
+                    self.files.insert(path.clone(), (mtime, size, hash));
+                    if self.baselined {
+                        changed.insert(path);
+                    }
                 }
             }
         }
@@ -1113,6 +1159,21 @@ mod tests {
         std::fs::remove_file(root.join("api/sub/post.yml")).unwrap();
         assert_eq!(watch.poll(), None);
         assert_eq!(watch.poll(), Some(1));
+
+        // Same size, mtime preserved (touch -r): the rotating
+        // content hash still sees the edit. Simulate the preserved
+        // stamp by writing the new stamp over the stored one,
+        // keeping the old hash.
+        let get = root.join("api/get.yml");
+        std::fs::write(&get, "name: Get v2 longer!\n").unwrap();
+        let meta = std::fs::metadata(&get).unwrap();
+        let (mtime, size) = stamp(&meta);
+        if let Some(entry) = watch.files.get_mut(&get) {
+            entry.0 = mtime;
+            entry.1 = size;
+        }
+        assert_eq!(watch.poll(), None, "hash change seen, not yet confirmed");
+        assert_eq!(watch.poll(), Some(1), "same-size edit reported");
 
         // Ignored trees never report.
         std::fs::create_dir_all(root.join(".git")).unwrap();

@@ -1239,4 +1239,36 @@ mod tests {
             "a file that never loaded is not deleted by the write"
         );
     }
+
+    #[test]
+    fn a_broken_manifest_is_never_overwritten_and_bru_globals_survive_a_save() {
+        let dir = TempDir::new("bruno-workspace-broken");
+        let root = dir.path().join("ws");
+        create(&root, "WS").unwrap();
+        let manifest = root.join(WORKSPACE_YML);
+        fs::write(&manifest, "collections: [unclosed\n").unwrap();
+        let parsed = WorkspaceManifest {
+            name: "WS".to_owned(),
+            collections: Vec::new(),
+            extra: empty_mapping(),
+            info_extra: empty_mapping(),
+        };
+        assert!(write_manifest(&root, &parsed).is_err());
+        assert_eq!(
+            fs::read_to_string(&manifest).unwrap(),
+            "collections: [unclosed\n",
+            "the broken manifest is left byte-for-byte"
+        );
+        // A global .bru environment is listed by the gate and a
+        // YAML save never deletes it as a side effect.
+        fs::create_dir_all(root.join("environments")).unwrap();
+        fs::write(
+            root.join("environments/legacy.bru"),
+            "vars {\n  baseUrl: https://legacy.example\n}\n",
+        )
+        .unwrap();
+        assert_eq!(global_bru_environments(&root), ["legacy.bru"]);
+        write_global_environments(&root, &[]).unwrap();
+        assert!(root.join("environments/legacy.bru").is_file());
+    }
 }

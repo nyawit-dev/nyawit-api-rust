@@ -122,6 +122,13 @@ fn load_folder(dir: &Path, options: &RunOptions) -> Result<Loaded, String> {
             outcome.environments.extend(read.environments);
             outcome.warnings.extend(read.warnings);
         }
+        let bru_globals = nyawit_store::bruno_workspace::global_bru_environments(dir);
+        if !bru_globals.is_empty() {
+            return Err(format!(
+                "global environments {} still use the legacy .bru format; open the workspace in Nyawit API and migrate them to YAML first",
+                bru_globals.join(", ")
+            ));
+        }
         outcome
             .environments
             .extend(nyawit_store::bruno_workspace::global_environments(dir));

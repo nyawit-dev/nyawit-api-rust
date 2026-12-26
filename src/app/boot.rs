@@ -1085,6 +1085,17 @@ pub(crate) fn persist_workspace_folders(state: &mut AppState) {
             .filter(|env| state.folder_environments.get(&env.id) == Some(&state.workspace_dir))
             .cloned()
             .collect();
+        // Global environments still in .bru form are never
+        // rewritten or deleted by a save: migrate them first.
+        let bru_globals =
+            nyawit_store::bruno_workspace::global_bru_environments(&state.workspace_dir);
+        if !bru_globals.is_empty() {
+            state.status_message = Some(format!(
+                "Global environments {} still use .bru; saving them waits for migration to YAML",
+                bru_globals.join(", ")
+            ));
+            return;
+        }
         let fingerprint = fingerprint_of(&globals);
         if state.persisted_global_envs == Some(fingerprint) {
             // Unchanged since the last successful write.
@@ -1445,7 +1456,7 @@ pub(crate) fn write_folder_collection(
         .filter(|env| state.folder_environments.get(&env.id) == Some(&root))
         .cloned()
         .collect();
-    nyawit_store::collection_folder::write_scoped(
+    let report = nyawit_store::collection_folder::write_scoped_report(
         &root,
         &collection,
         &groups,
@@ -1458,6 +1469,11 @@ pub(crate) fn write_folder_collection(
         &preserve,
     )
     .map_err(|e| e.to_string())?;
+    // Secret literals written to YAML and foreign files preserved
+    // are named in the status line, never silently committed-able.
+    if !report.warnings.is_empty() {
+        state.status_message = Some(report.warnings.join("; "));
+    }
     // Re-baseline the folder watcher on what was just written, so our
     // own save is never reported back as an external edit, reload and all.
     state

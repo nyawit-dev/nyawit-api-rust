@@ -554,28 +554,16 @@ fn expand_home(text: &str) -> PathBuf {
     PathBuf::from(text)
 }
 
-/// Copies a collection folder tree, leaving `.git` behind: a clone is a
-/// new collection, not the same repository.
+/// Copies a collection folder tree for a clone: `.git`, local
+/// state (`.nyawit`, migration backups), `.env*` and
+/// `node_modules` stay behind, symlinks out of the source are
+/// skipped, and every copied file is hash-verified. A clone is a
+/// new collection, not the same repository — and never carries
+/// the source's secrets or backups.
 fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(target)
-        .map_err(|e| format!("Couldn't create {}: {e}", target.display()))?;
-    let entries = std::fs::read_dir(source)
-        .map_err(|e| format!("Couldn't read {}: {e}", source.display()))?;
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if name == ".git" {
-            continue;
-        }
-        let from = entry.path();
-        let to = target.join(&name);
-        if from.is_dir() {
-            copy_tree(&from, &to)?;
-        } else {
-            std::fs::copy(&from, &to)
-                .map_err(|e| format!("Couldn't copy {}: {e}", from.display()))?;
-        }
-    }
-    Ok(())
+    nyawit_store::collection_folder::clone_collection_tree(source, target)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// Points a copied folder's marker at its new name.

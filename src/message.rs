@@ -1707,6 +1707,12 @@ pub enum RepoHealth {
     Missing,
     /// The folder exists but is no longer a repository.
     NotARepository,
+    /// Tracked by an enclosing repository (a collection inside a
+    /// workspace repo): not its own repo, and init must not nest one.
+    TrackedByParent {
+        root: String,
+        branch: String,
+    },
     Failed(String),
 }
 
