@@ -418,19 +418,17 @@ pub fn create(root: &Path, name: &str) -> Result<()> {
 /// directory, keyed by the workspace folder's stable hash — so the
 /// workspace folder itself carries no `.nyawit/` at all.
 pub fn state_dir_for(data_dir: &Path, workspace: &Path) -> PathBuf {
-    let key = stable_id(&format!(
-        "workspace:{}",
-        crate::collection_folder::canonical_root(workspace)
-            .to_string_lossy()
-            .replace('\\', "/")
-    ));
+    let key = stable_id(&format!("workspace:{}", root_seed(workspace)));
     data_dir.join("state").join(key)
 }
 
 fn root_seed(root: &Path) -> String {
-    crate::collection_folder::canonical_root(root)
+    let seed = crate::collection_folder::canonical_root(root)
         .to_string_lossy()
-        .replace('\\', "/")
+        .replace('\\', "/");
+    #[cfg(windows)]
+    let seed = seed.to_ascii_lowercase();
+    seed
 }
 
 /// The legacy `.bru` global environment files under `root`, if any:

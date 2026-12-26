@@ -4292,7 +4292,29 @@ pub fn canonical_root(root: &Path) -> PathBuf {
             other => out.push(other.as_os_str()),
         }
     }
-    out
+    // Canonicalize the nearest existing ancestor and re-attach the
+    // rest: identity must not change when the folder is created.
+    // On Windows the lexical form can carry 8.3 short names
+    // (`RUNNER~1`) that canonicalize expands once the path exists,
+    // which would mint a second identity for the same folder.
+    let mut ancestor = out.as_path();
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        if let Ok(canonical) = fs::canonicalize(ancestor) {
+            let mut resolved = strip_verbatim(canonical);
+            for part in rest.iter().rev() {
+                resolved.push(part);
+            }
+            return resolved;
+        }
+        match (ancestor.parent(), ancestor.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_os_string());
+                ancestor = parent;
+            }
+            _ => return out,
+        }
+    }
 }
 
 /// Whether `path` (a directory about to be descended into) stays
