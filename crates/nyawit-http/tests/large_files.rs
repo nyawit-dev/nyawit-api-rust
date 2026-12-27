@@ -268,6 +268,7 @@ async fn the_timeout_still_applies_when_a_spool_dir_is_set() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)] // one interrupted-then-resumed scenario, kept whole
 async fn download_resumes_with_range_from_part_file() {
     let dir = temp_dir("resume");
     let payload = dir.join("payload.bin");
