@@ -330,14 +330,22 @@ async fn download_resumes_with_range_from_part_file() {
     // (resume_offset refuses size >= total), so cut it back to a
     // genuinely interrupted state before the resume send.
     for entry in std::fs::read_dir(&downloads).unwrap().flatten() {
-        if entry.file_name().to_string_lossy().ends_with(".part")
-            && entry.metadata().unwrap().len() >= size
-        {
-            let file = std::fs::OpenOptions::new()
-                .write(true)
-                .open(entry.path())
-                .unwrap();
-            file.set_len(size / 2).unwrap();
+        if entry.file_name().to_string_lossy().ends_with(".part") {
+            let len = entry.metadata().unwrap().len();
+            if len >= size {
+                let file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(entry.path())
+                    .unwrap();
+                file.set_len(size / 2).unwrap();
+            } else if len == 0 {
+                // The cancel can also land before the first buffered
+                // write reaches disk (seen on macOS), leaving an
+                // empty .part that resume_offset rightly refuses.
+                // Seed it with the payload's first half: exactly the
+                // interrupted state this test means to resume from.
+                std::fs::write(entry.path(), &bytes[..(size / 2) as usize]).unwrap();
+            }
         }
     }
 
