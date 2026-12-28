@@ -478,15 +478,10 @@ fn confirm_create(state: &mut AppState) -> Task<Message> {
     match created {
         Ok(()) => {
             state.sidebar.create_collection = None;
-            super::super::workspaces::reload_workspace(state);
-            refresh_collection_files(state);
-            if let Some(collection) = state
-                .collections
-                .iter()
-                .find(|c| state.folder_collections.get(&c.id) == Some(&root))
-            {
-                state.sidebar.expanded.insert(collection.id.clone());
-            }
+            // The reload applies the new collection; expand it once it
+            // lands instead of before (the load clears the expanded set).
+            state.pending_expand_collection = Some(root.clone());
+            let task = super::super::workspaces::reload_workspace(state);
             state.status_message = Some(format!(
                 "{} '{name}' at {}",
                 if dialog.clone_of.is_some() {
@@ -496,6 +491,7 @@ fn confirm_create(state: &mut AppState) -> Task<Message> {
                 },
                 root.display()
             ));
+            return task;
         }
         Err(e) => {
             let _ = std::fs::remove_dir_all(&root);
@@ -595,8 +591,10 @@ fn rename_marker(root: &Path, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Rescans every open collection folder for app / JS files and maps each
-/// to the tree row it sits under.
+/// Rescans the loaded folders of every open collection for app / JS
+/// files and maps each to the tree row it sits under. Only loaded
+/// directories are read, one level each — unopened folders stay cold
+/// until the user expands them.
 pub(in crate::app) fn refresh_collection_files(state: &mut AppState) {
     let mut files = Vec::new();
     let roots: Vec<(String, PathBuf)> = state
@@ -612,31 +610,87 @@ pub(in crate::app) fn refresh_collection_files(state: &mut AppState) {
             let chain = crate::app::boot::group_chain(state, Some(&group_id)).join("/");
             chains.insert(chain, group_id);
         }
-        for entry in nyawit_store::collection_folder::scan_collection_files(&root) {
-            let parent_dir = entry
-                .relative
-                .rsplit_once('/')
-                .map_or("", |(parent, _)| parent);
-            let (parent_id, parent_is_collection) = if parent_dir.is_empty() {
+        let mut dirs: Vec<String> = state
+            .lazy
+            .loaded_dirs
+            .get(&collection_id)
+            .map(|dirs| dirs.iter().cloned().collect())
+            .unwrap_or_default();
+        if !dirs.iter().any(String::is_empty) {
+            dirs.push(String::new());
+        }
+        for dir in dirs {
+            let (parent_id, parent_is_collection) = if dir.is_empty() {
                 (collection_id.clone(), true)
-            } else if let Some(group_id) = chains.get(parent_dir) {
+            } else if let Some(group_id) = chains.get(&dir) {
                 (group_id.clone(), false)
             } else {
                 continue;
             };
-            files.push(CollectionFile {
-                id: CollectionFile::make_id(&collection_id, &entry.relative),
-                collection_id: collection_id.clone(),
-                parent_id,
-                parent_is_collection,
-                name: entry.name,
-                relative: entry.relative,
-                kind: entry.kind,
-            });
+            for entry in nyawit_store::collection_folder::scan_collection_files_in_dir(&root, &dir)
+            {
+                files.push(CollectionFile {
+                    id: CollectionFile::make_id(&collection_id, &entry.relative),
+                    collection_id: collection_id.clone(),
+                    parent_id: parent_id.clone(),
+                    parent_is_collection,
+                    name: entry.name,
+                    relative: entry.relative,
+                    kind: entry.kind,
+                });
+            }
         }
     }
     files.sort_by(|a, b| a.id.cmp(&b.id));
     state.sidebar.collection_files = files;
+}
+
+/// Replaces the app / JS file rows under one folder level with the
+/// entries its background level read found (`chain` joined with `/`,
+/// empty for the collection root).
+pub(in crate::app) fn apply_collection_files_for_level(
+    state: &mut AppState,
+    collection_id: &str,
+    chain: &str,
+    entries: Vec<nyawit_store::collection_folder::CollectionFileEntry>,
+) {
+    let (parent_id, parent_is_collection) = if chain.is_empty() {
+        (collection_id.to_owned(), true)
+    } else {
+        let Some(group_id) = state
+            .groups
+            .iter()
+            .filter(|g| {
+                workspace::root_collection_of(&state.groups, &g.id).as_deref()
+                    == Some(collection_id)
+            })
+            .find(|g| crate::app::boot::group_chain(state, Some(&g.id)).join("/") == chain)
+            .map(|g| g.id.clone())
+        else {
+            return;
+        };
+        (group_id, false)
+    };
+    state.sidebar.collection_files.retain(|file| {
+        !(file.collection_id == collection_id
+            && file.parent_id == parent_id
+            && file.parent_is_collection == parent_is_collection)
+    });
+    for entry in entries {
+        state.sidebar.collection_files.push(CollectionFile {
+            id: CollectionFile::make_id(collection_id, &entry.relative),
+            collection_id: collection_id.to_owned(),
+            parent_id: parent_id.clone(),
+            parent_is_collection,
+            name: entry.name,
+            relative: entry.relative,
+            kind: entry.kind,
+        });
+    }
+    state
+        .sidebar
+        .collection_files
+        .sort_by(|a, b| a.id.cmp(&b.id));
 }
 
 /// The directory a collection/folder row's files live in.
@@ -772,7 +826,9 @@ fn confirm_new_file(state: &mut AppState) -> Task<Message> {
 }
 
 fn open_file(state: &mut AppState, id: &str) -> Task<Message> {
-    refresh_collection_files(state);
+    if !state.sidebar.collection_files.iter().any(|f| f.id == id) {
+        refresh_collection_files(state);
+    }
     let Some(file) = state
         .sidebar
         .collection_files
@@ -925,8 +981,7 @@ fn clone_item(state: &mut AppState, id: &str) -> Task<Message> {
         return open_create(state, Some(id.to_owned()));
     }
     if state.groups.iter().any(|g| g.id == id) {
-        clone_folder(state, id);
-        return Task::none();
+        return clone_folder(state, id);
     }
     if let Some(request) = state.requests.values().flatten().find(|r| r.id == id) {
         let collection_id = request.collection_id.clone();
@@ -1006,13 +1061,13 @@ fn clone_file(state: &mut AppState, file: &CollectionFile) -> Task<Message> {
 }
 
 /// Duplicates a folder subtree beside the original, requests included.
-fn clone_folder(state: &mut AppState, id: &str) {
+fn clone_folder(state: &mut AppState, id: &str) -> Task<Message> {
     crate::app::lazy::ensure_subtree(state, id);
     let Some(original) = state.groups.iter().find(|g| g.id == id).cloned() else {
-        return;
+        return Task::none();
     };
     let Some(collection_id) = workspace::root_collection_of(&state.groups, id) else {
-        return;
+        return Task::none();
     };
     let siblings: Vec<String> = state
         .groups
@@ -1094,11 +1149,14 @@ fn clone_folder(state: &mut AppState, id: &str) {
     // Identity is the file's place: write the folder tree, then reload
     // so the copies take the ids their files derive.
     crate::app::boot::persist_workspace_folders(state);
-    if state.folder_collections.contains_key(&collection_id) {
-        super::super::workspaces::reload_workspace(state);
+    let task = if state.folder_collections.contains_key(&collection_id) {
+        super::super::workspaces::reload_workspace(state)
+    } else {
         refresh_collection_files(state);
-    }
+        Task::none()
+    };
     state.status_message = Some(format!("Cloned folder '{copy_name}'"));
+    task
 }
 
 fn copy_item(state: &mut AppState, id: &str) -> Task<Message> {

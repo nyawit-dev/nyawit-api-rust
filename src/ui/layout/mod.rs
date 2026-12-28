@@ -105,9 +105,6 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     if custom_frame {
         frame = frame.push(title_bar::view(state, t));
     }
-    if let Some(banner) = dialogs::bru_workspace_banner(state, t) {
-        frame = frame.push(banner);
-    }
     frame = frame.push(body);
     // IntelliJ's Git tool window: along the bottom, above the status
     // bar, apart from the Commit window in the sidebar.
@@ -442,11 +439,6 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
         0.4,
     );
     let mut panel = column![].height(Length::Fill);
-    if state.sidebar.panel == SidebarPanel::Collections
-        && let Some(banner) = dialogs::bru_collection_banner(state, t)
-    {
-        panel = panel.push(banner);
-    }
     panel = panel.push(panel_content);
     if let Some((ext_id, tree)) = state
         .sidebar
@@ -755,11 +747,12 @@ fn main_area<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message
             example_tab::view(state, t)
         ]
     } else {
-        let mut main_col = column![tab_bar::multi_tab_bar(state, !custom_frame(state), t)];
-        if let Some(banner) = dialogs::bru_file_banner(state, t) {
-            main_col = main_col.push(banner);
-        }
-        main_col.push(url_bar(state, t)).push(panes(state, t))
+        let main_col = column![
+            tab_bar::multi_tab_bar(state, !custom_frame(state), t),
+            url_bar(state, t),
+            panes(state, t)
+        ];
+        main_col
     }
     .spacing(0)
     .height(Length::Fill);

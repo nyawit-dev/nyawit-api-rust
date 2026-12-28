@@ -12,6 +12,7 @@ use nyawit_core::store::HistoryStore;
 use crate::app::AppState;
 use crate::message::{GitMsg, Message, SidebarMsg, SidebarPanel};
 
+pub(in crate::app) use collection_menu::apply_collection_files_for_level;
 pub(in crate::app) use collection_menu::refresh_collection_files;
 pub(in crate::app) use environments::ensure_editor_open;
 pub(in crate::app) use environments::save as save_environment;

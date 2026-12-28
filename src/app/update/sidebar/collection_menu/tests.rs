@@ -14,7 +14,8 @@ fn send(state: &mut AppState, msg: SidebarMsg) {
     if matches!(msg, SidebarMsg::NewCollection) {
         let _ = crate::app::update::update(state, crate::message::Message::Sidebar(msg));
     } else {
-        let _ = handle(state, msg);
+        let task = handle(state, msg);
+        crate::app::settle(state, task);
     }
 }
 

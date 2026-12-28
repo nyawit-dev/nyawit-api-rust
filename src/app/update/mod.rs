@@ -28,6 +28,7 @@ mod workspaces;
 
 pub(crate) use git::branch_task as git_branch_task;
 pub(crate) use git::default_identity_task as git_default_identity_task;
+pub(in crate::app) use sidebar::apply_collection_files_for_level;
 pub(crate) use sidebar::apply_data_extensions;
 pub(in crate::app) use sidebar::ensure_editor_open;
 pub(crate) use sidebar::extensions_auto_update_task;
@@ -35,7 +36,6 @@ pub(crate) use sidebar::extensions_cleanup_task;
 pub(crate) use sidebar::extensions_defaults_task;
 pub(in crate::app) use sidebar::finish_rename;
 pub(crate) use window::decorations_toggle as window_decorations_toggle;
-pub(in crate::app) use workspaces::ask_bru_migration_if_needed;
 pub(in crate::app) use workspaces::bru_folders_in_workspace;
 pub(in crate::app) use workspaces::restore_migrated_env_values;
 mod ws;
@@ -70,7 +70,14 @@ pub(crate) fn update(state: &mut AppState, message: Message) -> Task<Message> {
                     | crate::message::WorkspaceMsg::BruMigrationCancelled
                     | crate::message::WorkspaceMsg::BruMigrationDetailClosed
                     | crate::message::WorkspaceMsg::BruMigrationFinished(_)
-                    | crate::message::WorkspaceMsg::BruMigrationDialogClosed,
+                    | crate::message::WorkspaceMsg::BruMigrationDialogClosed
+                    | crate::message::WorkspaceMsg::CollectionOpenScanned { .. }
+                    | crate::message::WorkspaceMsg::WorkspaceOpenScanned { .. }
+                    | crate::message::WorkspaceMsg::WorkspaceFolderPrepared { .. }
+                    | crate::message::WorkspaceMsg::SwitchScanned { .. }
+                    | crate::message::WorkspaceMsg::SwitchLoaded { .. }
+                    | crate::message::WorkspaceMsg::ReloadScanned { .. }
+                    | crate::message::WorkspaceMsg::ReloadLoaded { .. },
                 )
         )
     {

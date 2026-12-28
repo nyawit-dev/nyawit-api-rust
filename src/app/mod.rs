@@ -165,8 +165,8 @@ pub struct AppState {
     pub workspace_dir: PathBuf,
     /// The open workspace dialog (create, rename or delete), if any.
     pub workspace_dialog: Option<crate::state::workspaces::WorkspaceDialog>,
-    /// The `.bru` migration state carrier (rendered as compact inline banners
-    /// + status bar progress, never a blocking modal).
+    /// The `.bru` migration state carrier (always shown as a modal
+    /// dialog; a running migration may be minimized to the status bar).
     pub bru_migration_dialog: Option<crate::state::workspaces::BruMigrationDialog>,
     /// Per-project legacy `.bru` migration status (`NotAsked`, `Dismissed`,
     /// `Migrating`, `Done`, `Failed`), keyed by folder path.
@@ -389,6 +389,14 @@ pub struct AppState {
     /// window first); input is held and a loading indicator shows until
     /// `BootLoaded` replaces this placeholder state.
     pub boot_loading: bool,
+    /// Generation of the latest background workspace operation (open,
+    /// switch, reload): a completion from an older generation is dropped.
+    pub workspace_op: u64,
+    /// The template environment to activate once a newly created
+    /// workspace finishes loading.
+    pub pending_active_env: Option<String>,
+    /// The collection folder root to expand once a reload lands.
+    pub pending_expand_collection: Option<std::path::PathBuf>,
     /// Bumped after every successful watcher reload and after every
     /// write the app itself makes to a watched folder: part of the
     /// watcher subscription's identity, so the stream restarts with a

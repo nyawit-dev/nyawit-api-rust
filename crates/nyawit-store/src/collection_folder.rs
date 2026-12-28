@@ -191,6 +191,45 @@ fn folder_name(root: &Path) -> String {
         .unwrap_or_else(|| "Collection".to_owned())
 }
 
+/// The collection name declared by the folder's marker (`info.name` in
+/// `opencollection.yml`, `name` in `bruno.json`), when it has a usable
+/// one. Reads only the marker instead of the whole collection, so
+/// opening a large folder does not parse every request just to learn
+/// its name.
+pub fn collection_name(root: &Path) -> String {
+    let yml = root.join(OPENCOLLECTION_YML);
+    if let Ok(text) = fs::read_to_string(&yml)
+        && let Ok(manifest) = crate::yaml_from_str::<serde_json::Value>(&text)
+        && let Some(name) = manifest
+            .get("info")
+            .and_then(|info| info.get("name"))
+            .and_then(|name| name.as_str())
+        && !name.trim().is_empty()
+    {
+        return name.to_owned();
+    }
+    let json = root.join(BRUNO_JSON);
+    if let Ok(text) = fs::read_to_string(&json)
+        && let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text)
+        && let Some(name) = manifest.get("name").and_then(|name| name.as_str())
+        && !name.trim().is_empty()
+    {
+        return name.to_owned();
+    }
+    folder_name(root)
+}
+
+/// Whether a directory entry is a folder, using the entry's own file
+/// type first: on Windows a separate stat per entry is the slow part
+/// of walking a big collection. A symlink still asks the filesystem
+/// (following links to a directory as before); the callers decide
+/// whether following it is allowed.
+fn entry_is_dir(entry: &fs::DirEntry) -> bool {
+    entry
+        .file_type()
+        .is_ok_and(|kind| kind.is_dir() || (kind.is_symlink() && entry.path().is_dir()))
+}
+
 /// The marker's ignore list (`extensions.bruno.ignore` in
 /// `opencollection.yml`, `ignore` in `bruno.json`), normalized to
 /// `/`-separated relative paths. An unreadable or unparseable marker
@@ -273,13 +312,16 @@ fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
         visited: &mut HashSet<PathBuf>,
         out: &mut Vec<(String, PathBuf)>,
     ) -> Result<()> {
-        let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        let mut entries: Vec<(PathBuf, bool)> = fs::read_dir(dir)
             .map_err(|e| CollectionFolderError::io("read", dir, e))?
             .flatten()
-            .map(|entry| entry.path())
+            .map(|entry| {
+                let is_dir = entry_is_dir(&entry);
+                (entry.path(), is_dir)
+            })
             .collect();
         entries.sort();
-        for path in entries {
+        for (path, is_dir) in entries {
             let name = path
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -291,7 +333,7 @@ fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
             if is_ignored(ignore, &relative) {
                 continue;
             }
-            if path.is_dir() {
+            if is_dir {
                 if !SKIP_DIRS.contains(&name.as_str())
                     && !name.starts_with('.')
                     && descendable(&path, root_canonical, visited)
@@ -380,6 +422,7 @@ fn managed_yaml_files(root: &Path) -> BTreeSet<String> {
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
+            let is_dir = entry_is_dir(&entry);
             let relative = path
                 .strip_prefix(root)
                 .unwrap_or(&path)
@@ -388,7 +431,7 @@ fn managed_yaml_files(root: &Path) -> BTreeSet<String> {
             if is_ignored(ignore, &relative) {
                 continue;
             }
-            if path.is_dir() {
+            if is_dir {
                 if !SKIP_DIRS.contains(&name.as_str())
                     && !name.starts_with('.')
                     && descendable(&path, root_canonical, visited)
@@ -501,6 +544,40 @@ pub enum CollectionFileKind {
     Js,
 }
 
+/// Pushes one file as a collection file entry when it is an app YAML or
+/// a JS script. `relative` is root-relative, `/`-separated.
+fn push_collection_file(
+    path: &Path,
+    relative: String,
+    name: String,
+    out: &mut Vec<CollectionFileEntry>,
+) {
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("js") => out.push(CollectionFileEntry {
+            relative,
+            name,
+            kind: CollectionFileKind::Js,
+        }),
+        Some("yml" | "yaml") => {
+            if let Ok(text) = fs::read_to_string(path)
+                && let Some(app) = app_name_of(&text)
+            {
+                out.push(CollectionFileEntry {
+                    relative,
+                    name: if app.trim().is_empty() {
+                        path.file_stem()
+                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+                    } else {
+                        app
+                    },
+                    kind: CollectionFileKind::App,
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Every app and JS file in the collection folder at `root`, in walk
 /// order. Hidden/VCS directories and `environments/` are skipped, as
 /// they are for requests.
@@ -516,9 +593,15 @@ pub fn scan_collection_files(root: &Path) -> Vec<CollectionFileEntry> {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
-        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        let mut paths: Vec<(PathBuf, bool)> = entries
+            .flatten()
+            .map(|e| {
+                let is_dir = entry_is_dir(&e);
+                (e.path(), is_dir)
+            })
+            .collect();
         paths.sort();
-        for path in paths {
+        for (path, is_dir) in paths {
             let name = path
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -530,7 +613,7 @@ pub fn scan_collection_files(root: &Path) -> Vec<CollectionFileEntry> {
             if is_ignored(ignore, &relative) {
                 continue;
             }
-            if path.is_dir() {
+            if is_dir {
                 if !SKIP_DIRS.contains(&name.as_str())
                     && !name.starts_with('.')
                     && !(dir == root && name == "environments")
@@ -538,31 +621,8 @@ pub fn scan_collection_files(root: &Path) -> Vec<CollectionFileEntry> {
                 {
                     collect(&path, root, root_canonical, ignore, visited, out);
                 }
-                continue;
-            }
-            match path.extension().and_then(|ext| ext.to_str()) {
-                Some("js") => out.push(CollectionFileEntry {
-                    relative,
-                    name,
-                    kind: CollectionFileKind::Js,
-                }),
-                Some("yml" | "yaml") => {
-                    if let Ok(text) = fs::read_to_string(&path)
-                        && let Some(app) = app_name_of(&text)
-                    {
-                        out.push(CollectionFileEntry {
-                            relative,
-                            name: if app.trim().is_empty() {
-                                path.file_stem()
-                                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-                            } else {
-                                app
-                            },
-                            kind: CollectionFileKind::App,
-                        });
-                    }
-                }
-                _ => {}
+            } else {
+                push_collection_file(&path, relative, name, out);
             }
         }
     }
@@ -577,6 +637,51 @@ pub fn scan_collection_files(root: &Path) -> Vec<CollectionFileEntry> {
         &mut visited,
         &mut out,
     );
+    out
+}
+
+/// The app and JS files directly in one collection directory
+/// (`relative_dir`, `/`-separated, empty for the root), sorted by path.
+/// Unlike [`scan_collection_files`] this does not recurse: a lazily
+/// loaded folder level only needs the files it shows itself, so
+/// expanding a folder never walks the whole collection.
+pub fn scan_collection_files_in_dir(root: &Path, relative_dir: &str) -> Vec<CollectionFileEntry> {
+    let dir = if relative_dir.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(relative_dir)
+    };
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<(PathBuf, bool)> = entries
+        .flatten()
+        .map(|e| {
+            let is_dir = entry_is_dir(&e);
+            (e.path(), is_dir)
+        })
+        .collect();
+    paths.sort();
+    let ignore = ignore_entries(root);
+    let mut out = Vec::new();
+    for (path, is_dir) in paths {
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let relative = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if (is_dir && (SKIP_DIRS.contains(&name.as_str()) || name.starts_with('.')))
+            || is_ignored(&ignore, &relative)
+        {
+            continue;
+        }
+        if !is_dir {
+            push_collection_file(&path, relative, name, &mut out);
+        }
+    }
     out
 }
 
@@ -956,12 +1061,13 @@ pub fn read(root: &Path) -> Result<ImportOutcome> {
             root.to_path_buf(),
         ));
     }
-    if let Some(quarantine) = mixed_quarantine(root) {
+    let state = bru_folder_state(root);
+    if let Some(quarantine) = quarantine_error(root, &state) {
         return Err(quarantine);
     }
     let files = scan_folder(root)?;
     let mut extra_warnings = compatibility_warnings(root, &files);
-    if let BruFolderState::Incomplete { kept_bru_files } = bru_folder_state(root) {
+    if let BruFolderState::Incomplete { kept_bru_files } = state {
         extra_warnings.push(format!(
             "migration incomplete: {} .bru file(s) could not be imported and stay on disk untouched ({})",
             kept_bru_files.len(),
@@ -1102,56 +1208,40 @@ pub struct BruFolderInfo {
 }
 
 /// Counts the `.bru` files of the legacy folder at `root`, or `None`
-/// when it is not a legacy `.bru` folder at all.
+/// when it is not a legacy `.bru` folder at all. One directory walk
+/// both decides the folder's format state and counts its files.
 pub fn legacy_bru_info(root: &Path) -> Option<BruFolderInfo> {
-    fn walk(dir: &Path, root: &Path, ignore: &[String], info: &mut BruFolderInfo) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let relative = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            if is_ignored(ignore, &relative) {
-                continue;
-            }
-            if path.is_dir() {
-                if !SKIP_DIRS.contains(&name.as_str())
-                    && !name.starts_with('.')
-                    && fs::symlink_metadata(&path).is_ok_and(|meta| !meta.file_type().is_symlink())
-                {
-                    walk(&path, root, ignore, info);
-                }
-            } else if path.extension().and_then(|ext| ext.to_str()) == Some("bru") {
-                info.bru_files += 1;
-                let in_environments = path
-                    .strip_prefix(root)
-                    .is_ok_and(|rel| rel.starts_with("environments"));
-                if in_environments {
-                    info.environment_files += 1;
-                } else if !matches!(name.as_str(), "collection.bru" | "folder.bru") {
-                    info.request_files += 1;
-                }
-            }
-        }
+    let bru = bru_files_relative(root);
+    if bru.is_empty() {
+        return None;
     }
-    let mixed = match bru_folder_state(root) {
-        BruFolderState::Legacy => false,
-        BruFolderState::Mixed { .. } => true,
-        _ => return None,
+    let mixed = if root.join(OPENCOLLECTION_YML).is_file() {
+        let kept = kept_bru_files(root);
+        if !bru.iter().any(|file| !kept.contains(file)) {
+            // Migrated, with only recorded `.bru` files kept: not legacy.
+            return None;
+        }
+        true
+    } else {
+        false
     };
     let mut info = BruFolderInfo {
         root: root.to_path_buf(),
-        bru_files: 0,
+        bru_files: bru.len(),
         request_files: 0,
         environment_files: 0,
         mixed,
     };
-    walk(root, root, &ignore_entries(root), &mut info);
+    for relative in &bru {
+        if relative.starts_with("environments") {
+            info.environment_files += 1;
+        } else {
+            let name = relative.rsplit('/').next().unwrap_or(relative.as_str());
+            if !matches!(name, "collection.bru" | "folder.bru") {
+                info.request_files += 1;
+            }
+        }
+    }
     Some(info)
 }
 
@@ -2651,13 +2741,19 @@ fn shallow_outcome(root: &Path, legacy_bru: bool) -> ImportOutcome {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
-        let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        let mut paths: Vec<(PathBuf, bool)> = entries
+            .flatten()
+            .map(|entry| {
+                let is_dir = entry_is_dir(&entry);
+                (entry.path(), is_dir)
+            })
+            .collect();
         paths.sort();
-        for path in paths {
+        for (path, is_dir) in paths {
             let name = path
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            if path.is_dir() {
+            if is_dir {
                 if !SKIP_DIRS.contains(&name.as_str())
                     && !name.starts_with('.')
                     && fs::symlink_metadata(&path).is_ok_and(|meta| !meta.file_type().is_symlink())
@@ -2729,10 +2825,11 @@ pub fn read_shallow(root: &Path) -> Result<ShallowRead> {
             root.to_path_buf(),
         ));
     }
-    if let Some(quarantine) = mixed_quarantine(root) {
+    let state = bru_folder_state(root);
+    if let Some(quarantine) = quarantine_error(root, &state) {
         return Err(quarantine);
     }
-    let legacy_bru = bru_folder_state(root) == BruFolderState::Legacy;
+    let legacy_bru = state == BruFolderState::Legacy;
     let mut outcome = shallow_outcome(root, legacy_bru);
     let collection_id = outcome.collections[0].collection.id.clone();
     let scan = scan_dir(root, &[], legacy_bru, true)?;
@@ -2753,7 +2850,7 @@ pub fn read_shallow(root: &Path) -> Result<ShallowRead> {
         .map(|request| stub_request(request, &collection_id, None))
         .collect();
     outcome.warnings.extend(scan.skipped.clone());
-    if let BruFolderState::Incomplete { kept_bru_files } = bru_folder_state(root) {
+    if let BruFolderState::Incomplete { kept_bru_files } = state {
         outcome.warnings.push(format!(
             "migration incomplete: {} .bru file(s) stay on disk untouched ({})",
             kept_bru_files.len(),
@@ -2810,10 +2907,11 @@ pub fn read_level(
             ),
         });
     }
-    if let Some(quarantine) = mixed_quarantine(root) {
+    let state = bru_folder_state(root);
+    if let Some(quarantine) = quarantine_error(root, &state) {
         return Err(quarantine);
     }
-    let legacy_bru = bru_folder_state(root) == BruFolderState::Legacy;
+    let legacy_bru = state == BruFolderState::Legacy;
     let scan = scan_dir(root, chain, legacy_bru, true)?;
     let warnings = scan.skipped.clone();
     let unloaded_groups: Vec<String> = scan.groups.iter().map(|group| group.id.clone()).collect();
@@ -2877,10 +2975,11 @@ pub fn read_request_full(
     if !valid_chain(chain) {
         return Ok(None);
     }
-    if mixed_quarantine(root).is_some() {
+    let state = bru_folder_state(root);
+    if matches!(state, BruFolderState::Mixed { .. }) {
         return Ok(None);
     }
-    let legacy_bru = bru_folder_state(root) == BruFolderState::Legacy;
+    let legacy_bru = state == BruFolderState::Legacy;
     let Ok(scan) = scan_dir(root, chain, legacy_bru, false) else {
         return Ok(None);
     };
@@ -2988,10 +3087,14 @@ pub fn index_metadata_reported(root: &Path) -> IndexReport {
             walk(root, &child, legacy_bru, out, skipped);
         }
     }
-    if !is_collection_folder(root) || mixed_quarantine(root).is_some() {
+    if !is_collection_folder(root) {
         return IndexReport::default();
     }
-    let legacy_bru = bru_folder_state(root) == BruFolderState::Legacy;
+    let state = bru_folder_state(root);
+    if matches!(state, BruFolderState::Mixed { .. }) {
+        return IndexReport::default();
+    }
+    let legacy_bru = state == BruFolderState::Legacy;
     let mut out = Vec::new();
     let mut skipped = Vec::new();
     walk(root, &[], legacy_bru, &mut out, &mut skipped);
@@ -4348,9 +4451,15 @@ fn bru_files_relative(root: &Path) -> Vec<String> {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
-        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        let mut paths: Vec<(PathBuf, bool)> = entries
+            .flatten()
+            .map(|e| {
+                let is_dir = entry_is_dir(&e);
+                (e.path(), is_dir)
+            })
+            .collect();
         paths.sort();
-        for path in paths {
+        for (path, is_dir) in paths {
             let name = path
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -4362,7 +4471,6 @@ fn bru_files_relative(root: &Path) -> Vec<String> {
             if is_ignored(ignore, &relative) {
                 continue;
             }
-            let is_dir = path.is_dir();
             if is_dir {
                 if !SKIP_DIRS.contains(&name.as_str())
                     && !name.starts_with('.')
@@ -4462,7 +4570,13 @@ pub fn bru_folder_state(root: &Path) -> BruFolderState {
 
 /// The quarantine refusal for a mixed folder, when it is one.
 fn mixed_quarantine(root: &Path) -> Option<CollectionFolderError> {
-    match bru_folder_state(root) {
+    quarantine_error(root, &bru_folder_state(root))
+}
+
+/// The quarantine refusal for an already-computed folder state, so a
+/// caller that also needs the state walks the folder only once.
+fn quarantine_error(root: &Path, state: &BruFolderState) -> Option<CollectionFolderError> {
+    match state {
         BruFolderState::Mixed { bru_files } => Some(CollectionFolderError::Unreadable {
             path: root.display().to_string(),
             why: format!(
@@ -4543,28 +4657,156 @@ fn baselines() -> &'static Mutex<HashMap<PathBuf, BTreeMap<String, String>>> {
 /// load has not reached yet.
 fn capture_baseline(root: &Path, scope: Option<&BTreeSet<String>>) {
     let mut fresh: BTreeMap<String, String> = BTreeMap::new();
-    for relative in managed_yaml_files(root) {
-        let parent = relative.rsplit_once('/').map_or("", |(parent, _)| parent);
-        let in_scope = match scope {
-            None => true,
-            Some(dirs) => {
-                relative == OPENCOLLECTION_YML
-                    || relative.starts_with("environments/")
-                    || dirs.contains(parent)
+    match scope {
+        None => {
+            for relative in managed_yaml_files(root) {
+                if let Ok(bytes) = fs::read(root.join(&relative)) {
+                    fresh.insert(relative, content_hash(&bytes));
+                }
             }
-        };
-        if !in_scope {
-            continue;
         }
-        if let Ok(bytes) = fs::read(root.join(&relative)) {
-            fresh.insert(relative, content_hash(&bytes));
-        }
+        Some(dirs) => capture_scoped_baseline(root, dirs, &mut fresh),
     }
     if let Ok(mut map) = baselines().lock() {
         let entry = map.entry(canonical_root(root)).or_default();
         match scope {
             None => *entry = fresh,
             Some(_) => entry.extend(fresh),
+        }
+    }
+}
+
+/// Hashes only the managed files a scoped lazy read can see — the
+/// marker, everything under `environments/`, and the direct files of
+/// each directory in `scope` — instead of walking and parsing every
+/// file in the whole collection only to discard the out-of-scope
+/// results.
+fn capture_scoped_baseline(
+    root: &Path,
+    scope: &BTreeSet<String>,
+    fresh: &mut BTreeMap<String, String>,
+) {
+    fn hash_managed(path: &Path, relative: &str, fresh: &mut BTreeMap<String, String>) {
+        if matches!(
+            path.extension().and_then(|ext| ext.to_str()),
+            Some("yml" | "yaml" | "bru")
+        ) && is_managed_file(path, relative)
+            && let Ok(bytes) = fs::read(path)
+        {
+            fresh.insert(relative.to_owned(), content_hash(&bytes));
+        }
+    }
+    fn walk(
+        dir: &Path,
+        root: &Path,
+        ignore: &[String],
+        root_canonical: &Path,
+        visited: &mut HashSet<PathBuf>,
+        fresh: &mut BTreeMap<String, String>,
+    ) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_dir = entry_is_dir(&entry);
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if is_ignored(ignore, &relative) {
+                continue;
+            }
+            if is_dir {
+                if !SKIP_DIRS.contains(&name.as_str())
+                    && !name.starts_with('.')
+                    && descendable(&path, root_canonical, visited)
+                {
+                    walk(&path, root, ignore, root_canonical, visited, fresh);
+                }
+            } else {
+                hash_managed(&path, &relative, fresh);
+            }
+        }
+    }
+    fn direct_files(
+        dir: &Path,
+        root: &Path,
+        ignore: &[String],
+        fresh: &mut BTreeMap<String, String>,
+    ) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if entry_is_dir(&entry) {
+                continue;
+            }
+            let path = entry.path();
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if is_ignored(ignore, &relative) {
+                continue;
+            }
+            hash_managed(&path, &relative, fresh);
+        }
+    }
+    let ignore = ignore_entries(root);
+    let root_canonical = canonical_root(root);
+    if !is_ignored(&ignore, OPENCOLLECTION_YML) {
+        let marker = root.join(OPENCOLLECTION_YML);
+        if let Ok(bytes) = fs::read(&marker) {
+            fresh.insert(OPENCOLLECTION_YML.to_owned(), content_hash(&bytes));
+        }
+    }
+    let env_dir = root.join("environments");
+    if env_dir.is_dir() && !is_ignored(&ignore, "environments") {
+        let mut visited = HashSet::from([root_canonical.clone()]);
+        if descendable(&env_dir, &root_canonical, &mut visited) {
+            walk(
+                &env_dir,
+                root,
+                &ignore,
+                &root_canonical,
+                &mut visited,
+                fresh,
+            );
+        }
+    }
+    for scope_dir in scope {
+        if scope_dir.is_empty() {
+            direct_files(root, root, &ignore, fresh);
+            continue;
+        }
+        let mut dir = root.to_path_buf();
+        let mut relative_so_far = String::new();
+        let mut visited = HashSet::from([root_canonical.clone()]);
+        let mut reachable = true;
+        for part in scope_dir.split('/').filter(|part| !part.is_empty()) {
+            if !relative_so_far.is_empty() {
+                relative_so_far.push('/');
+            }
+            relative_so_far.push_str(part);
+            if is_ignored(&ignore, &relative_so_far)
+                || part.starts_with('.')
+                || SKIP_DIRS.contains(&part)
+            {
+                reachable = false;
+                break;
+            }
+            dir.push(part);
+            if !dir.is_dir() || !descendable(&dir, &root_canonical, &mut visited) {
+                reachable = false;
+                break;
+            }
+        }
+        if reachable {
+            direct_files(&dir, root, &ignore, fresh);
         }
     }
 }

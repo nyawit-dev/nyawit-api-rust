@@ -103,10 +103,7 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
                 |picked| Message::Workspace(WorkspaceMsg::CollectionFolderPicked(picked)),
             )
         }
-        WorkspaceMsg::CollectionFolderPicked(Some(path)) => {
-            open_collection_folder(state, path);
-            Task::none()
-        }
+        WorkspaceMsg::CollectionFolderPicked(Some(path)) => open_collection_folder(state, path),
         WorkspaceMsg::CollectionFolderPicked(None) => Task::none(),
         WorkspaceMsg::OpenFolderRequested => {
             if !may_manage(state) {
@@ -183,9 +180,10 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
         }
         WorkspaceMsg::CollectionFolderOpen(path) => {
             if may_manage(state) {
-                open_collection_folder(state, path);
+                open_collection_folder(state, path)
+            } else {
+                Task::none()
             }
-            Task::none()
         }
         WorkspaceMsg::CollectionConvertPick => {
             if !may_manage(state) {
@@ -204,19 +202,21 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
         }
         WorkspaceMsg::CollectionConvertPicked(Some(parent)) => {
             if may_manage(state) {
-                convert_active_collection(state, parent);
+                convert_active_collection(state, parent)
+            } else {
+                Task::none()
             }
-            Task::none()
         }
         WorkspaceMsg::CollectionConvertPicked(None) => Task::none(),
         WorkspaceMsg::CollectionFolderRemove(path) => {
             if may_manage(state) {
                 match state.collection_folders.remove(&path) {
                     Ok(()) => {
-                        reload_workspace(state);
+                        let task = reload_workspace(state);
                         state.status_message = Some(
                             "Collection folder forgotten; its files are untouched.".to_owned(),
                         );
+                        return task;
                     }
                     Err(e) => {
                         state.status_message = Some(format!("Couldn't forget the folder: {e}"));
@@ -243,10 +243,7 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
             }
             Task::none()
         }
-        WorkspaceMsg::ConflictResolve(choice) => {
-            resolve_conflict(state, choice);
-            Task::none()
-        }
+        WorkspaceMsg::ConflictResolve(choice) => resolve_conflict(state, choice),
         WorkspaceMsg::RequestHistoryOpened(id) => {
             open_request_history(state, &id);
             load_request_blame(state)
@@ -255,10 +252,7 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
             select_history_commit(state, index);
             Task::none()
         }
-        WorkspaceMsg::HistoryRestore => {
-            restore_history(state);
-            Task::none()
-        }
+        WorkspaceMsg::HistoryRestore => restore_history(state),
         WorkspaceMsg::CollabClosed => {
             state.collab_dialog = None;
             Task::none()
@@ -428,6 +422,32 @@ pub(super) fn handle(state: &mut AppState, msg: WorkspaceMsg) -> Task<Message> {
             close_bru_dialog(state);
             Task::none()
         }
+        WorkspaceMsg::CollectionOpenScanned { op, path, scan } => {
+            finish_collection_open_scan(state, op, path, scan)
+        }
+        WorkspaceMsg::WorkspaceOpenScanned { op, path, scan } => {
+            finish_workspace_open_scan(state, op, path, scan)
+        }
+        WorkspaceMsg::WorkspaceFolderPrepared { op, path, prepare } => {
+            finish_workspace_folder_prepare(state, op, path, prepare)
+        }
+        WorkspaceMsg::SwitchScanned {
+            op,
+            target,
+            folders,
+        } => finish_switch_scan(state, op, target, folders),
+        WorkspaceMsg::SwitchLoaded { op, id, dir, name } => {
+            finish_switch_load(state, op, &id, dir, &name)
+        }
+        WorkspaceMsg::ReloadScanned {
+            op,
+            dir,
+            origin,
+            folders,
+        } => finish_reload_scan(state, op, dir, origin, folders),
+        WorkspaceMsg::ReloadLoaded { op, dir, origin } => {
+            finish_reload_load(state, op, dir, origin)
+        }
     }
 }
 
@@ -517,7 +537,7 @@ fn git(state: &mut AppState, action: GitAction) -> Task<Message> {
             state.status_message = Some(message);
             if matches!(action, GitAction::Pull) {
                 // Files may have changed under us: reload this workspace.
-                reload_from_files(state, state.workspace_dir.clone());
+                return reload_from_files(state, state.workspace_dir.clone());
             }
         }
         Err(e) => {
@@ -644,44 +664,16 @@ fn ask_bru_migration(
         );
     }
     state.chrome.open_menu = None;
-    if matches!(
-        pending,
-        BruOpenAction::SwitchWorkspace(_) | BruOpenAction::WorkspaceFolder(_)
-    ) {
-        state.bru_migration_detail_open = true;
-    }
+    // The migration prompt is always a dialog, also for collection
+    // folders, boot and reload: an inline banner is too easy to miss
+    // and does not block the opening it is asking about.
+    state.bru_migration_detail_open = true;
     state.bru_migration_dialog = Some(BruMigrationDialog::Ask {
         folders,
         pending,
         backup: true,
     });
     true
-}
-
-/// Asks about legacy `.bru` folders in the active workspace, for
-/// reload paths that do not go through `reload_from_files` (the file
-/// watcher). Returns `true` when the dialog is up.
-pub(in crate::app) fn ask_bru_migration_if_needed(state: &mut AppState) -> bool {
-    match &state.bru_migration_dialog {
-        // An unanswered ask or a running migration owns the prompt.
-        Some(BruMigrationDialog::Ask { .. } | BruMigrationDialog::Progress { .. }) => {
-            return true;
-        }
-        // A finished report / refusal / failure is informational:
-        // a fresh external .bru change asks again instead of being
-        // swallowed by the stale banner.
-        Some(_) => {
-            state.bru_migration_dialog = None;
-            state.bru_migration_detail_open = false;
-        }
-        None => {}
-    }
-    if state.workspace_not_opened {
-        return false;
-    }
-    let extra = registered_folder_paths(&state.collection_folders);
-    let folders = bru_folders_in_workspace(&state.workspace_dir.clone(), &extra);
-    ask_bru_migration(state, folders, BruOpenAction::Reload)
 }
 
 /// One finished stage, as a line in the progress dialog's log.
@@ -713,13 +705,9 @@ fn start_bru_migration(state: &mut AppState) -> Task<Message> {
     else {
         return Task::none();
     };
-    // Keep the progress modal visible when the user agreed from a
-    // workspace-switch / open-workspace modal; they can still press
+    // Keep the progress modal visible; the user can still press
     // "Run in background" to minimize it to the status bar pill.
-    state.bru_migration_detail_open = matches!(
-        pending,
-        BruOpenAction::SwitchWorkspace(_) | BruOpenAction::WorkspaceFolder(_)
-    );
+    state.bru_migration_detail_open = true;
     let paths: Vec<std::path::PathBuf> = folders.iter().map(|f| f.path.clone()).collect();
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let cancel_worker = cancel.clone();
@@ -1024,10 +1012,7 @@ fn finish_bru_migration(
         // The user switched away while this migrated in the
         // background: report the migration, open nothing.
         BruOpenAction::Detached => Task::none(),
-        BruOpenAction::CollectionFolder(path) => {
-            open_collection_folder_now(state, path);
-            Task::none()
-        }
+        BruOpenAction::CollectionFolder(path) => open_collection_folder_now(state, path),
         BruOpenAction::WorkspaceFolder(path) => {
             register_migrated_in_workspace(&path, &folders);
             open_workspace_folder_now(state, path)
@@ -1049,8 +1034,7 @@ fn finish_bru_migration(
         BruOpenAction::Reload => {
             let dir = state.workspace_dir.clone();
             register_migrated_in_workspace(&dir, &folders);
-            reload_from_files_now(state, dir);
-            Task::none()
+            reload_from_files_now(state, dir)
         }
         BruOpenAction::SaveCollection(collection_id) => {
             // The folder is YAML now; the waiting save lands in it,
@@ -1202,17 +1186,9 @@ fn confirm_create(state: &mut AppState) -> Task<Message> {
             let task = switch(state, &info.id);
             // Environment files carry no active flag (Bruno's don't
             // either): the template's first environment starts active,
-            // as it did in the native format.
-            if let Some(first) = &first_env {
-                let mut activated = false;
-                for env in &mut state.environments {
-                    env.is_active = &env.name == first;
-                    activated |= env.is_active;
-                }
-                if activated {
-                    state.session_dirty = true;
-                    state.session_autosave_pending = true;
-                }
+            // as it did in the native format, once the workspace loads.
+            if first_env.is_some() {
+                state.pending_active_env = first_env;
             }
             task
         }
@@ -1269,9 +1245,58 @@ fn confirm_delete(state: &mut AppState) {
     }
 }
 
+/// One background workspace operation generation: the state keeps only
+/// the latest, so a late result can never overwrite a newer action.
+static NEXT_WORKSPACE_OP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn begin_op(state: &mut AppState) -> u64 {
+    let op = NEXT_WORKSPACE_OP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    state.workspace_op = op;
+    op
+}
+
+enum PendingWorkspaceLoad {
+    Plain(crate::app::boot::LoadedWorkspace),
+    Switch {
+        loaded: crate::app::boot::LoadedWorkspace,
+        target_folders: nyawit_store::CollectionFolderRegistry,
+    },
+}
+
+fn pending_loads() -> &'static std::sync::Mutex<std::collections::HashMap<u64, PendingWorkspaceLoad>>
+{
+    static PENDING: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<u64, PendingWorkspaceLoad>>,
+    > = std::sync::OnceLock::new();
+    PENDING.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn stash_pending_load(op: u64, pending: PendingWorkspaceLoad) {
+    if let Ok(mut map) = pending_loads().lock() {
+        map.insert(op, pending);
+    }
+}
+
+fn take_pending_load(op: u64) -> Option<PendingWorkspaceLoad> {
+    pending_loads()
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(&op))
+}
+
+fn workspace_snapshot(state: &AppState) -> Vec<(nyawit_store::WorkspaceInfo, std::path::PathBuf)> {
+    state
+        .workspaces
+        .workspaces()
+        .iter()
+        .map(|w| (w.clone(), state.workspaces.dir_of(w)))
+        .collect()
+}
+
 /// Switches to workspace `id`, asking about legacy `.bru` folders
 /// first: a target still holding them is not opened until the user
-/// agrees to migrate them to YAML.
+/// agrees to migrate them to YAML. The folder scan runs off the UI
+/// thread so a large workspace does not freeze the window.
 fn switch(state: &mut AppState, id: &str) -> Task<Message> {
     if matches!(
         &state.bru_migration_dialog,
@@ -1286,42 +1311,91 @@ fn switch(state: &mut AppState, id: &str) -> Task<Message> {
     }
     if id == state.workspaces.active_id() && state.workspace_not_opened {
         // Re-opening the refused startup workspace asks again.
+        let op = begin_op(state);
+        let dir = state.workspace_dir.clone();
         let extra = registered_folder_paths(&state.collection_folders);
-        let folders = bru_folders_in_workspace(&state.workspace_dir.clone(), &extra);
-        if ask_bru_migration(state, folders, BruOpenAction::Boot) {
-            state.boot_loading = true;
-            return Task::none();
-        }
-        state.workspace_not_opened = false;
-        state.boot_loading = true;
-        return crate::app::boot::boot_load_task(state);
+        return Task::perform(
+            async move {
+                let folders =
+                    tokio::task::spawn_blocking(move || bru_folders_in_workspace(&dir, &extra))
+                        .await
+                        .unwrap_or_default();
+                Message::Workspace(WorkspaceMsg::SwitchScanned {
+                    op,
+                    target: crate::state::workspaces::SwitchScanTarget::ReopenStartup,
+                    folders,
+                })
+            },
+            |message| message,
+        );
     }
     if id != state.workspaces.active_id()
         && let Some(info) = state.workspaces.get(id).cloned()
     {
+        let op = begin_op(state);
         let dir = state.workspaces.dir_of(&info);
-        let registry_dir = crate::app::boot::collection_registry_dir(&state.data_dir, &dir);
-        let extra = nyawit_store::CollectionFolderRegistry::load_if_exists(&registry_dir)
-            .ok()
-            .flatten()
-            .map_or_else(Vec::new, |registry| registered_folder_paths(&registry));
-        let folders = bru_folders_in_workspace(&dir, &extra);
-        if ask_bru_migration(
-            state,
-            folders,
-            BruOpenAction::SwitchWorkspace(id.to_owned()),
-        ) {
-            return Task::none();
-        }
+        let data_dir = state.data_dir.clone();
+        let target = id.to_owned();
+        return Task::perform(
+            async move {
+                let scan_dir = dir.clone();
+                let folders = tokio::task::spawn_blocking(move || {
+                    let registry_dir =
+                        crate::app::boot::collection_registry_dir(&data_dir, &scan_dir);
+                    let extra =
+                        nyawit_store::CollectionFolderRegistry::load_if_exists(&registry_dir)
+                            .ok()
+                            .flatten()
+                            .map_or_else(Vec::new, |registry| registered_folder_paths(&registry));
+                    bru_folders_in_workspace(&scan_dir, &extra)
+                })
+                .await
+                .unwrap_or_default();
+                Message::Workspace(WorkspaceMsg::SwitchScanned {
+                    op,
+                    target: crate::state::workspaces::SwitchScanTarget::Workspace(target),
+                    folders,
+                })
+            },
+            |message| message,
+        );
     }
     switch_now(state, id)
 }
 
-/// Switches to workspace `id`. The target is loaded first and the switch
-/// is refused — staying in the current workspace — when it can't be opened
-/// writable (another window holds it, a newer build wrote it, or it
-/// doesn't load), so the user is never trapped in a read-only workspace
-/// they can't switch out of.
+fn finish_switch_scan(
+    state: &mut AppState,
+    op: u64,
+    target: crate::state::workspaces::SwitchScanTarget,
+    folders: Vec<crate::state::workspaces::BruFolderSummary>,
+) -> Task<Message> {
+    if op != state.workspace_op {
+        return Task::none();
+    }
+    match target {
+        crate::state::workspaces::SwitchScanTarget::ReopenStartup => {
+            let asked = ask_bru_migration(state, folders, BruOpenAction::Boot);
+            state.boot_loading = true;
+            if asked {
+                return Task::none();
+            }
+            state.workspace_not_opened = false;
+            crate::app::boot::boot_load_task(state)
+        }
+        crate::state::workspaces::SwitchScanTarget::Workspace(id) => {
+            if ask_bru_migration(state, folders, BruOpenAction::SwitchWorkspace(id.clone())) {
+                return Task::none();
+            }
+            switch_now(state, &id)
+        }
+    }
+}
+
+/// Switches to workspace `id`. The target is loaded first on a blocking
+/// thread and the switch is refused — staying in the current workspace —
+/// when it can't be opened writable (another window holds it, a newer
+/// build wrote it, or it doesn't load), so the user is never trapped in a
+/// read-only workspace they can't switch out of.
 fn switch_now(state: &mut AppState, id: &str) -> Task<Message> {
     state.chrome.open_menu = None;
     if id == state.workspaces.active_id() {
@@ -1358,26 +1432,73 @@ fn switch_now(state: &mut AppState, id: &str) -> Task<Message> {
     crate::app::session::persist_session(state);
     crate::app::session::save_before_exit(state);
 
+    let op = begin_op(state);
+    let target_id = id.to_owned();
+    let name = info.name.clone();
     let state_root = crate::app::boot::bruno_state_root(&state.data_dir, &dir);
     let registry_dir = crate::app::boot::collection_registry_dir(&state.data_dir, &dir);
-    let target_folders = match nyawit_store::CollectionFolderRegistry::load_or_create(&registry_dir)
-    {
-        Ok(registry) => registry,
-        Err(e) => {
-            log::error!(
-                "couldn't load the collection folder registry in {}: {e}",
-                registry_dir.display()
-            );
-            nyawit_store::CollectionFolderRegistry::fallback(&registry_dir)
-        }
+    let load_dir = dir.clone();
+    Task::perform(
+        async move {
+            let load_name = name.clone();
+            let pending = tokio::task::spawn_blocking(move || {
+                let target_folders =
+                    match nyawit_store::CollectionFolderRegistry::load_or_create(&registry_dir) {
+                        Ok(registry) => registry,
+                        Err(e) => {
+                            log::error!(
+                                "couldn't load the collection folder registry in {}: {e}",
+                                registry_dir.display()
+                            );
+                            nyawit_store::CollectionFolderRegistry::fallback(&registry_dir)
+                        }
+                    };
+                let loaded = crate::app::boot::load_workspace(
+                    &load_dir,
+                    &load_name,
+                    true,
+                    Some(&target_folders),
+                    &state_root,
+                );
+                PendingWorkspaceLoad::Switch {
+                    loaded,
+                    target_folders,
+                }
+            })
+            .await
+            .ok();
+            if let Some(pending) = pending {
+                stash_pending_load(op, pending);
+            }
+            Message::Workspace(WorkspaceMsg::SwitchLoaded {
+                op,
+                id: target_id,
+                dir,
+                name,
+            })
+        },
+        |message| message,
+    )
+}
+
+fn finish_switch_load(
+    state: &mut AppState,
+    op: u64,
+    id: &str,
+    dir: std::path::PathBuf,
+    name: &str,
+) -> Task<Message> {
+    if op != state.workspace_op {
+        let _ = take_pending_load(op);
+        return Task::none();
+    }
+    let Some(PendingWorkspaceLoad::Switch {
+        loaded,
+        target_folders,
+    }) = take_pending_load(op)
+    else {
+        return Task::none();
     };
-    let loaded = crate::app::boot::load_workspace(
-        &dir,
-        &info.name,
-        true,
-        Some(&target_folders),
-        &state_root,
-    );
     let refused =
         loaded.read_only.is_some() || loaded.storage_error.is_some() || loaded.store.is_none();
     if refused {
@@ -1387,27 +1508,31 @@ fn switch_now(state: &mut AppState, id: &str) -> Task<Message> {
             .unwrap_or_else(|| "it couldn't be opened".to_owned());
         // Loading may have set the palette to the target's theme.
         crate::ui::theme::Palette::set_theme_idx(state.theme_idx);
-        state.status_message = Some(format!(
-            "Couldn't switch to workspace '{}': {why}",
-            info.name
-        ));
+        state.status_message = Some(format!("Couldn't switch to workspace '{name}': {why}"));
         return Task::none();
     }
     if let Err(e) = state.workspaces.open(id) {
         crate::ui::theme::Palette::set_theme_idx(state.theme_idx);
-        state.status_message = Some(format!("Couldn't switch to workspace '{}': {e}", info.name));
+        state.status_message = Some(format!("Couldn't switch to workspace '{name}': {e}"));
         return Task::none();
     }
 
     let status = loaded
         .status_message
         .clone()
-        .unwrap_or_else(|| format!("Switched to workspace '{}'.", info.name));
+        .unwrap_or_else(|| format!("Switched to workspace '{name}'."));
+    // The switch that finishes a migration keeps its report dialog and
+    // status: the user still needs to read the result.
+    let migration_report = is_migration_report_for_switch(state, id, &dir);
+    let migration_status = migration_report.then(|| state.status_message.clone());
     let title_bar_before = state.window_prefs.system_title_bar;
     apply(state, loaded, dir);
-    detach_bru_prompt_after_switch(state);
+    if !migration_report {
+        detach_bru_prompt_after_switch(state);
+    }
     state.collection_folders = target_folders;
-    state.status_message = Some(status);
+    state.status_message = migration_status.and_then(|status| status).or(Some(status));
+    apply_pending_active_env(state);
 
     let mut tasks = vec![
         super::git_branch_task(state),
@@ -1420,14 +1545,58 @@ fn switch_now(state: &mut AppState, id: &str) -> Task<Message> {
     Task::batch(tasks)
 }
 
+/// Expands the collection folder a completed creation asked to reveal,
+/// now that the reload that brought it into state has landed.
+fn apply_pending_expand_collection(state: &mut AppState) {
+    let Some(root) = state.pending_expand_collection.take() else {
+        return;
+    };
+    if let Some((id, _)) = state
+        .folder_collections
+        .iter()
+        .find(|(_, path)| same_folder(path, &root))
+    {
+        state.sidebar.expanded.insert(id.clone());
+    }
+}
+
+fn apply_pending_active_env(state: &mut AppState) {
+    let Some(first) = state.pending_active_env.take() else {
+        return;
+    };
+    let mut activated = false;
+    for env in &mut state.environments {
+        env.is_active = env.name.as_str() == first.as_str();
+        activated |= env.is_active;
+    }
+    if activated {
+        state.session_dirty = true;
+        state.session_autosave_pending = true;
+    }
+}
+
+/// Whether the visible `.bru` report is the result of the migration whose
+/// pending opening is this switch, so the switch keeps showing it.
+fn is_migration_report_for_switch(state: &AppState, id: &str, dir: &std::path::Path) -> bool {
+    matches!(
+        &state.bru_migration_dialog,
+        Some(BruMigrationDialog::Report { pending, .. })
+            if match pending {
+                BruOpenAction::SwitchWorkspace(target) => target == id,
+                BruOpenAction::WorkspaceFolder(path) => same_folder(path, dir),
+                _ => false,
+            }
+    )
+}
+
 /// A `.bru` prompt belongs to the workspace (or the abandoned
 /// opening) it was asked in, never to the workspace just switched
-/// to: an unanswered ask — its banner included — is dropped, so its
-/// Dismiss/Migrate buttons cannot later switch or migrate behind
-/// the user's back from a clean workspace. A migration already
-/// running keeps running in the background, but its pending opening
-/// is detached so finishing it opens and switches nothing. The boot
-/// banner is untouched: boot loading does not come through here.
+/// to: an unanswered ask is dropped, so its Migrate/Cancel buttons
+/// cannot later switch or migrate behind the user's back from a
+/// clean workspace. A migration already running keeps running in the
+/// background, but its pending opening is detached so finishing it
+/// opens and switches nothing. The boot dialog is untouched: boot
+/// loading does not come through here.
 fn detach_bru_prompt_after_switch(state: &mut AppState) {
     state.bru_migration_detail_open = false;
     if let Some(BruMigrationDialog::Progress { pending, .. }) = &mut state.bru_migration_dialog {
@@ -1619,27 +1788,104 @@ pub(super) fn apply_reload(
 
 /// Reloads the workspace's data side from its files, keeping live
 /// tabs and transient UI (see [`apply_reload`]): the file watcher's
-/// reload for an external edit, and the diff editor's after a save
-/// wrote a workspace file. `true` when the reload landed. On failure
-/// the current workspace stays, with the loaded store/lock adopted
-/// (even read-only ones) instead of running storeless, and
-/// `storage_error` set when the load named one; the caller words the
-/// status line.
-pub(super) fn reload_workspace_data(state: &mut AppState) -> bool {
+/// reload for an external edit, the diff editor's after a save wrote a
+/// workspace file, and an MCP agent's mutating tool. Runs off the UI
+/// thread; `origin` says what to do once it lands.
+pub(super) fn reload_workspace_data(
+    state: &mut AppState,
+    origin: crate::state::workspaces::ReloadOrigin,
+) -> Task<Message> {
     // Every reload path gates on legacy .bru the same way: an
     // external change that brought .bru folders in asks about
     // migration instead of loading them as-is.
-    if ask_bru_migration_if_needed(state) {
-        return false;
+    match &state.bru_migration_dialog {
+        Some(BruMigrationDialog::Ask { .. } | BruMigrationDialog::Progress { .. }) => {
+            // An unanswered ask or a running migration owns the prompt:
+            // a watcher tick stays quiet, an MCP tool update waits, while
+            // a diff save still has to finish its own save bookkeeping.
+            if matches!(
+                origin,
+                crate::state::workspaces::ReloadOrigin::GitDiffSaved { .. }
+            ) {
+                return finish_reload_data(state, origin, false);
+            }
+            return Task::none();
+        }
+        Some(_) => {
+            state.bru_migration_dialog = None;
+            state.bru_migration_detail_open = false;
+        }
+        None => {}
     }
-    // Persist the live session (tabs, including modified ones)
-    // before replacing data from disk, so a reload can never lose
-    // an unsaved tab edit that only existed in memory.
-    let owed = (state.session_dirty, state.session_autosave_pending);
-    crate::app::session::persist_session(state);
-    // The snapshot above is not the user's manual save: a save owed
-    // before the reload is still owed after it.
-    (state.session_dirty, state.session_autosave_pending) = owed;
+    begin_reload_scan(state, state.workspace_dir.clone(), origin)
+}
+
+fn begin_reload_scan(
+    state: &mut AppState,
+    dir: std::path::PathBuf,
+    origin: crate::state::workspaces::ReloadOrigin,
+) -> Task<Message> {
+    let op = begin_op(state);
+    let extra = registered_folder_paths(&state.collection_folders);
+    let scan_dir = dir.clone();
+    Task::perform(
+        async move {
+            let folders =
+                tokio::task::spawn_blocking(move || bru_folders_in_workspace(&scan_dir, &extra))
+                    .await
+                    .unwrap_or_default();
+            Message::Workspace(WorkspaceMsg::ReloadScanned {
+                op,
+                dir,
+                origin,
+                folders,
+            })
+        },
+        |message| message,
+    )
+}
+
+fn finish_reload_scan(
+    state: &mut AppState,
+    op: u64,
+    dir: std::path::PathBuf,
+    origin: crate::state::workspaces::ReloadOrigin,
+    folders: Vec<crate::state::workspaces::BruFolderSummary>,
+) -> Task<Message> {
+    if op != state.workspace_op {
+        return Task::none();
+    }
+    if !folders.is_empty() {
+        let is_diff = matches!(
+            origin,
+            crate::state::workspaces::ReloadOrigin::GitDiffSaved { .. }
+        );
+        if ask_bru_migration(state, folders, BruOpenAction::Reload) && is_diff {
+            return finish_reload_data(state, origin, false);
+        }
+        return Task::none();
+    }
+    begin_reload_load(state, op, dir, origin)
+}
+
+fn begin_reload_load(
+    state: &mut AppState,
+    op: u64,
+    dir: std::path::PathBuf,
+    origin: crate::state::workspaces::ReloadOrigin,
+) -> Task<Message> {
+    if matches!(origin, crate::state::workspaces::ReloadOrigin::Full) {
+        crate::app::session::persist_session(state);
+    } else {
+        // Persist the live session (tabs, including modified ones)
+        // before replacing data from disk, so a reload can never lose
+        // an unsaved tab edit that only existed in memory.
+        let owed = (state.session_dirty, state.session_autosave_pending);
+        crate::app::session::persist_session(state);
+        // The snapshot above is not the user's manual save: a save owed
+        // before the reload is still owed after it.
+        (state.session_dirty, state.session_autosave_pending) = owed;
+    }
     if let Some(store) = &state.store
         && let Err(e) = store.flush()
     {
@@ -1653,17 +1899,62 @@ pub(super) fn reload_workspace_data(state: &mut AppState) -> bool {
     // the loaded workspace bring replacements for both.
     state.store = None;
     state._data_lock = None;
-    let reload_dir = state.workspace_dir.clone();
-    let state_root = crate::app::boot::bruno_state_root(&state.data_dir, &reload_dir);
-    let loaded = crate::app::boot::load_workspace(
-        &reload_dir,
-        &state.workspaces.active().name.clone(),
-        true,
-        Some(&state.collection_folders),
-        &state_root,
-    );
-    if loaded.storage_error.is_none() && loaded.store.is_some() && loaded.read_only.is_none() {
-        apply_reload(state, loaded, reload_dir);
+    let name = state.workspaces.active().name.clone();
+    let folders = state.collection_folders.clone();
+    let state_root = crate::app::boot::bruno_state_root(&state.data_dir, &dir);
+    let load_dir = dir.clone();
+    let origin_message = origin.clone();
+    Task::perform(
+        async move {
+            let loaded = tokio::task::spawn_blocking(move || {
+                crate::app::boot::load_workspace(
+                    &load_dir,
+                    &name,
+                    true,
+                    Some(&folders),
+                    &state_root,
+                )
+            })
+            .await;
+            if let Ok(loaded) = loaded {
+                stash_pending_load(op, PendingWorkspaceLoad::Plain(loaded));
+            }
+            Message::Workspace(WorkspaceMsg::ReloadLoaded {
+                op,
+                dir,
+                origin: origin_message,
+            })
+        },
+        |message| message,
+    )
+}
+
+fn finish_reload_load(
+    state: &mut AppState,
+    op: u64,
+    dir: std::path::PathBuf,
+    origin: crate::state::workspaces::ReloadOrigin,
+) -> Task<Message> {
+    if op != state.workspace_op {
+        let _ = take_pending_load(op);
+        return Task::none();
+    }
+    let Some(PendingWorkspaceLoad::Plain(loaded)) = take_pending_load(op) else {
+        return finish_reload_data(state, origin, false);
+    };
+    let ok = loaded.storage_error.is_none() && loaded.store.is_some() && loaded.read_only.is_none();
+    if matches!(origin, crate::state::workspaces::ReloadOrigin::Full) {
+        if ok {
+            apply(state, loaded, dir);
+            apply_pending_expand_collection(state);
+        } else if let Some(error) = &loaded.storage_error {
+            state.storage_error = Some(error.clone());
+        }
+        return Task::none();
+    }
+    if ok {
+        apply_reload(state, loaded, dir);
+        apply_pending_expand_collection(state);
         // Restart the watcher streams on a fresh baseline: without
         // this they keep comparing against their stale snapshot and
         // re-report this same change every poll, reloading the
@@ -1671,7 +1962,7 @@ pub(super) fn reload_workspace_data(state: &mut AppState) -> bool {
         state
             .watch_generation
             .set(state.watch_generation.get().wrapping_add(1));
-        return true;
+        return finish_reload_data(state, origin, true);
     }
     // The reload was refused (the folder stopped loading cleanly):
     // keep the current workspace. The old store and lock were
@@ -1680,7 +1971,7 @@ pub(super) fn reload_workspace_data(state: &mut AppState) -> bool {
     if loaded.store.is_some() {
         state.store = loaded.store;
         state._data_lock = loaded.data_lock;
-    } else if let Ok(data) = crate::services::storage::open_app_data(&reload_dir) {
+    } else if let Ok(data) = crate::services::storage::open_app_data(&dir) {
         // The load brought no store at all: reopen the folder
         // read-only rather than running storeless (every save
         // failing) until restart.
@@ -1690,7 +1981,64 @@ pub(super) fn reload_workspace_data(state: &mut AppState) -> bool {
     if let Some(error) = &loaded.storage_error {
         state.storage_error = Some(error.clone());
     }
-    false
+    finish_reload_data(state, origin, false)
+}
+
+fn finish_reload_data(
+    state: &mut AppState,
+    origin: crate::state::workspaces::ReloadOrigin,
+    ok: bool,
+) -> Task<Message> {
+    use crate::state::workspaces::ReloadOrigin;
+    match origin {
+        ReloadOrigin::Full => Task::none(),
+        ReloadOrigin::Watcher { changed, silent } => {
+            if ok {
+                let files = if changed == 1 {
+                    "1 file".to_owned()
+                } else {
+                    format!("{changed} files")
+                };
+                if !silent {
+                    state.status_message = Some(format!(
+                        "Workspace files changed on disk ({files}) — reloaded."
+                    ));
+                }
+                return super::git_branch_task(state);
+            }
+            let failed = "Workspace files changed on disk, but they couldn't be reloaded; \
+                restart the app to try again.";
+            if state.status_message.as_deref() != Some(failed) {
+                state.status_message = Some(failed.to_owned());
+            }
+            Task::none()
+        }
+        ReloadOrigin::Mcp { tool, collection } => {
+            if !ok {
+                return Task::none();
+            }
+            // Open the collection the agent touched, so the human
+            // watches the change land.
+            if let Some(handle) = &collection {
+                let ids: Vec<String> = state
+                    .folder_collections
+                    .iter()
+                    .filter(|(_, root)| nyawit_commands::handle_for(root) == *handle)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                for id in ids {
+                    state.sidebar.expanded.insert(id);
+                }
+            }
+            state.status_message = Some(format!("AI agent ran {tool} — workspace reloaded"));
+            super::git_branch_task(state)
+        }
+        ReloadOrigin::GitDiffSaved {
+            before,
+            path,
+            close_after,
+        } => super::git::finish_diff_saved_reload(state, ok, &before, &path, close_after),
+    }
 }
 
 /// Registers `path` as a collection folder and reloads, merging its
@@ -1700,75 +2048,156 @@ pub(super) fn reload_workspace_data(state: &mut AppState) -> bool {
 /// Opens a workspace folder the user picked, asking about legacy
 /// `.bru` folders first. A picked folder that is itself a `.bru`
 /// collection goes through the same dialog, then opens as a
-/// collection folder.
+/// collection folder. The scan runs off the UI thread.
 fn open_workspace_folder(state: &mut AppState, path: std::path::PathBuf) -> Task<Message> {
-    if nyawit_store::bruno_workspace::is_workspace(&path) {
-        // Scan the target workspace's registered collection folders
-        // too, exactly as switching to it does: opening must not
-        // load a registered .bru folder the switch would have asked
-        // about (clone/open-folder arrive through here as well).
-        let registry_dir = crate::app::boot::collection_registry_dir(&state.data_dir, &path);
-        let extra = nyawit_store::CollectionFolderRegistry::load_if_exists(&registry_dir)
-            .ok()
-            .flatten()
-            .map_or_else(Vec::new, |registry| registered_folder_paths(&registry));
-        let folders = bru_folders_in_workspace(&path, &extra);
-        if ask_bru_migration(state, folders, BruOpenAction::WorkspaceFolder(path.clone())) {
-            return Task::none();
-        }
-    } else if let Some(summary) = bru_folder_summary(&path) {
-        ask_bru_migration(state, vec![summary], BruOpenAction::CollectionFolder(path));
+    let op = begin_op(state);
+    let data_dir = state.data_dir.clone();
+    let scan_path = path.clone();
+    Task::perform(
+        async move {
+            let scan = tokio::task::spawn_blocking(move || {
+                if nyawit_store::bruno_workspace::is_workspace(&scan_path) {
+                    // Scan the target workspace's registered collection
+                    // folders too, exactly as switching to it does:
+                    // opening must not load a registered .bru folder the
+                    // switch would have asked about (clone/open-folder
+                    // arrive through here as well).
+                    let registry_dir =
+                        crate::app::boot::collection_registry_dir(&data_dir, &scan_path);
+                    let extra =
+                        nyawit_store::CollectionFolderRegistry::load_if_exists(&registry_dir)
+                            .ok()
+                            .flatten()
+                            .map_or_else(Vec::new, |registry| registered_folder_paths(&registry));
+                    let folders = bru_folders_in_workspace(&scan_path, &extra);
+                    if !folders.is_empty() {
+                        return crate::state::workspaces::WorkspaceOpenScan::WorkspaceFolders(
+                            folders,
+                        );
+                    }
+                    crate::state::workspaces::WorkspaceOpenScan::Proceed
+                } else if let Some(summary) = bru_folder_summary(&scan_path) {
+                    crate::state::workspaces::WorkspaceOpenScan::CollectionFolder(summary)
+                } else {
+                    crate::state::workspaces::WorkspaceOpenScan::Proceed
+                }
+            })
+            .await
+            .unwrap_or(crate::state::workspaces::WorkspaceOpenScan::Proceed);
+            Message::Workspace(WorkspaceMsg::WorkspaceOpenScanned { op, path, scan })
+        },
+        |message| message,
+    )
+}
+
+fn finish_workspace_open_scan(
+    state: &mut AppState,
+    op: u64,
+    path: std::path::PathBuf,
+    scan: crate::state::workspaces::WorkspaceOpenScan,
+) -> Task<Message> {
+    if op != state.workspace_op {
         return Task::none();
     }
-    open_workspace_folder_now(state, path)
+    match scan {
+        crate::state::workspaces::WorkspaceOpenScan::WorkspaceFolders(folders) => {
+            ask_bru_migration(state, folders, BruOpenAction::WorkspaceFolder(path));
+            Task::none()
+        }
+        crate::state::workspaces::WorkspaceOpenScan::CollectionFolder(summary) => {
+            ask_bru_migration(state, vec![summary], BruOpenAction::CollectionFolder(path));
+            Task::none()
+        }
+        crate::state::workspaces::WorkspaceOpenScan::Proceed => {
+            open_workspace_folder_now(state, path)
+        }
+    }
 }
 
 /// Opens a workspace folder the user picked (Bruno's Open workspace):
 /// a Bruno workspace by its `workspace.yml`, or a legacy native one by
 /// its manifest. The folder is registered (Bruno's recents) and switched
-/// to; registering the same folder again just switches.
+/// to; registering the same folder again just switches. The manifest and
+/// ownership checks run off the UI thread.
 fn open_workspace_folder_now(state: &mut AppState, path: std::path::PathBuf) -> Task<Message> {
-    let folder_name = path.file_name().map_or_else(
-        || "Workspace".to_owned(),
-        |n| n.to_string_lossy().into_owned(),
-    );
-    let name = if nyawit_store::bruno_workspace::is_workspace(&path) {
-        match nyawit_store::bruno_workspace::read_manifest(&path) {
-            Ok(manifest) => {
-                for entry in &manifest.collections {
-                    if let Some(owner) =
-                        other_workspace_owning_collection(state, Some(&path), &entry.path)
-                    {
-                        let label = if entry.name.trim().is_empty() {
-                            entry.path.display().to_string()
-                        } else {
-                            entry.name.clone()
-                        };
-                        state.status_message = Some(format!(
-                            "Couldn't open workspace: collection '{label}' is already in workspace '{}'.",
-                            owner.name
-                        ));
-                        return Task::none();
+    let op = begin_op(state);
+    let workspaces = workspace_snapshot(state);
+    let data_dir = state.data_dir.clone();
+    let prepare_path = path.clone();
+    Task::perform(
+        async move {
+            let prepare = tokio::task::spawn_blocking(move || {
+                use crate::state::workspaces::WorkspaceFolderPrepare as Prepare;
+                let folder_name = prepare_path.file_name().map_or_else(
+                    || "Workspace".to_owned(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
+                if nyawit_store::bruno_workspace::is_workspace(&prepare_path) {
+                    match nyawit_store::bruno_workspace::read_manifest(&prepare_path) {
+                        Ok(manifest) => {
+                            for entry in &manifest.collections {
+                                if let Some(owner) = find_other_workspace_owner(
+                                    &workspaces,
+                                    &data_dir,
+                                    &prepare_path,
+                                    &entry.path,
+                                ) {
+                                    let label = if entry.name.trim().is_empty() {
+                                        entry.path.display().to_string()
+                                    } else {
+                                        entry.name.clone()
+                                    };
+                                    return Prepare::Refused(format!(
+                                        "Couldn't open workspace: collection '{label}' is already in workspace '{}'.",
+                                        owner.name
+                                    ));
+                                }
+                            }
+                            Prepare::Ready(manifest.name)
+                        }
+                        Err(_) => Prepare::Ready(folder_name),
                     }
+                } else if nyawit_store::legacy_workspace::is_legacy_workspace(&prepare_path) {
+                    Prepare::Ready(folder_name)
+                } else if nyawit_store::collection_folder::is_legacy_bru_folder(&prepare_path) {
+                    Prepare::Refused(format!(
+                        "{} holds .bru files but no bruno.json, so it isn't a Bruno collection folder either. Import > Open project folder can import it as a copy.",
+                        prepare_path.display()
+                    ))
+                } else {
+                    Prepare::Refused(format!(
+                        "{} isn't a workspace folder (no workspace.yml).",
+                        prepare_path.display()
+                    ))
                 }
-                manifest.name
-            }
-            Err(_) => folder_name.clone(),
+            })
+            .await
+            .unwrap_or_else(|_| {
+                crate::state::workspaces::WorkspaceFolderPrepare::Refused(
+                    "Couldn't open the workspace.".to_owned(),
+                )
+            });
+            Message::Workspace(WorkspaceMsg::WorkspaceFolderPrepared { op, path, prepare })
+        },
+        |message| message,
+    )
+}
+
+fn finish_workspace_folder_prepare(
+    state: &mut AppState,
+    op: u64,
+    path: std::path::PathBuf,
+    prepare: crate::state::workspaces::WorkspaceFolderPrepare,
+) -> Task<Message> {
+    if op != state.workspace_op {
+        return Task::none();
+    }
+    let name = match prepare {
+        crate::state::workspaces::WorkspaceFolderPrepare::Ready(name) => name,
+        crate::state::workspaces::WorkspaceFolderPrepare::Refused(message) => {
+            state.status_message = Some(message);
+            return Task::none();
         }
-    } else if nyawit_store::legacy_workspace::is_legacy_workspace(&path) {
-        folder_name
-    } else if nyawit_store::collection_folder::is_legacy_bru_folder(&path) {
-        state.status_message = Some(format!(
-            "{} holds .bru files but no bruno.json, so it isn't a Bruno collection folder either. Import > Open project folder can import it as a copy.",
-            path.display()
-        ));
-        return Task::none();
-    } else {
-        state.status_message = Some(format!(
-            "{} isn't a workspace folder (no workspace.yml).",
-            path.display()
-        ));
-        return Task::none();
     };
     match state.workspaces.register_external(&name, &path) {
         // The `.bru` question was already asked (and answered) before
@@ -1882,9 +2311,9 @@ pub(super) fn move_into_workspace(state: &mut AppState, collection_id: &str) -> 
         );
     }
     let _ = state.collection_folders.remove(&root);
-    reload_workspace(state);
+    let task = reload_workspace(state);
     state.status_message = Some(format!("Moved '{name}' into the workspace."));
-    Task::none()
+    task
 }
 
 fn folder_key(path: &std::path::Path) -> String {
@@ -1916,20 +2345,24 @@ fn same_folder(a: &std::path::Path, b: &std::path::Path) -> bool {
 /// the active workspace) that already owns `collection_path` — either via
 /// its `workspace.yml` manifest or its per-workspace opened collection
 /// folder registry. A collection folder belongs to at most one workspace.
-fn other_workspace_owning_collection(
-    state: &AppState,
-    exclude_dir: Option<&std::path::Path>,
+/// Finds another registered workspace (not `excluded`) that already owns
+/// `collection_path` — either via its `workspace.yml` manifest or its
+/// per-workspace opened collection folder registry. A collection folder
+/// belongs to at most one workspace. Takes the workspace list up front so
+/// it can run on a blocking thread.
+fn find_other_workspace_owner(
+    workspaces: &[(nyawit_store::WorkspaceInfo, std::path::PathBuf)],
+    data_dir: &std::path::Path,
+    excluded: &std::path::Path,
     collection_path: &std::path::Path,
 ) -> Option<nyawit_store::WorkspaceInfo> {
     let needle = folder_key(collection_path);
-    let excluded = exclude_dir.unwrap_or(&state.workspace_dir);
-    for ws in state.workspaces.workspaces() {
-        let ws_dir = state.workspaces.dir_of(ws);
-        if same_folder(&ws_dir, excluded) {
+    for (ws, ws_dir) in workspaces {
+        if same_folder(ws_dir, excluded) {
             continue;
         }
-        if nyawit_store::bruno_workspace::is_workspace(&ws_dir)
-            && let Ok(manifest) = nyawit_store::bruno_workspace::read_manifest(&ws_dir)
+        if nyawit_store::bruno_workspace::is_workspace(ws_dir)
+            && let Ok(manifest) = nyawit_store::bruno_workspace::read_manifest(ws_dir)
             && manifest
                 .collections
                 .iter()
@@ -1937,7 +2370,7 @@ fn other_workspace_owning_collection(
         {
             return Some(ws.clone());
         }
-        let reg_dir = crate::app::boot::collection_registry_dir(&state.data_dir, &ws_dir);
+        let reg_dir = crate::app::boot::collection_registry_dir(data_dir, ws_dir);
         if let Ok(Some(registry)) = nyawit_store::CollectionFolderRegistry::load_if_exists(&reg_dir)
             && registry
                 .recent()
@@ -1951,40 +2384,94 @@ fn other_workspace_owning_collection(
 }
 
 /// Opens a collection folder, asking about the legacy `.bru` format
-/// first: it is not opened until the user agrees to migrate it.
-fn open_collection_folder(state: &mut AppState, path: std::path::PathBuf) {
+/// first: it is not opened until the user agrees to migrate it. The
+/// scan runs off the UI thread so a big folder never freezes the window.
+fn open_collection_folder(state: &mut AppState, path: std::path::PathBuf) -> Task<Message> {
     if state.workspace_not_opened {
         state.status_message = Some(
             "Open or switch to a workspace first; the startup project was not opened.".to_owned(),
         );
-        return;
+        return Task::none();
     }
-    if let Some(summary) = bru_folder_summary(&path) {
-        ask_bru_migration(state, vec![summary], BruOpenAction::CollectionFolder(path));
-        return;
-    }
-    open_collection_folder_now(state, path);
+    begin_collection_open_scan(state, path, false)
 }
 
-fn open_collection_folder_now(state: &mut AppState, path: std::path::PathBuf) {
+fn open_collection_folder_now(state: &mut AppState, path: std::path::PathBuf) -> Task<Message> {
+    begin_collection_open_scan(state, path, true)
+}
+
+fn begin_collection_open_scan(
+    state: &mut AppState,
+    path: std::path::PathBuf,
+    after_migration: bool,
+) -> Task<Message> {
+    let op = begin_op(state);
+    let workspaces = workspace_snapshot(state);
+    let data_dir = state.data_dir.clone();
+    let excluded = state.workspace_dir.clone();
+    let scan_path = path.clone();
+    let fallback = path.file_name().map_or_else(
+        || "Collection".to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    Task::perform(
+        async move {
+            let scan = tokio::task::spawn_blocking(move || {
+                if let Some(summary) = bru_folder_summary(&scan_path) {
+                    return crate::state::workspaces::CollectionOpenScan::NeedsMigration(vec![
+                        summary,
+                    ]);
+                }
+                let name = nyawit_store::collection_folder::collection_name(&scan_path);
+                let owner =
+                    find_other_workspace_owner(&workspaces, &data_dir, &excluded, &scan_path)
+                        .map(|workspace| workspace.name);
+                crate::state::workspaces::CollectionOpenScan::Ready {
+                    name,
+                    owner,
+                    after_migration,
+                }
+            })
+            .await
+            .unwrap_or_else(|_| crate::state::workspaces::CollectionOpenScan::Ready {
+                name: fallback,
+                owner: None,
+                after_migration,
+            });
+            Message::Workspace(WorkspaceMsg::CollectionOpenScanned { op, path, scan })
+        },
+        |message| message,
+    )
+}
+
+fn finish_collection_open_scan(
+    state: &mut AppState,
+    op: u64,
+    path: std::path::PathBuf,
+    scan: crate::state::workspaces::CollectionOpenScan,
+) -> Task<Message> {
+    if op != state.workspace_op {
+        return Task::none();
+    }
+    let (name, owner, after_migration) = match scan {
+        crate::state::workspaces::CollectionOpenScan::NeedsMigration(folders) => {
+            ask_bru_migration(state, folders, BruOpenAction::CollectionFolder(path));
+            return Task::none();
+        }
+        crate::state::workspaces::CollectionOpenScan::Ready {
+            name,
+            owner,
+            after_migration,
+        } => (name, owner, after_migration),
+    };
     state.chrome.open_menu = None;
-    let name = nyawit_store::collection_folder::read(&path)
-        .ok()
-        .and_then(|outcome| outcome.collections.into_iter().next())
-        .map(|imported| imported.collection.name)
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| {
-            path.file_name().map_or_else(
-                || "Collection".to_owned(),
-                |name| name.to_string_lossy().into_owned(),
-            )
-        });
-    if let Some(owner) = other_workspace_owning_collection(state, None, &path) {
-        state.status_message = Some(format!(
-            "Collection '{name}' is already in workspace '{}'.",
-            owner.name
-        ));
-        return;
+    if let Some(owner) = owner {
+        if !after_migration {
+            state.status_message = Some(format!(
+                "Collection '{name}' is already in workspace '{owner}'."
+            ));
+        }
+        return Task::none();
     }
     let already_in_active_registry = state
         .collection_folders
@@ -1997,22 +2484,37 @@ fn open_collection_folder_now(state: &mut AppState, path: std::path::PathBuf) {
             .values()
             .any(|existing| same_folder(existing, &path))
     {
-        state.status_message = Some(format!("Collection '{name}' is already in this workspace."));
-        return;
+        if !after_migration {
+            state.status_message =
+                Some(format!("Collection '{name}' is already in this workspace."));
+        }
+        return Task::none();
     }
     match state.collection_folders.open(&path, &name) {
         Ok(_) => {
-            reload_workspace(state);
-            state.status_message = Some(format!("Opened collection folder '{name}'."));
+            if after_migration {
+                // The just-finished migration already put its report
+                // dialog and status up: load without clearing either.
+                let dir = state.workspace_dir.clone();
+                reload_from_files_now(state, dir)
+            } else {
+                let task = reload_workspace(state);
+                state.status_message = Some(format!("Opened collection folder '{name}'."));
+                task
+            }
         }
         Err(nyawit_store::CollectionRegistryError::NotCollectionFolder(_)) => {
-            state.status_message = Some(format!(
-                "{} isn't a collection folder (no bruno.json or opencollection.yml).",
-                path.display()
-            ));
+            if !after_migration {
+                state.status_message = Some(format!(
+                    "{} isn't a collection folder (no bruno.json or opencollection.yml).",
+                    path.display()
+                ));
+            }
+            Task::none()
         }
         Err(e) => {
             state.status_message = Some(format!("Couldn't open the collection folder: {e}"));
+            Task::none()
         }
     }
 }
@@ -2022,7 +2524,7 @@ fn open_collection_folder_now(state: &mut AppState, path: std::path::PathBuf) {
 /// workspace copy, and reloads (which re-reads it from the folder under
 /// its stable folder id). Refuses an occupied target folder outright —
 /// conversion never overwrites anything.
-fn convert_active_collection(state: &mut AppState, parent: std::path::PathBuf) {
+fn convert_active_collection(state: &mut AppState, parent: std::path::PathBuf) -> Task<Message> {
     let tab_collection = state
         .tabs
         .active_tab()
@@ -2046,7 +2548,7 @@ fn convert_active_collection(state: &mut AppState, parent: std::path::PathBuf) {
             "No workspace collection to convert (folder collections are already folders)."
                 .to_owned(),
         );
-        return;
+        return Task::none();
     };
     let root = parent.join(nyawit_formats::import::bruno::slug(&collection.name));
     if root.exists() {
@@ -2054,14 +2556,14 @@ fn convert_active_collection(state: &mut AppState, parent: std::path::PathBuf) {
             "{} already exists; conversion never overwrites a folder.",
             root.display()
         ));
-        return;
+        return Task::none();
     }
     // Land everything first, so the folder is written from the same
     // state the workspace files hold.
     crate::app::session::save_before_exit(state);
     if let Err(e) = nyawit_store::collection_folder::create(&root, &collection.name) {
         state.status_message = Some(format!("Couldn't create the collection folder: {e}"));
-        return;
+        return Task::none();
     }
     let groups = crate::app::boot::groups_of(&state.groups, &collection.id);
     let requests = state
@@ -2080,11 +2582,11 @@ fn convert_active_collection(state: &mut AppState, parent: std::path::PathBuf) {
         },
     ) {
         state.status_message = Some(format!("Couldn't write the collection folder: {e}"));
-        return;
+        return Task::none();
     }
     if let Err(e) = state.collection_folders.open(&root, &collection.name) {
         state.status_message = Some(format!("Folder written, but registering it failed: {e}"));
-        return;
+        return Task::none();
     }
     let group_ids: std::collections::HashSet<String> =
         groups.iter().map(|g| g.id.clone()).collect();
@@ -2094,27 +2596,30 @@ fn convert_active_collection(state: &mut AppState, parent: std::path::PathBuf) {
     // The native sync now deletes the workspace copy; the folder holds
     // the only one. Reloading re-reads it under its stable folder id.
     crate::app::boot::persist_workspace_folders(state);
-    reload_workspace(state);
+    let task = reload_workspace(state);
     state.status_message = Some(format!(
         "Converted '{}' to a collection folder at {}.",
         collection.name,
         root.display()
     ));
+    task
 }
 
 /// Reloads the active workspace from its files after they changed under
 /// the app (conflict resolution, history restore, pull).
-pub(super) fn reload_workspace(state: &mut AppState) {
+pub(super) fn reload_workspace(state: &mut AppState) -> Task<Message> {
     let dir = state.workspace_dir.clone();
-    reload_from_files(state, dir);
+    reload_from_files(state, dir)
 }
 
 /// Reloads `dir`'s workspace into `state`, asking about legacy
 /// `.bru` folders an external change brought in first: they are not
 /// loaded until the user agrees to migrate them.
-pub(super) fn reload_from_files(state: &mut AppState, dir: std::path::PathBuf) {
+pub(super) fn reload_from_files(state: &mut AppState, dir: std::path::PathBuf) -> Task<Message> {
     match &state.bru_migration_dialog {
-        Some(BruMigrationDialog::Ask { .. } | BruMigrationDialog::Progress { .. }) => return,
+        Some(BruMigrationDialog::Ask { .. } | BruMigrationDialog::Progress { .. }) => {
+            return Task::none();
+        }
         Some(_) => {
             state.bru_migration_dialog = None;
             state.bru_migration_detail_open = false;
@@ -2122,43 +2627,19 @@ pub(super) fn reload_from_files(state: &mut AppState, dir: std::path::PathBuf) {
         None => {}
     }
     if state.workspace_not_opened {
-        return;
+        return Task::none();
     }
-    let extra = registered_folder_paths(&state.collection_folders);
-    let folders = bru_folders_in_workspace(&dir, &extra);
-    if ask_bru_migration(state, folders, BruOpenAction::Reload) {
-        return;
-    }
-    reload_from_files_now(state, dir);
+    begin_reload_scan(state, dir, crate::state::workspaces::ReloadOrigin::Full)
 }
 
-/// Reloads `dir`'s workspace into `state`. Flushing and releasing the
-/// current store and data lock first is essential: `load_workspace` opens
-/// the same folder's database afresh, and this window's own lock would
-/// otherwise make that open read-only ("already open in another window"
-/// — our own lock), silently keeping the old in-memory state.
-fn reload_from_files_now(state: &mut AppState, dir: std::path::PathBuf) {
-    crate::app::session::persist_session(state);
-    if let Some(store) = &state.store
-        && let Err(e) = store.flush()
-    {
-        log::warn!("flushing queued writes before reloading the workspace: {e}");
-    }
-    state.store = None;
-    state._data_lock = None;
-    let state_root = crate::app::boot::bruno_state_root(&state.data_dir, &dir);
-    let loaded = crate::app::boot::load_workspace(
-        &dir,
-        &state.workspaces.active().name.clone(),
-        true,
-        Some(&state.collection_folders),
-        &state_root,
-    );
-    if loaded.storage_error.is_none() && loaded.store.is_some() && loaded.read_only.is_none() {
-        apply(state, loaded, dir);
-    } else if let Some(error) = &loaded.storage_error {
-        state.storage_error = Some(error.clone());
-    }
+/// Reloads `dir`'s workspace into `state` from an already checked path
+/// (after a migration just removed the legacy `.bru` files). Flushing
+/// and releasing the current store and data lock happens before the
+/// blocking load, because this window's own lock would otherwise make
+/// the fresh open read-only.
+fn reload_from_files_now(state: &mut AppState, dir: std::path::PathBuf) -> Task<Message> {
+    let op = begin_op(state);
+    begin_reload_load(state, op, dir, crate::state::workspaces::ReloadOrigin::Full)
 }
 
 /// Splits a conflicted file's path into its collection repository
@@ -2248,18 +2729,18 @@ fn open_conflicts(state: &mut AppState) {
     }
 }
 
-fn resolve_conflict(state: &mut AppState, choice: ConflictChoice) {
+fn resolve_conflict(state: &mut AppState, choice: ConflictChoice) -> Task<Message> {
     if !may_manage(state) {
-        return;
+        return Task::none();
     }
     let Some(CollabDialog::Conflicts {
         files, selected, ..
     }) = &state.collab_dialog
     else {
-        return;
+        return Task::none();
     };
     let Some(path) = files.get(*selected).map(|f| f.path.clone()) else {
-        return;
+        return Task::none();
     };
     let resolution = match choice {
         ConflictChoice::Ours => crate::services::vcs::Resolution::Ours,
@@ -2270,10 +2751,11 @@ fn resolve_conflict(state: &mut AppState, choice: ConflictChoice) {
     match crate::services::vcs::resolve_conflict(&dir, &rel, &resolution) {
         Ok(_) if collect_conflicts(state).map_or(true, |f| f.is_empty()) => {
             state.collab_dialog = None;
-            reload_workspace(state);
+            let task = reload_workspace(state);
             state.status_message = Some(format!(
                 "Resolved {path}. All conflicts are resolved — commit to finish the merge."
             ));
+            task
         }
         Ok(_) => {
             let remaining = collect_conflicts(state).unwrap_or_default();
@@ -2284,11 +2766,13 @@ fn resolve_conflict(state: &mut AppState, choice: ConflictChoice) {
                 error: None,
             });
             state.status_message = Some(format!("Resolved {path}; {left} conflict(s) left."));
+            Task::none()
         }
         Err(e) => {
             if let Some(CollabDialog::Conflicts { error, .. }) = &mut state.collab_dialog {
                 *error = Some(e.to_string());
             }
+            Task::none()
         }
     }
 }
@@ -2452,9 +2936,9 @@ fn select_history_commit(state: &mut AppState, index: usize) {
         .flatten();
 }
 
-fn restore_history(state: &mut AppState) {
+fn restore_history(state: &mut AppState) -> Task<Message> {
     if !may_manage(state) {
-        return;
+        return Task::none();
     }
     let Some(CollabDialog::RequestHistory {
         request_name,
@@ -2464,10 +2948,10 @@ fn restore_history(state: &mut AppState) {
         ..
     }) = &state.collab_dialog
     else {
-        return;
+        return Task::none();
     };
     let Some(commit) = selected.and_then(|i| commits.get(i)) else {
-        return;
+        return Task::none();
     };
     let (request_name, path, commit_id) = (request_name.clone(), path.clone(), commit.id.clone());
     let (repo_dir, rel_path) =
@@ -2475,16 +2959,18 @@ fn restore_history(state: &mut AppState) {
     match crate::services::vcs::restore_file(&repo_dir, &commit_id, &rel_path) {
         Ok(_) => {
             state.collab_dialog = None;
-            reload_workspace(state);
+            let task = reload_workspace(state);
             state.status_message = Some(format!(
                 "'{request_name}' restored from {}. Review and commit to keep it.",
                 &commit_id[..commit_id.len().min(8)]
             ));
+            task
         }
         Err(e) => {
             if let Some(CollabDialog::RequestHistory { error, .. }) = &mut state.collab_dialog {
                 *error = Some(e.to_string());
             }
+            Task::none()
         }
     }
 }
@@ -3000,12 +3486,14 @@ mod tests {
             &mut state,
             WorkspaceMsg::CollectionFolderPicked(Some(legacy.clone())),
         );
-        // The dialog asks first: nothing opened, nothing changed.
+        // The dialog asks first: nothing opened, nothing changed, and
+        // the ask itself is a modal dialog.
         assert!(matches!(
             &state.bru_migration_dialog,
             Some(BruMigrationDialog::Ask { folders, .. })
                 if folders.len() == 1 && folders[0].bru_files == 2
         ));
+        assert!(state.modal_open() && state.bru_migration_detail_open);
         assert!(state.collections.iter().all(|c| c.name != "Legacy API"));
         assert!(legacy.join("ping.bru").is_file());
         assert!(!legacy.join("opencollection.yml").exists());
@@ -3434,9 +3922,9 @@ mod tests {
         let clean_id = state.workspaces.active_id().to_owned();
         send(&mut state, WorkspaceMsg::Switch("default".into()));
 
-        // Asking about Team, then closing the dialog detail leaves
-        // the banner pending in Default; switching to Clean instead
-        // must drop that prompt, not carry it into Clean.
+        // Asking about Team, then minimizing the dialog detail leaves
+        // the pending ask behind; switching to Clean instead must drop
+        // that prompt, not carry it into Clean.
         send(&mut state, WorkspaceMsg::Switch(team_id));
         assert!(matches!(
             &state.bru_migration_dialog,
@@ -3451,7 +3939,7 @@ mod tests {
         assert_eq!(state.workspaces.active().name, "Clean");
         assert!(
             state.bru_migration_dialog.is_none(),
-            "the .bru banner must not leak into the clean workspace"
+            "the .bru prompt must not leak into the clean workspace"
         );
         assert!(!state.bru_migration_detail_open);
         // A stale Dismiss answer afterwards switches nowhere.
@@ -3461,7 +3949,7 @@ mod tests {
         assert!(!legacy.join("ping.yml").exists());
 
         // The same for a prompt pending in the workspace left behind
-        // (boot/reload banner): switching away drops it too.
+        // (boot/reload ask): switching away drops it too.
         state.bru_migration_dialog = Some(BruMigrationDialog::Ask {
             folders: vec![bru_folder_summary(&legacy).unwrap()],
             pending: BruOpenAction::Reload,
@@ -3666,7 +4154,7 @@ mod tests {
     }
 
     #[test]
-    fn bru_banner_is_non_blocking_and_tracks_per_project_states_and_cancel() {
+    fn bru_prompt_is_a_dialog_and_tracks_per_project_states_and_cancel() {
         let dir = TempDir::new("bru-banner-states");
         let mut state = crate::app::boot::load(dir.path().join("data"));
         let legacy = dir.path().join("legacy");
@@ -3676,24 +4164,27 @@ mod tests {
             &mut state,
             WorkspaceMsg::CollectionFolderOpen(legacy.clone()),
         );
-        // Banner does NOT count as a blocking modal.
+        // Opening a legacy collection must ask in a blocking dialog,
+        // not a compact inline banner.
         assert!(
-            !state.modal_open(),
-            ".bru prompt must be non-blocking banner"
+            state.modal_open() && state.bru_migration_detail_open,
+            ".bru prompt must be a modal dialog"
         );
         assert_eq!(
             state.bru_migration_states.get(&legacy),
             Some(&crate::state::workspaces::BruMigrationStatus::NotAsked)
         );
 
-        // Cancel leaves the folder untouched and shows Unsupported banner.
+        // Cancel leaves the folder untouched and shows the Unsupported dialog.
         send(&mut state, WorkspaceMsg::BruMigrationRefused);
         assert!(matches!(
             &state.bru_migration_dialog,
             Some(BruMigrationDialog::Unsupported { .. })
         ));
+        assert!(state.modal_open(), "refusal notice must stay a dialog");
         send(&mut state, WorkspaceMsg::BruMigrationDialogClosed);
         assert!(state.bru_migration_dialog.is_none());
+        assert!(!state.bru_migration_detail_open);
 
         // Cancel sets the atomic flag for a running background migration.
         let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

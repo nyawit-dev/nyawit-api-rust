@@ -243,7 +243,19 @@ pub fn load_group_level(state: &mut AppState, group_id: &str) {
     let chain = chain_of(state, group_id);
     match nyawit_store::collection_folder::read_level(&root, &collection_id, Some(group_id), &chain)
     {
-        Ok(level) => apply_level(state, group_id, &collection_id, &chain, level),
+        Ok(level) => {
+            apply_level(state, group_id, &collection_id, &chain, level);
+            let files = nyawit_store::collection_folder::scan_collection_files_in_dir(
+                &root,
+                &chain.join("/"),
+            );
+            crate::app::update::apply_collection_files_for_level(
+                state,
+                &collection_id,
+                &chain.join("/"),
+                files,
+            );
+        }
         Err(e) => {
             state.lazy.loading_groups.remove(group_id);
             log::warn!("couldn't load folder {}: {e}", chain.join("/"));
@@ -281,23 +293,33 @@ pub fn begin_load_group_level(
             let read_collection = collection_id.clone();
             let read_group = group_id.clone();
             let read_chain = chain.clone();
-            let result = tokio::task::spawn_blocking(move || {
-                nyawit_store::collection_folder::read_level(
+            let (result, files) = tokio::task::spawn_blocking(move || {
+                let result = nyawit_store::collection_folder::read_level(
                     &read_root,
                     &read_collection,
                     Some(&read_group),
                     &read_chain,
                 )
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string());
+                let files = if result.is_ok() {
+                    nyawit_store::collection_folder::scan_collection_files_in_dir(
+                        &read_root,
+                        &read_chain.join("/"),
+                    )
+                } else {
+                    Vec::new()
+                };
+                (result, files)
             })
             .await
-            .unwrap_or_else(|e| Err(e.to_string()));
+            .unwrap_or_else(|e| (Err(e.to_string()), Vec::new()));
             crate::message::Message::Sidebar(crate::message::SidebarMsg::FolderLevelLoaded {
                 group_id,
                 collection_id,
                 chain,
                 root,
                 result,
+                files,
             })
         },
         |message| message,
@@ -308,6 +330,7 @@ pub fn begin_load_group_level(
 /// workspace or collection has moved on meanwhile (a switch, a
 /// watcher reload, a delete) is dropped rather than applied to
 /// whatever now carries the id.
+#[allow(clippy::too_many_arguments)]
 pub fn finish_load_group_level(
     state: &mut AppState,
     group_id: &str,
@@ -315,6 +338,7 @@ pub fn finish_load_group_level(
     chain: &[String],
     root: &std::path::Path,
     result: Result<nyawit_store::collection_folder::LazyLevel, String>,
+    files: Vec<nyawit_store::collection_folder::CollectionFileEntry>,
 ) {
     state.lazy.loading_groups.remove(group_id);
     let still_there = state.groups.iter().any(|g| g.id == group_id)
@@ -326,7 +350,15 @@ pub fn finish_load_group_level(
         return;
     }
     match result {
-        Ok(level) => apply_level(state, group_id, collection_id, chain, level),
+        Ok(level) => {
+            apply_level(state, group_id, collection_id, chain, level);
+            crate::app::update::apply_collection_files_for_level(
+                state,
+                collection_id,
+                &chain.join("/"),
+                files,
+            );
+        }
         Err(e) => {
             log::warn!("couldn't load folder {}: {e}", chain.join("/"));
             state.status_message = Some(format!("Couldn't open the folder: {e}"));
@@ -888,6 +920,7 @@ mod tests {
             &["alpha".to_owned()],
             &root,
             Ok(level),
+            Vec::new(),
         );
         assert!(state.lazy.loading_groups.is_empty());
         assert!(!state.lazy.unloaded_groups.contains(&alpha));
@@ -906,6 +939,7 @@ mod tests {
             &["alpha".to_owned(), "deep".to_owned()],
             Path::new("/somewhere/else"),
             Err("gone".to_owned()),
+            Vec::new(),
         );
         assert!(state.lazy.loading_groups.is_empty());
         assert!(state.lazy.unloaded_groups.contains(&deep));

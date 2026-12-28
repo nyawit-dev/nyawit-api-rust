@@ -348,6 +348,9 @@ pub enum SidebarMsg {
         chain: Vec<String>,
         root: std::path::PathBuf,
         result: Result<nyawit_store::collection_folder::LazyLevel, String>,
+        /// App / JS files directly in this folder level, scanned on the
+        /// same background thread as the level.
+        files: Vec<nyawit_store::collection_folder::CollectionFileEntry>,
     },
     /// Open the history entry with this id in a tab.
     HistoryEntryOpened(String),
@@ -645,7 +648,7 @@ pub enum WorkspaceMsg {
     /// The user agreed to migrate the `.bru` folder(s) to YAML so the
     /// project can open.
     BruMigrationAgreed,
-    /// The backup checkbox in the migration dialog/banner.
+    /// The backup checkbox in the migration dialog.
     BruMigrationBackupToggled(bool),
     /// The user cancelled: the project is not opened at all.
     BruMigrationRefused,
@@ -663,8 +666,52 @@ pub enum WorkspaceMsg {
     BruMigrationDetailOpened(String),
     /// Close the migration detail dialog (background progress keeps running in status bar).
     BruMigrationDetailClosed,
-    /// Close the unsupported-extension / migration-failed banner.
+    /// Close the unsupported-extension / migration-failed dialog.
     BruMigrationDialogClosed,
+    /// The background scan before opening a collection folder finished.
+    CollectionOpenScanned {
+        op: u64,
+        path: std::path::PathBuf,
+        scan: crate::state::workspaces::CollectionOpenScan,
+    },
+    /// The background scan before opening a workspace folder finished.
+    WorkspaceOpenScanned {
+        op: u64,
+        path: std::path::PathBuf,
+        scan: crate::state::workspaces::WorkspaceOpenScan,
+    },
+    /// The off-thread checks before opening a workspace folder finished.
+    WorkspaceFolderPrepared {
+        op: u64,
+        path: std::path::PathBuf,
+        prepare: crate::state::workspaces::WorkspaceFolderPrepare,
+    },
+    /// The background scan for legacy `.bru` folders before a switch.
+    SwitchScanned {
+        op: u64,
+        target: crate::state::workspaces::SwitchScanTarget,
+        folders: Vec<crate::state::workspaces::BruFolderSummary>,
+    },
+    /// The background workspace load for a switch finished.
+    SwitchLoaded {
+        op: u64,
+        id: String,
+        dir: std::path::PathBuf,
+        name: String,
+    },
+    /// The background scan for legacy `.bru` folders before a reload.
+    ReloadScanned {
+        op: u64,
+        dir: std::path::PathBuf,
+        origin: crate::state::workspaces::ReloadOrigin,
+        folders: Vec<crate::state::workspaces::BruFolderSummary>,
+    },
+    /// The background workspace load for a reload finished.
+    ReloadLoaded {
+        op: u64,
+        dir: std::path::PathBuf,
+        origin: crate::state::workspaces::ReloadOrigin,
+    },
 }
 
 /// What a finished `.bru` migration did, summed over its folders.

@@ -930,7 +930,7 @@ type KeyListener = fn(Event, event::Status, window::Id) -> Option<Message>;
 /// The only key handling under a modal: the modal's own widgets take the
 /// keys, and the window can still be closed.
 /// OS drag-and-drop onto the window: routes dropped files/folders through
-/// `ImportMsg::FileDropped` so `.bru` collections open via the banner flow
+/// `ImportMsg::FileDropped` so `.bru` collections open via the migration dialog
 /// and single `.bru`/JSON/YAML files import as a read-only copy.
 fn file_drop_events(
     event: Event,

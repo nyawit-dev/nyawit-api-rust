@@ -95,8 +95,9 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
         GitMsg::WorkspacePulled(summary) => {
             state.status_message = Some(format!("Pull: {summary}"));
             let dir = state.workspace_dir.clone();
-            super::workspaces::reload_from_files(state, dir);
-            jobs::enqueue(state, GitJob::Refresh)
+            let reload = super::workspaces::reload_from_files(state, dir);
+            let refresh = jobs::enqueue(state, GitJob::Refresh);
+            Task::batch(vec![reload, refresh])
         }
         GitMsg::RemoveRepo(id) => ask_remove_repo(state, &id),
         GitMsg::ConfirmRemoveRepo {
@@ -1105,20 +1106,21 @@ fn diff_saved(
     retint_diff(state);
 
     let before = sync::open_requests(state);
-    let mut note = None;
     if jobs::is_folder_repo(state, repo) {
         // The folder's YAML files are the workspace: reload its data
-        // side, keeping live tabs, then bring the tabs up to date.
-        if super::workspaces::reload_workspace_data(state) {
-            sync::resync_tabs(state, &before);
-        } else {
-            note = Some(
-                "the workspace couldn't be reloaded from its files, so open tabs \
-                 may still show the old version; restart the app to load it"
-                    .to_owned(),
-            );
-        }
-    } else if let Some(repo_path) = jobs::repo_path(state, repo) {
+        // side off the UI thread, keeping live tabs, then bring the tabs
+        // up to date when the reload lands.
+        return super::workspaces::reload_workspace_data(
+            state,
+            crate::state::workspaces::ReloadOrigin::GitDiffSaved {
+                before,
+                path: path.to_owned(),
+                close_after,
+            },
+        );
+    }
+    let mut note = None;
+    if let Some(repo_path) = jobs::repo_path(state, repo) {
         // A collection repository's files are generated from state,
         // so the edited file must come back into state or the next
         // refresh would write the old version over it.
@@ -1144,6 +1146,17 @@ fn diff_saved(
             }
         }
     }
+    finish_diff_saved(state, path, close_after, note)
+}
+
+/// The tail of a diff save: says what happened, settles a pending quit,
+/// closes the diff when asked and refreshes the panel last.
+fn finish_diff_saved(
+    state: &mut AppState,
+    path: &str,
+    close_after: bool,
+    note: Option<String>,
+) -> Task<Message> {
     state.status_message = Some(match note {
         Some(note) => format!("Saved {path}, but {note}."),
         None => format!("Saved {path}."),
@@ -1161,6 +1174,29 @@ fn diff_saved(
         close_diff_tab(state);
     }
     jobs::enqueue(state, GitJob::Refresh)
+}
+
+/// A folder-repo diff save finished reloading the workspace data side
+/// (or failed to): bring the open request tabs up to date with it (or
+/// flag that they may still show the old version), then finish the save.
+pub(super) fn finish_diff_saved_reload(
+    state: &mut AppState,
+    ok: bool,
+    before: &std::collections::HashMap<String, String>,
+    path: &str,
+    close_after: bool,
+) -> Task<Message> {
+    let note = if ok {
+        sync::resync_tabs(state, before);
+        None
+    } else {
+        Some(
+            "the workspace couldn't be reloaded from its files, so open tabs \
+             may still show the old version; restart the app to load it"
+                .to_owned(),
+        )
+    };
+    finish_diff_saved(state, path, close_after, note)
 }
 
 fn commit(state: &mut AppState, push_after: bool) -> Task<Message> {

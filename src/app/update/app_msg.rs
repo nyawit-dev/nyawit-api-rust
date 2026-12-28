@@ -864,31 +864,14 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                     }
                 }
                 WatcherDecision::Reload => {
-                    // An external change that brought `.bru` folders
-                    // in asks about migration instead of loading them.
-                    if super::ask_bru_migration_if_needed(state) {
-                        return Task::none();
-                    }
                     // The reload only swaps the data side; live tabs,
-                    // settings and transient UI are never replaced.
-                    if super::workspaces::reload_workspace_data(state) {
-                        let files = if changed == 1 {
-                            "1 file".to_owned()
-                        } else {
-                            format!("{changed} files")
-                        };
-                        if !silent {
-                            state.status_message = Some(format!(
-                                "Workspace files changed on disk ({files}) — reloaded."
-                            ));
-                        }
-                        return super::git_branch_task(state);
-                    }
-                    let failed = "Workspace files changed on disk, but they couldn't be reloaded; \
-                        restart the app to try again.";
-                    if state.status_message.as_deref() != Some(failed) {
-                        state.status_message = Some(failed.to_owned());
-                    }
+                    // settings and transient UI are never replaced. An
+                    // external change that brought `.bru` folders in asks
+                    // about migration instead of loading them.
+                    return super::workspaces::reload_workspace_data(
+                        state,
+                        crate::state::workspaces::ReloadOrigin::Watcher { changed, silent },
+                    );
                 }
             }
         }
@@ -924,23 +907,11 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
                         state.status_message = Some(format!(
                             "AI agent ran {tool} — files changed on disk; reload after saving your edits"
                         ));
-                    } else if super::workspaces::reload_workspace_data(state) {
-                        // Open the collection the agent touched, so
-                        // the human watches the change land.
-                        if let Some(handle) = &collection {
-                            let ids: Vec<String> = state
-                                .folder_collections
-                                .iter()
-                                .filter(|(_, root)| nyawit_commands::handle_for(root) == *handle)
-                                .map(|(id, _)| id.clone())
-                                .collect();
-                            for id in ids {
-                                state.sidebar.expanded.insert(id);
-                            }
-                        }
-                        state.status_message =
-                            Some(format!("AI agent ran {tool} — workspace reloaded"));
-                        return super::git_branch_task(state);
+                    } else {
+                        return super::workspaces::reload_workspace_data(
+                            state,
+                            crate::state::workspaces::ReloadOrigin::Mcp { tool, collection },
+                        );
                     }
                 }
             }

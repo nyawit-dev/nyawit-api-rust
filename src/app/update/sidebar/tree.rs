@@ -70,7 +70,6 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         SidebarMsg::RenameFinished => finish_rename(state),
         SidebarMsg::CancelRename => cancel_rename(state),
         SidebarMsg::ContextMenuOpened(id) => {
-            super::collection_menu::refresh_collection_files(state);
             state.sidebar.context_menu =
                 (state.sidebar.context_menu.as_deref() != Some(&id)).then_some(id);
         }
@@ -89,6 +88,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
             chain,
             root,
             result,
+            files,
         } => crate::app::lazy::finish_load_group_level(
             state,
             &group_id,
@@ -96,6 +96,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
             &chain,
             &root,
             result,
+            files,
         ),
         gesture => return handle_gesture(state, gesture),
     }
@@ -325,7 +326,6 @@ fn click(state: &mut AppState, id: String, open_in_new_tab: bool) -> Task<Messag
 }
 
 fn toggle_expanded(state: &mut AppState, id: &str) -> Task<Message> {
-    super::collection_menu::refresh_collection_files(state);
     if state.sidebar.expanded.remove(id) {
         // Closing while its level is still reading is fine: the read
         // lands loaded but collapsed.

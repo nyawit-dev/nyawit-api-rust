@@ -60,6 +60,70 @@ impl BruFolderSummary {
     }
 }
 
+/// What the background scan for opening a collection folder found.
+#[derive(Debug, Clone)]
+pub enum CollectionOpenScan {
+    /// The folder still holds legacy `.bru` files: ask about migration.
+    NeedsMigration(Vec<BruFolderSummary>),
+    /// Ready to register under `name`, unless another workspace `owner`
+    /// already holds the same folder.
+    Ready {
+        name: String,
+        owner: Option<String>,
+        /// This open continues a just-finished `.bru` migration: keep
+        /// its report dialog and status, and load without clearing them.
+        after_migration: bool,
+    },
+}
+
+/// What the background scan for opening a workspace folder found.
+#[derive(Debug, Clone)]
+pub enum WorkspaceOpenScan {
+    /// A Bruno workspace holding legacy `.bru` folders: ask first.
+    WorkspaceFolders(Vec<BruFolderSummary>),
+    /// A legacy collection folder: ask about its migration first.
+    CollectionFolder(BruFolderSummary),
+    /// Nothing to migrate: continue opening the folder.
+    Proceed,
+}
+
+/// Which workspace a background legacy-folder scan was for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SwitchScanTarget {
+    /// The refused startup workspace being reopened.
+    ReopenStartup,
+    /// Switching to the registered workspace with this id.
+    Workspace(String),
+}
+
+/// The off-thread checks before opening a workspace folder.
+#[derive(Debug, Clone)]
+pub enum WorkspaceFolderPrepare {
+    Ready(String),
+    Refused(String),
+}
+
+/// Why a workspace reload from files was started, and what to do when
+/// it lands.
+#[derive(Debug, Clone)]
+pub enum ReloadOrigin {
+    /// A full reload replacing the workspace state (`reload_workspace`).
+    Full,
+    /// The file watcher saw external changes.
+    Watcher { changed: usize, silent: bool },
+    /// An MCP agent ran a mutating tool.
+    Mcp {
+        tool: String,
+        collection: Option<String>,
+    },
+    /// A git diff save wrote a workspace file.
+    GitDiffSaved {
+        before: std::collections::HashMap<String, String>,
+        path: String,
+        close_after: bool,
+    },
+}
+
 /// What opening was under way when legacy `.bru` folders were found:
 /// after a migration the same opening continues; a refusal abandons
 /// it and the project is not opened at all.
@@ -111,11 +175,9 @@ pub enum BruMigrationStatus {
     Failed { error: String },
 }
 
-/// The `.bru` migration state carrier. The ask can render as a
-/// compact inline banner across workspace / collection / file tiers
-/// (or as a modal when opening/switching a workspace), progress
-/// lives in the bottom status bar, and the finished report —
-/// success or failure — is always a dialog, never a banner.
+/// The `.bru` migration state carrier. The ask, progress and finished
+/// report (success or failure) are always modal dialogs; progress can
+/// be minimized to the bottom status bar with "Run in background".
 #[derive(Debug, Clone)]
 pub enum BruMigrationDialog {
     /// "This folder is still .bru; migrate it to YAML to open it?"
