@@ -2475,3 +2475,98 @@ fn extension_gap_screenshots() {
     state.sidebar.extension_tab = ExtTab::Stores;
     shoot(&mut frames, &state, "22j-extensions-stores-min-width.png");
 }
+
+#[test]
+fn settings_icons_and_styles_cards_are_visible_and_clickable() {
+    use iced::Event;
+    use iced::mouse;
+
+    load_fonts();
+    let scratch = Scratch::fresh("settings-cards");
+    let mut state = super::load(scratch.path());
+    state.boot_loading = false;
+    state.chrome.window = Some(Size::new(VIS_W as f32, VIS_H as f32));
+
+    let pack_a = nyawit_extensions::parse_icons(
+        br#"{"name":"Pack A","view_box":"0 0 24 24","icons":[{"name":"folder","path":"M3 5h18v14H3z"},{"name":"send","path":"M2 2l20 10L2 22z"}]}"#,
+    )
+    .expect("pack a");
+    let pack_b = nyawit_extensions::parse_icons(
+        br#"{"name":"Pack B","view_box":"0 0 24 24","icons":[{"name":"folder","path":"M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12H4z"},{"name":"send","path":"M3 12l18-9-6 18-3-7z"}]}"#,
+    )
+    .expect("pack b");
+    state.extension_ui.available_icons = vec![
+        ("dev.test.icons".into(), "icons/a.json".into(), "Pack A".into(), pack_a.clone()),
+        ("dev.test.icons".into(), "icons/b.json".into(), "Pack B".into(), pack_b),
+    ];
+    state.extension_ui.active_icons = Some(("dev.test.icons".into(), "icons/a.json".into()));
+    crate::ui::icons::set_extension_icons("dev.test.icons", pack_a);
+
+    let mut frames = Frames::new();
+    let click = |frames: &mut Frames, state: &AppState, x: f32, y: f32| -> Vec<Message> {
+        let mut ui = UserInterface::build(
+            crate::ui::layout::view(state),
+            Size::new(VIS_W as f32, VIS_H as f32),
+            frames.cache.take().unwrap_or_default(),
+            &mut frames.renderer,
+        );
+        let mut msgs = Vec::new();
+        let pos = iced::Point::new(x, y);
+        let _ = ui.update(
+            &[
+                Event::Mouse(mouse::Event::CursorMoved { position: pos }),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ],
+            mouse::Cursor::Available(pos),
+            &mut frames.renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut msgs,
+        );
+        frames.cache = Some(ui.into_cache());
+        msgs
+    };
+
+    // Icons page: Built-in card (row 1, col 1) and Pack A/B cards (row 2, col 1 & 2)
+    // must all have non-zero height and emit ExtensionIconsSelected.
+    state.settings_page = Some(crate::ui::settings::Page::Icons);
+    let builtin_msgs = click(&mut frames, &state, 470.0, 270.0);
+    assert!(
+        builtin_msgs.iter().any(|m| matches!(
+            m,
+            Message::Settings(crate::message::SettingsMsg::ExtensionIconsSelected(None))
+        )),
+        "Built-in icon card must be clickable: {builtin_msgs:?}"
+    );
+    let pack_a_msgs = click(&mut frames, &state, 470.0, 420.0);
+    assert!(
+        pack_a_msgs.iter().any(|m| matches!(
+            m,
+            Message::Settings(crate::message::SettingsMsg::ExtensionIconsSelected(Some((id, p))))
+                if id == "dev.test.icons" && p == "icons/a.json"
+        )),
+        "Pack A icon card must be clickable: {pack_a_msgs:?}"
+    );
+    let pack_b_msgs = click(&mut frames, &state, 645.0, 420.0);
+    assert!(
+        pack_b_msgs.iter().any(|m| matches!(
+            m,
+            Message::Settings(crate::message::SettingsMsg::ExtensionIconsSelected(Some((id, p))))
+                if id == "dev.test.icons" && p == "icons/b.json"
+        )),
+        "Pack B icon card must be clickable: {pack_b_msgs:?}"
+    );
+
+    // Styles page: Built-in style card must also have non-zero height and be clickable.
+    state.settings_page = Some(crate::ui::settings::Page::Styles);
+    let style_msgs = click(&mut frames, &state, 470.0, 270.0);
+    assert!(
+        style_msgs.iter().any(|m| matches!(
+            m,
+            Message::Settings(crate::message::SettingsMsg::ExtensionComponentStyleSelected(None))
+        )),
+        "Built-in style card must be clickable: {style_msgs:?}"
+    );
+
+    crate::ui::icons::clear_extension_icons();
+}

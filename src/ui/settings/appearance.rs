@@ -378,34 +378,37 @@ pub fn styles_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
 
 fn builtin_icon_card<'a>(t: &'static Tokens, on: bool) -> Element<'a, Message> {
     let icon_color = t.text;
-    let preview = container(
-        column![
-            row![
-                icons::folder().size(15.0).color(icon_color),
-                icons::example().size(15.0).color(icon_color),
-                icons::send().size(15.0).color(t.accent_text),
-            ]
-            .spacing(14.0)
+    let preview = column![
+        preview_frame(
+            t.canvas,
+            t.on_raised.border,
+            container(
+                column![
+                    row![
+                        icons::folder().size(15.0).color(icon_color),
+                        icons::example().size(15.0).color(icon_color),
+                        icons::send().size(15.0).color(t.accent_text),
+                    ]
+                    .spacing(14.0)
+                    .align_y(Alignment::Center),
+                    row![
+                        icons::search().size(15.0).color(icon_color),
+                        icons::settings().size(15.0).color(icon_color),
+                        icons::environments().size(15.0).color(icon_color),
+                    ]
+                    .spacing(14.0)
+                    .align_y(Alignment::Center),
+                ]
+                .spacing(10.0)
+                .align_x(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
             .align_y(Alignment::Center),
-            row![
-                icons::search().size(15.0).color(icon_color),
-                icons::settings().size(15.0).color(icon_color),
-                icons::environments().size(15.0).color(icon_color),
-            ]
-            .spacing(14.0)
-            .align_y(Alignment::Center),
-        ]
-        .spacing(10.0)
-        .align_x(Alignment::Center),
-    )
-    .width(Length::Fill)
-    .height(PREVIEW_HEIGHT)
-    .center_x(Length::Fill)
-    .center_y(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(Background::Color(t.canvas)),
-        ..Default::default()
-    });
+        ),
+        hline(t.on_raised.border),
+    ];
     card(
         t,
         preview.into(),
@@ -427,34 +430,37 @@ fn extension_icon_card<'a>(
         icons::pack_icon(pack, icon_name, 15.0, color)
             .unwrap_or_else(|| Space::new().width(15.0).height(15.0).into())
     };
-    let preview = container(
-        column![
-            row![
-                slot("folder", t.text),
-                slot("file", t.text),
-                slot("send", t.accent_text),
-            ]
-            .spacing(14.0)
+    let preview = column![
+        preview_frame(
+            t.canvas,
+            t.on_raised.border,
+            container(
+                column![
+                    row![
+                        slot("folder", t.text),
+                        slot("file", t.text),
+                        slot("send", t.accent_text),
+                    ]
+                    .spacing(14.0)
+                    .align_y(Alignment::Center),
+                    row![
+                        slot("search", t.text),
+                        slot("settings", t.text),
+                        slot("leaf", t.text),
+                    ]
+                    .spacing(14.0)
+                    .align_y(Alignment::Center),
+                ]
+                .spacing(10.0)
+                .align_x(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
             .align_y(Alignment::Center),
-            row![
-                slot("search", t.text),
-                slot("settings", t.text),
-                slot("leaf", t.text),
-            ]
-            .spacing(14.0)
-            .align_y(Alignment::Center),
-        ]
-        .spacing(10.0)
-        .align_x(Alignment::Center),
-    )
-    .width(Length::Fill)
-    .height(PREVIEW_HEIGHT)
-    .center_x(Length::Fill)
-    .center_y(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(Background::Color(t.canvas)),
-        ..Default::default()
-    });
+        ),
+        hline(t.on_raised.border),
+    ];
     card(
         t,
         preview.into(),
@@ -551,15 +557,18 @@ fn component_style_card<'a>(
         ..Default::default()
     });
 
-    let preview = container(mini)
-        .width(Length::Fill)
-        .height(PREVIEW_HEIGHT)
-        .padding([10.0, 12.0])
-        .center_y(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(Background::Color(t.canvas)),
-            ..Default::default()
-        });
+    let preview = column![
+        preview_frame(
+            t.canvas,
+            t.on_raised.border,
+            container(mini)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding([0.0, 12.0])
+                .align_y(Alignment::Center),
+        ),
+        hline(t.on_raised.border),
+    ];
     card(t, preview.into(), name, on, message)
 }
 
