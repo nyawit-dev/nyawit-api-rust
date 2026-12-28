@@ -4676,6 +4676,79 @@ fn capture_baseline(root: &Path, scope: Option<&BTreeSet<String>>) {
     }
 }
 
+fn hash_managed_baseline_file(path: &Path, relative: &str, fresh: &mut BTreeMap<String, String>) {
+    if matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("yml" | "yaml" | "bru")
+    ) && is_managed_file(path, relative)
+        && let Ok(bytes) = fs::read(path)
+    {
+        fresh.insert(relative.to_owned(), content_hash(&bytes));
+    }
+}
+
+fn walk_baseline_dir(
+    dir: &Path,
+    root: &Path,
+    ignore: &[String],
+    root_canonical: &Path,
+    visited: &mut HashSet<PathBuf>,
+    fresh: &mut BTreeMap<String, String>,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_dir = entry_is_dir(&entry);
+        let relative = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if is_ignored(ignore, &relative) {
+            continue;
+        }
+        if is_dir {
+            if !SKIP_DIRS.contains(&name.as_str())
+                && !name.starts_with('.')
+                && descendable(&path, root_canonical, visited)
+            {
+                walk_baseline_dir(&path, root, ignore, root_canonical, visited, fresh);
+            }
+        } else {
+            hash_managed_baseline_file(&path, &relative, fresh);
+        }
+    }
+}
+
+fn direct_baseline_files(
+    dir: &Path,
+    root: &Path,
+    ignore: &[String],
+    fresh: &mut BTreeMap<String, String>,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry_is_dir(&entry) {
+            continue;
+        }
+        let path = entry.path();
+        let relative = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if is_ignored(ignore, &relative) {
+            continue;
+        }
+        hash_managed_baseline_file(&path, &relative, fresh);
+    }
+}
+
 /// Hashes only the managed files a scoped lazy read can see — the
 /// marker, everything under `environments/`, and the direct files of
 /// each directory in `scope` — instead of walking and parsing every
@@ -4686,76 +4759,6 @@ fn capture_scoped_baseline(
     scope: &BTreeSet<String>,
     fresh: &mut BTreeMap<String, String>,
 ) {
-    fn hash_managed(path: &Path, relative: &str, fresh: &mut BTreeMap<String, String>) {
-        if matches!(
-            path.extension().and_then(|ext| ext.to_str()),
-            Some("yml" | "yaml" | "bru")
-        ) && is_managed_file(path, relative)
-            && let Ok(bytes) = fs::read(path)
-        {
-            fresh.insert(relative.to_owned(), content_hash(&bytes));
-        }
-    }
-    fn walk(
-        dir: &Path,
-        root: &Path,
-        ignore: &[String],
-        root_canonical: &Path,
-        visited: &mut HashSet<PathBuf>,
-        fresh: &mut BTreeMap<String, String>,
-    ) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let is_dir = entry_is_dir(&entry);
-            let relative = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            if is_ignored(ignore, &relative) {
-                continue;
-            }
-            if is_dir {
-                if !SKIP_DIRS.contains(&name.as_str())
-                    && !name.starts_with('.')
-                    && descendable(&path, root_canonical, visited)
-                {
-                    walk(&path, root, ignore, root_canonical, visited, fresh);
-                }
-            } else {
-                hash_managed(&path, &relative, fresh);
-            }
-        }
-    }
-    fn direct_files(
-        dir: &Path,
-        root: &Path,
-        ignore: &[String],
-        fresh: &mut BTreeMap<String, String>,
-    ) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            if entry_is_dir(&entry) {
-                continue;
-            }
-            let path = entry.path();
-            let relative = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            if is_ignored(ignore, &relative) {
-                continue;
-            }
-            hash_managed(&path, &relative, fresh);
-        }
-    }
     let ignore = ignore_entries(root);
     let root_canonical = canonical_root(root);
     if !is_ignored(&ignore, OPENCOLLECTION_YML) {
@@ -4768,7 +4771,7 @@ fn capture_scoped_baseline(
     if env_dir.is_dir() && !is_ignored(&ignore, "environments") {
         let mut visited = HashSet::from([root_canonical.clone()]);
         if descendable(&env_dir, &root_canonical, &mut visited) {
-            walk(
+            walk_baseline_dir(
                 &env_dir,
                 root,
                 &ignore,
@@ -4780,7 +4783,7 @@ fn capture_scoped_baseline(
     }
     for scope_dir in scope {
         if scope_dir.is_empty() {
-            direct_files(root, root, &ignore, fresh);
+            direct_baseline_files(root, root, &ignore, fresh);
             continue;
         }
         let mut dir = root.to_path_buf();
@@ -4806,7 +4809,7 @@ fn capture_scoped_baseline(
             }
         }
         if reachable {
-            direct_files(&dir, root, &ignore, fresh);
+            direct_baseline_files(&dir, root, &ignore, fresh);
         }
     }
 }
