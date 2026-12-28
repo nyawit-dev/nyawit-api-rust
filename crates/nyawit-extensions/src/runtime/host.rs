@@ -1899,7 +1899,7 @@ mod disk_loader_tests {
         std::fs::create_dir_all(&dir).expect("mkdir");
         std::fs::write(
             dir.join("extension.toml"),
-            include_str!("../examples/extensions/example-auth/extension.toml"),
+            include_str!("../../examples/extensions/example-auth/extension.toml"),
         )
         .expect("manifest");
         let core_guest = wat::parse_str(

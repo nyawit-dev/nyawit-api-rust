@@ -1,6 +1,6 @@
 //! The `extension.toml` manifest: what an extension is, which host API it
 //! targets, and which permissions it asks for. The field set follows
-//! `docs/EXTENSION-STANDARD.md` section 4.
+//! `docs/extensions/EXTENSION-STANDARD.md` section 4.
 //!
 //! ```toml
 //! id = "nyawit.example-auth"
@@ -59,7 +59,7 @@ impl ApiContract {
 }
 
 /// What sort of extension this is: exactly the `kind` vocabulary of
-/// `docs/EXTENSION-STANDARD.md` section 2. The kind decides which payload
+/// `docs/extensions/EXTENSION-STANDARD.md` section 2. The kind decides which payload
 /// the host expects (data for themes/icons/snippets, a WASM guest for the
 /// code kinds) and which permissions may be declared at all (see
 /// [`ExtensionKind::allowed_permissions`]).

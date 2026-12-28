@@ -12,7 +12,7 @@
 //! the archive digest with [`verify_checksum`] and, for the official
 //! store, the Ed25519 signature with [`verify_official_signature`]
 //! (pinned key) before extracting anything, per
-//! `docs/EXTENSION-STANDARD.md` sections 19 and 21.3.
+//! `docs/extensions/EXTENSION-STANDARD.md` sections 19 and 21.3.
 //!
 //! Two store kinds exist: the one **official** store
 //! ([`Store::official`], which cannot be removed or repointed, only
@@ -58,7 +58,7 @@ pub const REQUIRE_OFFICIAL_SIGNATURE: bool = true;
 /// The pinned official registry Ed25519 public key (raw 32 bytes;
 /// `apps/nyawit-api/signing-key.pub` in the registry repository,
 /// SPKI DER `302a300506032b6570032100` + these bytes). Pinned in
-/// the application per `docs/EXTENSION-STANDARD.md` section 21.1:
+/// the application per `docs/extensions/EXTENSION-STANDARD.md` section 21.1:
 /// the catalog can never substitute its own key. Rotating the key
 /// means shipping a new application build with the new key and
 /// [`OFFICIAL_SIGNING_KEY_ID`].
@@ -68,7 +68,7 @@ pub const OFFICIAL_SIGNING_PUBLIC_KEY: [u8; 32] = [
 ];
 
 /// The official registry repository (`nyawit-dev/nyawit-extensions`,
-/// `docs/EXTENSION-STANDARD.md` section 16.3): the list and metadata
+/// `docs/extensions/EXTENSION-STANDARD.md` section 16.3): the list and metadata
 /// live there, extension code stays in each author's repository, and
 /// installing downloads only the chosen extension's archive.
 pub const OFFICIAL_STORE_URL: &str = "https://github.com/nyawit-dev/nyawit-extensions";
@@ -500,7 +500,7 @@ impl Signature {
 }
 
 /// The exact payload a release signature covers
-/// (`docs/EXTENSION-STANDARD.md` section 21.2, the catalog's
+/// (`docs/extensions/EXTENSION-STANDARD.md` section 21.2, the catalog's
 /// `signed-payload` field): the registry store id, extension id,
 /// version, archive SHA-256 hex and target apps, joined by `|`
 /// (target apps by `,`). Binding the checksum means a valid

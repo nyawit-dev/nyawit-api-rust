@@ -1892,7 +1892,7 @@ pub(crate) fn market_matches(entry: &CatalogExtension, query: &str) -> bool {
 /// One block of the simple Markdown preview: headings, bullets,
 /// quotes, fenced code and paragraphs. Images and links render as
 /// their text only — the preview never loads anything external
-/// (docs/EXTENSION-STANDARD.md §17).
+/// (docs/extensions/EXTENSION-STANDARD.md §17).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MdBlock {
     Heading(u8, String),

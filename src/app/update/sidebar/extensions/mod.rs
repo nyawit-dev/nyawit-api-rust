@@ -11,13 +11,24 @@ use crate::app::AppState;
 use crate::message::{ExtensionDownloadFailure, Message, SidebarMsg};
 use crate::ui::sidebar::extensions::{self as ext_ui, ApplyRefused, ExtConfirm, ExtTab};
 
+// Store, catalog, install, confirmation, maintenance, and local dev handlers.
+#[path = "lifecycle/catalog.rs"]
 mod catalog;
+#[path = "lifecycle/confirm.rs"]
 mod confirm;
-mod data;
+#[path = "lifecycle/install.rs"]
 mod install;
+#[path = "lifecycle/local.rs"]
 mod local;
+#[path = "lifecycle/maintenance.rs"]
 mod maintenance;
+
+// Runtime reconciliation, data packs, chrome slots, and extension settings.
+#[path = "runtime/data.rs"]
+mod data;
+#[path = "runtime/runtime.rs"]
 mod runtime;
+#[path = "runtime/settings.rs"]
 mod settings;
 
 use catalog::{catalog_ready, fetch_store_catalogs_task, store_catalogs_ready};

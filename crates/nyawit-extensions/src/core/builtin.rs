@@ -13,9 +13,9 @@ use crate::permission::Permission;
 pub const EXAMPLE_AUTH_ID: &str = "nyawit.example-auth";
 
 const EXAMPLE_AUTH_MANIFEST: &str =
-    include_str!("../examples/extensions/example-auth/extension.toml");
+    include_str!("../../examples/extensions/example-auth/extension.toml");
 const EXAMPLE_AUTH_WASM: &[u8] =
-    include_bytes!("../examples/extensions/example-auth/example_auth.wasm");
+    include_bytes!("../../examples/extensions/example-auth/example_auth.wasm");
 
 /// The example auth extension's manifest, parsed and validated from the
 /// same `extension.toml` a third-party author would ship.

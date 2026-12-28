@@ -1,4 +1,4 @@
-//! Store & Trust v1 policy helpers (`docs/EXTENSION-STANDARD.md` §21):
+//! Store & Trust v1 policy helpers (`docs/extensions/EXTENSION-STANDARD.md` §21):
 //!
 //! - Catalog `schema_version`, `expires_at` staleness detection, and
 //!   `revoked_keys` enforcement.

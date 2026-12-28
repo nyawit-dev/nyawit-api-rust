@@ -22,28 +22,61 @@
 //! auto-update sweep that honours pin/safe mode/permissions). Both are pure models — no network, no filesystem — so the
 //! application owns fetching, downloading, and persistence.
 
-pub mod audit;
+// Core manifest, permission, version, error, and embedded reference auth.
+#[path = "core/builtin.rs"]
 pub mod builtin;
-pub mod component_host;
-pub mod data;
-pub mod dx;
+#[path = "core/error.rs"]
 pub mod error;
-pub mod health;
-pub mod host;
-pub mod host_budget;
-pub mod http_allowlist;
-pub mod installed;
-pub mod local;
+#[path = "core/manifest.rs"]
 pub mod manifest;
+#[path = "core/permission.rs"]
 pub mod permission;
-pub mod registry;
-pub mod scan;
-pub mod snippets;
-pub mod storage;
-pub mod store;
-pub mod trust;
-pub mod v04_host;
+#[path = "core/version.rs"]
 pub mod version;
+
+// Sandboxed WASM runtime hosts (canonical WIT v0.4.0), budgets, and storage.
+#[path = "runtime/component_host.rs"]
+pub mod component_host;
+#[path = "runtime/host.rs"]
+pub mod host;
+#[path = "runtime/host_budget.rs"]
+pub mod host_budget;
+#[path = "runtime/storage.rs"]
+pub mod storage;
+#[path = "runtime/v04_host.rs"]
+pub mod v04_host;
+
+// Marketplace stores, registry packaging, local installs, discovery, and health.
+#[path = "registry/health.rs"]
+pub mod health;
+#[path = "registry/installed.rs"]
+pub mod installed;
+#[path = "registry/local.rs"]
+pub mod local;
+#[path = "registry/registry.rs"]
+pub mod registry;
+#[path = "registry/scan.rs"]
+pub mod scan;
+#[path = "registry/store.rs"]
+pub mod store;
+
+// Trust verification, audit logging, and outbound HTTP domain allowlist.
+#[path = "security/audit.rs"]
+pub mod audit;
+#[path = "security/http_allowlist.rs"]
+pub mod http_allowlist;
+#[path = "security/trust.rs"]
+pub mod trust;
+
+// Data extension packs (themes, icons, component styles, snippets).
+#[path = "assets/data.rs"]
+pub mod data;
+#[path = "assets/snippets.rs"]
+pub mod snippets;
+
+// Developer tools (hot-reload watcher, crash guard, quarantine, bug report URL).
+#[path = "devtools/dx.rs"]
+pub mod dx;
 
 pub use audit::{
     AuditEntry, MAX_AUDIT_ENTRIES, clear_audit_entries, recent_audit_entries, record_audit,
