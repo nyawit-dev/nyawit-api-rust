@@ -1239,22 +1239,19 @@ fn edit_diff(state: &mut AppState, text: &str) {
     settle(state, GitMsg::DiffAfterEdited(Msg::Paste(text.to_owned())));
 }
 
-/// Runs the queued save's blocking half inline against the workspace
-/// repository and applies its answer, as the job queue would.
+/// Saves the diff through the real handler and runs every task it
+/// starts — the save job, the workspace reload, the panel refresh —
+/// as the runtime would.
 fn run_save(state: &mut AppState, overwrite: bool) {
-    let diff = state.git_diff.as_ref().expect("diff open");
-    let expected = diff.loaded_after.clone();
-    let content = diff.after.as_ref().unwrap().content();
-    let answer = worker::save_diff(
-        repos::WORKSPACE_ID.into(),
-        state.git.generation,
-        &state.workspace_dir.clone(),
-        "login.yml".into(),
-        expected,
-        content,
-        overwrite,
-    );
-    let task = handle(state, GitMsg::JobFinished(Box::new(answer)));
+    // The diff load `open_diff` queued was answered inline above, so
+    // its job is done; without this the save would queue behind it.
+    state.git.jobs.finished();
+    let msg = if overwrite {
+        GitMsg::SaveDiffOverwrite
+    } else {
+        GitMsg::SaveDiff
+    };
+    let task = handle(state, msg);
     crate::app::settle(state, task);
 }
 
@@ -1279,7 +1276,6 @@ fn editing_the_diff_touches_nothing_until_the_explicit_save() {
         "the tab carries the unsaved dot"
     );
 
-    settle(&mut state, GitMsg::SaveDiff);
     run_save(&mut state, false);
 
     let on_disk = std::fs::read_to_string(state.workspace_dir.join("login.yml")).unwrap();
@@ -1309,7 +1305,6 @@ fn invalid_yaml_is_refused_and_the_edits_stay() {
         "url: https://new.example\n",
     );
     edit_diff(&mut state, "url: [unclosed\n");
-    settle(&mut state, GitMsg::SaveDiff);
     run_save(&mut state, false);
 
     let on_disk = std::fs::read_to_string(state.workspace_dir.join("login.yml")).unwrap();
@@ -1343,7 +1338,6 @@ fn a_file_changed_on_disk_asks_instead_of_being_overwritten() {
         "url: https://outside.example\n",
     )
     .unwrap();
-    settle(&mut state, GitMsg::SaveDiff);
     run_save(&mut state, false);
 
     let on_disk = std::fs::read_to_string(state.workspace_dir.join("login.yml")).unwrap();
@@ -1359,7 +1353,6 @@ fn a_file_changed_on_disk_asks_instead_of_being_overwritten() {
     // explicit overwrite then writes.
     settle(&mut state, GitMsg::DismissDiffDiskChanged);
     assert!(!state.git_diff.as_ref().unwrap().disk_changed);
-    settle(&mut state, GitMsg::SaveDiffOverwrite);
     run_save(&mut state, true);
     let on_disk = std::fs::read_to_string(state.workspace_dir.join("login.yml")).unwrap();
     assert_eq!(on_disk, "url: https://edited.example\n");
