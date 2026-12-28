@@ -89,6 +89,13 @@ pub struct IconPack {
     #[serde(default = "default_view_box")]
     pub view_box: String,
     pub icons: Vec<PackIcon>,
+    /// Optional VS Code-style folder-name → icon-slug mappings (lowercased
+    /// folder names such as `"auth": "lock"`, `"users": "folder_users"`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub folder_names: BTreeMap<String, String>,
+    /// Optional expanded folder-name → icon-slug mappings.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub folder_names_open: BTreeMap<String, String>,
 }
 
 /// Optional clamped style token overrides from a `components.json` pack
@@ -309,6 +316,32 @@ impl IconPack {
     pub fn icon(&self, name: &str) -> Option<&PackIcon> {
         self.icons.iter().find(|icon| icon.name == name)
     }
+
+    /// Resolve a VS Code-style folder-name mapping declared by this pack
+    /// (`folder_names_open` when expanded, then `folder_names`).
+    pub fn folder_icon_name(&self, folder_name: &str, open: bool) -> Option<&str> {
+        let lower = folder_name.trim().to_ascii_lowercase();
+        let trimmed = lower.trim_start_matches(['.', '_']);
+        let lookup = |key: &str| -> Option<&str> {
+            if open
+                && let Some(target) = self.folder_names_open.get(key)
+            {
+                return Some(target.as_str());
+            }
+            self.folder_names.get(key).map(String::as_str)
+        };
+        if let Some(hit) = lookup(&lower).or_else(|| lookup(trimmed)) {
+            return Some(hit);
+        }
+        for token in trimmed.split(['-', '_', ' ', '.', '/']) {
+            if !token.is_empty()
+                && let Some(hit) = lookup(token)
+            {
+                return Some(hit);
+            }
+        }
+        None
+    }
 }
 
 /// `#rrggbb` (the `#` optional) as `(r, g, b)` bytes.
@@ -474,6 +507,36 @@ fn validate_icon_pack(pack: &IconPack) -> Result<()> {
                 "icons.json path for {} is not plain SVG path data",
                 icon.name
             )));
+        }
+    }
+    let valid_slug = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 64
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+    };
+    for (field, map) in [
+        ("folder_names", &pack.folder_names),
+        ("folder_names_open", &pack.folder_names_open),
+    ] {
+        for (folder_key, target_slug) in map {
+            if folder_key.is_empty()
+                || folder_key.len() > 64
+                || !folder_key.bytes().all(|b| {
+                    b.is_ascii_lowercase()
+                        || b.is_ascii_digit()
+                        || matches!(b, b'-' | b'_' | b'.' | b' ')
+                })
+            {
+                return Err(invalid(&format!(
+                    "icons.json {field} key {folder_key:?} is invalid"
+                )));
+            }
+            if !valid_slug(target_slug) {
+                return Err(invalid(&format!(
+                    "icons.json {field} target {target_slug:?} for {folder_key:?} is invalid"
+                )));
+            }
         }
     }
     Ok(())

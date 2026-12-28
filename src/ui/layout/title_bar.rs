@@ -183,7 +183,7 @@ const MAC_RED: iced::Color = iced::Color::from_rgb8(0xFF, 0x5F, 0x57);
 /// Minimize, maximize/restore and close, each a full-height square.
 #[cfg(not(target_os = "macos"))]
 fn window_controls<'a>(state: &'a AppState, _t: &'a Tokens) -> Element<'a, Message> {
-    let control = |glyph: iced::widget::Text<'a>, msg: WindowMsg, color: iced::Color| {
+    let control = |glyph: icons::Icon, msg: WindowMsg, color: iced::Color| {
         button(crate::ui::components::animated_icon(
             container(glyph.size(ICON_LG)).center(Length::Fill),
         ))

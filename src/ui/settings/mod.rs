@@ -14,7 +14,7 @@ mod mcp;
 pub mod network;
 pub(crate) mod shortcuts;
 
-use iced::widget::{Space, Text, column, container, row, text, toggler};
+use iced::widget::{Space, column, container, row, text, toggler};
 use iced::{Alignment, Background, Border, Element, Length, Padding};
 
 use crate::app::AppState;
@@ -96,7 +96,7 @@ impl Page {
         }
     }
 
-    fn icon(self) -> Text<'static> {
+    fn icon(self) -> icons::Icon {
         match self {
             Page::General => icons::settings(),
             Page::Appearance => icons::columns(),

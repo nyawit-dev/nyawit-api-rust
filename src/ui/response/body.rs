@@ -166,7 +166,7 @@ fn paging_bar<'a>(tab: &RequestTabState, resp: &HttpResponse) -> Option<Element<
         let _ = write!(note, " (+{} past the preview limit)", human_bytes(beyond));
     }
     let page = tab.viewer_page;
-    let step = |icon: text::Text<'a>, enabled: bool, msg: ResponseMsg| {
+    let step = |icon: icons::Icon, enabled: bool, msg: ResponseMsg| {
         button(icon.size(11).color(Palette::text_muted()))
             .padding([4, 6])
             .style(crate::ui::styles::ghost_button)
@@ -249,7 +249,7 @@ fn find_bar(search: &crate::services::format::BodySearch) -> Element<'_, Message
         },
     );
 
-    let step_button = |icon: text::Text<'static>, msg: ResponseMsg, label: String| {
+    let step_button = |icon: icons::Icon, msg: ResponseMsg, label: String| {
         let btn = button(icon.size(11))
             .padding([4, 6])
             .style(crate::ui::styles::ghost_button);

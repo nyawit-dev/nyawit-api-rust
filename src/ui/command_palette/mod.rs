@@ -386,7 +386,7 @@ fn end<'a>(t: &'static Tokens, end: &'a End, selected: bool) -> Element<'a, Mess
             .push(text(ago.as_str()).size(TEXT_SM).color(r.text_muted));
     }
     if selected {
-        items = items.push(kbd(t, KeyCap::Icon(icons::ENTER_KEY), Surface::Raised));
+        items = items.push(kbd(t, KeyCap::Icon(icons::enter_key()), Surface::Raised));
     } else if let End::Shortcut(keys) = end {
         items = items.push(kbd(t, KeyCap::Text(keys), Surface::Raised));
     }

@@ -6,7 +6,7 @@
 use iced::advanced::renderer::Renderer as _;
 use iced::advanced::widget::{Operation, Tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer};
-use iced::widget::{Space, Text, button, column, container, row, text};
+use iced::widget::{Space, button, column, container, row, text};
 use iced::{
     Alignment, Background, Border, Color, Element, Event, Font, Length, Padding, Point, Rectangle,
     Shadow, Size, Vector, keyboard,
@@ -48,7 +48,7 @@ pub enum Entry<'a, M> {
 pub struct Item<'a, M> {
     label: String,
     on_select: M,
-    icon: Option<Text<'a>>,
+    icon: Option<crate::ui::icons::Icon>,
     shortcut: Option<String>,
     checked: bool,
     color: Option<Color>,
@@ -85,7 +85,7 @@ impl<'a, M> Item<'a, M> {
         self
     }
 
-    pub fn icon(mut self, icon: Text<'a>) -> Self {
+    pub fn icon(mut self, icon: crate::ui::icons::Icon) -> Self {
         self.icon = Some(icon);
         self
     }
@@ -944,7 +944,7 @@ fn item_view<'a, M: Clone + 'a>(t: &'a Tokens, item: Item<'a, M>) -> Element<'a,
     let r = t.on_raised;
     let mut content = row![].spacing(SPACE_MD).align_y(Alignment::Center);
     if let Some(icon) = item.icon {
-        let icon: Text<'a> = icon.size(TEXT_MD + 1.0).color(r.text_muted);
+        let icon = icon.size(TEXT_MD + 1.0).color(r.text_muted);
         // Hovering anywhere on the row pops its leading icon.
         content = content.push(crate::ui::components::animated_icon_row(icon, 300.0));
     }
@@ -966,7 +966,7 @@ fn item_view<'a, M: Clone + 'a>(t: &'a Tokens, item: Item<'a, M>) -> Element<'a,
         content = content.push(crate::ui::components::status_dot::dot(color));
     }
     if item.checked {
-        let check: Text<'a> = crate::ui::icons::check().size(TEXT_SM).color(t.accent_text);
+        let check = crate::ui::icons::check().size(TEXT_SM).color(t.accent_text);
         content = content.push(check);
     }
     button(container(content).center_y(Length::Fill))
@@ -995,7 +995,7 @@ pub fn item_style(t: &Tokens, status: iced::widget::button::Status) -> iced::wid
 /// A small icon button on the raised menu surface (rename, delete, forget).
 pub fn row_action<'a, M: Clone + 'a>(
     t: &'a Tokens,
-    icon: Text<'a>,
+    icon: crate::ui::icons::Icon,
     label: String,
     on_press: M,
     danger: bool,
@@ -1071,7 +1071,7 @@ pub fn trigger<'a, M: 'a>(
     label: impl Into<Element<'a, M>>,
     open: bool,
 ) -> iced::widget::Button<'a, M> {
-    let chevron: Text<'a> = crate::ui::icons::chevron_down()
+    let chevron = crate::ui::icons::chevron_down()
         .size(TEXT_SM)
         .color(t.text_muted);
     button(

@@ -1,6 +1,6 @@
 //! Text buttons: one shape (radius 6), three variants, four heights.
 
-use iced::widget::{Button, Text, container, row, text};
+use iced::widget::{Button, container, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::ui::components::Surface;
@@ -103,7 +103,7 @@ pub fn button_on<'a, M: 'a>(
 /// A text button with a leading icon (Retry, Import).
 pub fn button_with_icon<'a, M: 'a>(
     t: &'a Tokens,
-    icon: Text<'a>,
+    icon: crate::ui::icons::Icon,
     label: impl Into<String>,
     variant: Variant,
     size: Size,
@@ -115,7 +115,7 @@ pub fn button_with_icon<'a, M: 'a>(
 pub fn button_with_trailing_icon<'a, M: 'a>(
     t: &'a Tokens,
     label: impl Into<String>,
-    icon: Text<'a>,
+    icon: crate::ui::icons::Icon,
     variant: Variant,
     size: Size,
 ) -> Button<'a, M> {
@@ -125,9 +125,9 @@ pub fn button_with_trailing_icon<'a, M: 'a>(
 fn build<'a, M: 'a>(
     t: &'a Tokens,
     surface: Surface,
-    leading: Option<Text<'a>>,
+    leading: Option<crate::ui::icons::Icon>,
     label: impl Into<String>,
-    trailing: Option<Text<'a>>,
+    trailing: Option<crate::ui::icons::Icon>,
     variant: Variant,
     size: Size,
 ) -> Button<'a, M> {

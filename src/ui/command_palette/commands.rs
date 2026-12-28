@@ -1,5 +1,3 @@
-use iced::widget::Text;
-
 use crate::message::{
     AppMsg, ImportMsg, LayoutMsg, Message, ProductivityMsg, RequestMsg, SettingsMsg, SidebarMsg,
     SidebarPanel, ToolsMsg, WorkspaceMsg,
@@ -7,11 +5,10 @@ use crate::message::{
 use crate::state::tools::ToolsTab;
 use crate::ui::icons;
 
-/// Palette lead icon: a font glyph, or the Extensions blocks
-/// vector mark (the subsetted font has no such glyph).
+/// Palette lead icon.
 #[derive(Clone, Copy)]
 pub enum CommandIcon {
-    Glyph(fn() -> Text<'static>),
+    Glyph(fn() -> icons::Icon),
     Extensions,
 }
 
@@ -44,7 +41,7 @@ impl Command {
 const fn command(
     label: &'static str,
     key: Option<&'static str>,
-    icon: fn() -> Text<'static>,
+    icon: fn() -> icons::Icon,
     action: fn() -> Message,
 ) -> Command {
     command_icon(label, key, CommandIcon::Glyph(icon), action)

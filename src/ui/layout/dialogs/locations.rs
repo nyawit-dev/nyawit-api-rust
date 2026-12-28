@@ -334,7 +334,7 @@ fn folders<'a>(
 }
 
 /// A row's leading icon, centered in the 16 px box the rows align on.
-fn icon<'a>(glyph: iced::widget::Text<'a>, t: &'a Tokens) -> Element<'a, Message> {
+fn icon<'a>(glyph: icons::Icon, t: &'a Tokens) -> Element<'a, Message> {
     container(glyph.size(ICON_MD).color(t.on_raised.text_muted))
         .center_x(ICON_LG)
         .into()
@@ -348,7 +348,7 @@ fn location<'a>(
     on_press: Message,
 ) -> Element<'a, Message> {
     let mut content = row![
-        icon(icons::folder(), t),
+        icon(icons::folder_for_name(name, false), t),
         text(name).size(TEXT_MD).color(t.text).width(Length::Fill),
     ]
     .spacing(SPACE_MD)

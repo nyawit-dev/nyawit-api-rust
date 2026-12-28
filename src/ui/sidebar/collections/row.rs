@@ -281,9 +281,15 @@ fn actions_width(row: &Row) -> f32 {
     if bru { base + 48.0 } else { base }
 }
 
+/// Width reserved for the VS Code-style folder icon next to the chevron.
+const FOLDER_ICON_BOX: f32 = ICON_SM + SPACE_XS;
+
 fn lead_width(row: &Row) -> f32 {
     match row.kind {
         RowKind::Request { .. } => *METHOD_COLUMN + chevron_gutter(row),
+        // Collections and folders show a disclosure chevron plus a
+        // name-detected folder icon (VS Code style).
+        RowKind::Collection { .. } | RowKind::Folder { .. } => INDENT + FOLDER_ICON_BOX,
         // Bruno's example name follows its icon closely.
         RowKind::Example { .. } | RowKind::File { .. } => DISCLOSURE + SPACE_MD,
         _ => INDENT,
@@ -320,6 +326,7 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
             } else {
                 icons::chevron_right()
             };
+            let folder_icon = icons::folder_for_name(&line.row.name, *expanded);
             row![
                 crate::ui::components::animated_icon_row(
                     container(chevron.size(ICON_SM).color(t.text_muted))
@@ -327,8 +334,12 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
                         .center_y(DISCLOSURE),
                     140.0,
                 ),
+                container(folder_icon.size(ICON_SM).color(t.text_muted))
+                    .width(FOLDER_ICON_BOX)
+                    .align_x(Alignment::Center),
                 Space::new().width(INDENT - DISCLOSURE),
             ]
+            .align_y(Alignment::Center)
             .into()
         }
         // A folder still reading its level: the spinner takes the
@@ -339,8 +350,16 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
                 .width(DISCLOSURE)
                 .height(DISCLOSURE)
                 .padding(2.0),
+            container(
+                icons::folder_for_name(&line.row.name, true)
+                    .size(ICON_SM)
+                    .color(t.text_muted),
+            )
+            .width(FOLDER_ICON_BOX)
+            .align_x(Alignment::Center),
             Space::new().width(INDENT - DISCLOSURE),
         ]
+        .align_y(Alignment::Center)
         .into(),
         // Bruno leads an example row with its document icon, not the
         // saved status; the name starts where a request's name does.

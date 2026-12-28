@@ -220,27 +220,12 @@ pub fn icons_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
         );
     }
 
-    let all_names = [
-        "folder", "file", "send", "key", "globe", "leaf", "plus", "search", "settings", "trash",
-        "edit", "check",
-    ];
-    let chips: Vec<Element<'a, Message>> = all_names
-        .into_iter()
-        .map(|name| {
-            let icon_el: Element<'a, Message> = match name {
-                "folder" => icons::folder_element(crate::ui::theme::ICON_MD, t.text),
-                "file" => icons::file_element(crate::ui::theme::ICON_MD, t.text),
-                "send" => icons::send_element(crate::ui::theme::ICON_MD, t.text),
-                "key" => icons::key_element(crate::ui::theme::ICON_MD, t.text),
-                "globe" => icons::globe_element(crate::ui::theme::ICON_MD, t.text),
-                "leaf" => icons::leaf_element(crate::ui::theme::ICON_MD, t.text),
-                "plus" => icons::plus_element(crate::ui::theme::ICON_MD, t.text),
-                "search" => icons::search_element(crate::ui::theme::ICON_MD, t.text),
-                "settings" => icons::settings_element(crate::ui::theme::ICON_MD, t.text),
-                "trash" => icons::trash_element(crate::ui::theme::ICON_MD, t.text),
-                "edit" => icons::edit_element(crate::ui::theme::ICON_MD, t.text),
-                _ => icons::check_element(crate::ui::theme::ICON_MD, t.text),
-            };
+    let chips: Vec<Element<'a, Message>> = icons::ALL_ICON_NAMES
+        .iter()
+        .map(|&name| {
+            let icon_el: Element<'a, Message> =
+                icons::by_name(name, crate::ui::theme::ICON_MD, t.text)
+                    .unwrap_or_else(|| Space::new().width(14.0).height(14.0).into());
             container(
                 row![icon_el, text(name).size(TEXT_SM).color(t.on_raised.text_muted)]
                     .spacing(SPACE_XS)
@@ -272,8 +257,8 @@ pub fn icons_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
         Space::new().height(SPACE_XL),
         section(
             t,
-            "Active Icon Preview".to_owned(),
-            "Live preview of the icons currently rendered across Nyawit.".to_owned(),
+            format!("Active Icon Preview ({} customizable icons)", icons::ALL_ICON_NAMES.len()),
+            "Live preview of every icon slug supported by icon packs across Nyawit. Unspecified icons automatically fall back to built-in Lucide icons.".to_owned(),
             row(chips).spacing(SPACE_XS).wrap(),
         ),
     ];
@@ -385,16 +370,16 @@ fn builtin_icon_card<'a>(t: &'static Tokens, on: bool) -> Element<'a, Message> {
             container(
                 column![
                     row![
-                        icons::folder().size(15.0).color(icon_color),
-                        icons::example().size(15.0).color(icon_color),
-                        icons::send().size(15.0).color(t.accent_text),
+                        icons::folder().builtin().size(15.0).color(icon_color),
+                        icons::example().builtin().size(15.0).color(icon_color),
+                        icons::send().builtin().size(15.0).color(t.accent_text),
                     ]
                     .spacing(14.0)
                     .align_y(Alignment::Center),
                     row![
-                        icons::search().size(15.0).color(icon_color),
-                        icons::settings().size(15.0).color(icon_color),
-                        icons::environments().size(15.0).color(icon_color),
+                        icons::search().builtin().size(15.0).color(icon_color),
+                        icons::settings().builtin().size(15.0).color(icon_color),
+                        icons::environments().builtin().size(15.0).color(icon_color),
                     ]
                     .spacing(14.0)
                     .align_y(Alignment::Center),

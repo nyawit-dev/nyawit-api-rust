@@ -488,7 +488,7 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
 
 /// Rail glyph, or `None` for Extensions, whose modern blocks mark
 /// is a vector icon (the subsetted font has no such glyph).
-type RailIcon = (SidebarPanel, Option<fn() -> Text<'static>>, String);
+type RailIcon = (SidebarPanel, Option<fn() -> icons::Icon>, String);
 
 fn icon_rail(state: &AppState) -> Element<'_, Message> {
     let top_icons: [RailIcon; 5] = [

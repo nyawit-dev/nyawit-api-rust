@@ -9,23 +9,24 @@ use crate::ui::theme::{CONTROL_SM, RADIUS_XS, SPACE_XS, TEXT_CAPTION, Tokens};
 /// Keycap height: a step below the compact control height.
 const HEIGHT: f32 = CONTROL_SM - SPACE_XS;
 
-/// What a keycap shows: key names, or one icon glyph.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a keycap shows: key names, or one icon.
+#[derive(Clone)]
 pub enum KeyCap<'a> {
     Text(&'a str),
     Owned(String),
-    Icon(char),
+    Icon(crate::ui::icons::Icon),
 }
 
 /// On the canvas a keycap is filled with the canvas color (so it reads on
 /// fields too); on a raised surface it is outline only.
 pub fn kbd<'a, M: 'a>(t: &'a Tokens, keys: KeyCap<'a>, surface: Surface) -> Element<'a, M> {
-    let label = match keys {
-        KeyCap::Text(s) => text(s),
-        KeyCap::Owned(s) => text(s),
-        KeyCap::Icon(c) => text(c).font(crate::ui::icons::ICON_FONT),
+    let color = surface.text_muted(t);
+    let label: Element<'a, M> = match keys {
+        KeyCap::Text(s) => text(s).size(TEXT_CAPTION).color(color).into(),
+        KeyCap::Owned(s) => text(s).size(TEXT_CAPTION).color(color).into(),
+        KeyCap::Icon(icon) => icon.size(TEXT_CAPTION).color(color).into(),
     };
-    container(label.size(TEXT_CAPTION).color(surface.text_muted(t)))
+    container(label)
         .height(HEIGHT)
         .center_y(Length::Fixed(HEIGHT))
         .padding(Padding::from([0.0, SPACE_XS + 2.0]))

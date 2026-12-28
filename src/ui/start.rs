@@ -171,7 +171,7 @@ fn detail<'a>(t: &'a Tokens, s: &'static str) -> Element<'a, Message> {
 
 fn action<'a>(
     t: &'a Tokens,
-    icon: iced::widget::Text<'a>,
+    icon: crate::ui::icons::Icon,
     title: &'static str,
     detail: Element<'a, Message>,
     keys: Option<String>,

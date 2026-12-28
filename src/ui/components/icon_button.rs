@@ -1,6 +1,6 @@
 //! Square, borderless icon buttons. Always pair with a tooltip.
 
-use iced::widget::{Button, Text, container};
+use iced::widget::{Button, container};
 use iced::{Background, Border, Length};
 
 use crate::ui::theme::{CONTROL_MD, CONTROL_SM, CONTROL_XL, ICON_LG, ICON_MD, RADIUS_SM, Tokens};
@@ -32,9 +32,13 @@ impl IconSize {
     }
 }
 
-/// A ghost icon button; the glyph takes the button's text color, so it
+/// A ghost icon button; the icon takes the button's text color, so it
 /// brightens on hover.
-pub fn icon_button<'a, M: 'a>(t: &'a Tokens, icon: Text<'a>, size: IconSize) -> Button<'a, M> {
+pub fn icon_button<'a, M: 'a>(
+    t: &'a Tokens,
+    icon: crate::ui::icons::Icon,
+    size: IconSize,
+) -> Button<'a, M> {
     icon_button_toggled(t, icon, size, false)
 }
 
@@ -58,7 +62,7 @@ pub fn icon_button_element<'a, M: 'a>(
 /// An icon button that can show an "on" state (an open menu, a toggle).
 pub fn icon_button_toggled<'a, M: 'a>(
     t: &'a Tokens,
-    icon: Text<'a>,
+    icon: crate::ui::icons::Icon,
     size: IconSize,
     on: bool,
 ) -> Button<'a, M> {

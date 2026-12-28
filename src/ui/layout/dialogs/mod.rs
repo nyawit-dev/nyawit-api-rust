@@ -1,7 +1,7 @@
 //! The app's dialogs on one raised shell: title row, body, right-aligned
 //! footer. Esc and a click on the scrim dismiss them.
 
-use iced::widget::{Space, Text, checkbox, column, container, pick_list, row, text};
+use iced::widget::{Space, checkbox, column, container, pick_list, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::i18n::t;
@@ -291,7 +291,7 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
 /// One choice in a dialog: an icon tile, a title and a line of detail.
 fn option<'a>(
     t: &'a Tokens,
-    icon: Text<'a>,
+    icon: icons::Icon,
     title: impl text::IntoFragment<'a>,
     detail: impl text::IntoFragment<'a>,
     keys: Option<String>,
