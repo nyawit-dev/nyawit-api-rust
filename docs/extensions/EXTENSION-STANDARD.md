@@ -1,7 +1,7 @@
 # Standar Ekstensi Nyawit API / Nyawit API Extension Standard
 
-Status: standar resmi v0.2 (mendukung dual-versi `0.1.x` core-WASM dan
-`0.2.x` WebAssembly Component Model), branch `development`.
+Status: standar resmi v0.4 (**hanya `0.4.x` WebAssembly Component Model**;
+kontrak legacy `0.1.x`–`0.3.x` telah dihapus), branch `feature-experimental`.
 **Tidak ada SDK ekstensi Nyawit** (keputusan pemilik proyek): kontraknya
 adalah WIT terbuka di §6 plus CLI packaging/validator di §13. Pembuat
 ekstensi bebas memakai bahasa apa pun yang bisa menghasilkan WASM sesuai
@@ -79,8 +79,8 @@ Contoh valid (lolos `#[serde(deny_unknown_fields)]` pada `Manifest::from_toml`):
 ```toml
 id = "nyawit.example-auth"
 name = "Example Auth"
-version = "0.1.0"
-api-version = "0.2.0"
+version = "0.2.0"
+api-version = "0.4.0"
 kind = "auth"
 description = "Tanda tangan request contoh untuk perusahaan."
 author = "Nyawit Dev"
@@ -95,17 +95,18 @@ Contoh paket multi-kapabilitas ala Zed:
 id = "dev.contoh.bundle"
 name = "Contoh Bundle"
 version = "0.1.0"
-api-version = "0.2.0"
+api-version = "0.4.0"
 kind = "theme"
-capabilities = ["icons", "snippets", "auth"]
-description = "Satu paket berisi tema, ikon, snippet, dan signer auth."
+capabilities = ["icons", "snippets", "component", "auth"]
+description = "Satu paket berisi tema, ikon, snippet, style komponen, dan signer auth."
 author = "Contoh Dev"
 license = "MIT"
-permissions = ["auth.sign", "variables.read"]
+permissions = ["auth.sign", "variables.read", "ui.component"]
 entry = "bundle.wasm"
-themes = ["themes/dark.json"]
-icon-themes = ["icons/pack.json"]
+themes = ["themes/dark.json", "themes/light.json"]
+icon-themes = ["icons/dasar.json", "icons/tegas.json"]
 snippets = "snippets/api.json"
+components = ["styles/rounded.json"]
 ```
 
 > *Catatan implementasi:* `target-apps`, `standard`, dan `standard-version`
@@ -122,29 +123,36 @@ Aturan:
 - `version` wajib SemVer. Naik mayor untuk perubahan perilaku yang
   mematahkan, minor untuk fitur, patch untuk perbaikan.
 - `api-version` wajib menyatakan versi kontrak WIT yang dipakai (§6).
-  Host saat ini mendukung **`0.1.x`** (legacy core-WASM), **`0.2.x`**, dan
-  **`0.3.x`** (WebAssembly Component Model; v0.3 adalah superset v0.2,
-  §6). Versi minor di luar itu (mis. `0.4.x`) ditolak sampai kontrak dan
-  linker-nya benar-benar ada di host. Ejaan lama `api_version` diterima host
-  sebagai alias; penulisan baru wajib `api-version`.
+  Host saat ini **hanya mendukung `0.4.x`** (WebAssembly Component Model,
+  `wit/since_v0.4.0/nyawit.wit`). Kontrak legacy `0.1.x`–`0.3.x` telah
+  dihapus dan ditolak dengan `UnsupportedApiVersion`. Ejaan lama
+  `api_version` diterima host sebagai alias; penulisan baru wajib
+  `api-version`.
 - `author` dan `description` wajib terisi; `license` wajib identifier
   SPDX yang jelas (ekspresi `AND`/`OR` diterima) dan file `LICENSE`
   wajib disertakan dalam paket.
 - `capabilities` (opsional) menambahkan kategori ekstra di luar `kind`.
-  Path payload data opsional dapat dinyatakan lewat `themes` (default
-  `["theme.json"]`), `icon-themes` (default `["icons.json"]`), dan
-  `snippets` (default `"snippets.json"`). Semua path wajib relatif di dalam
-  folder ekstensi tanpa `..` atau root absolut.
-- `commands`, `settings`, dan `views` (opsional) menyediakan *static
-  contribution points* ala VS Code langsung di manifest (`[[commands]]`
-  dengan `id`/`title`/`category?`, `[[settings]]` dengan
-  `key`/`title`/`type` ∈ `string|bool|number|select`/`default?`, dan
-  `[[views]]` dengan `id`/`title`/`location`). Semua id/key wajib unik dan
-  tidak boleh kosong. `location` view memilih dock panel bebas:
-  `sidebar` (dock kanan, default), `panel` (dock bawah), `tab` (area
-  utama), atau `dialog` (modal); alias lama `right`/`bottom`/`workspace`/
-  `modal` diterima, location lain ditolak. Rancangan lengkapnya di
-  `docs/PLUGIN-PANEL.md`, contohnya di `examples/extensions/panel-demo/`.
+  Satu ekstensi dapat menggabungkan **ke-13 tipe `ExtensionKind`** sekaligus;
+  jika lebih dari satu capability berbasis kode (WASM) digabung, file
+  `entry` tunggal (`.wasm`) wajib mengekspor seluruh world/interface WIT
+  yang dibutuhkan (§6). Path payload data opsional dapat dinyatakan lewat
+  `themes` (default `["theme.json"]`), `icon-themes` (default
+  `["icons.json"]`), `snippets` / `snippet-files` (default
+  `"snippets.json"`), dan `components` (default `["components.json"]`).
+  Semua path wajib relatif di dalam folder ekstensi tanpa `..` atau root
+  absolut.
+- `commands`, `settings`, `views`, `settings_pages`, dan `activation`
+  (opsional) menyediakan *static contribution points* ala VS Code langsung
+  di manifest (`[[commands]]` dengan `id`/`title`/`category?`,
+  `[[settings]]` dengan `key`/`title`/`type` ∈ `string|bool|number|select`/
+  `default?`, `[[views]]` dengan `id`/`title`/`location`,
+  `[[settings_pages]]` yang merujuk view berlokasi `settings`, serta
+  `[activation]` dengan `events`). Semua id/key wajib unik dan tidak boleh
+  kosong. `location` view mendukung: `sidebar` (dock kanan, default),
+  `panel` (dock bawah), `tab` (area utama, multi-tab), `dialog` (modal),
+  `window` (jendela OS terpisah lewat multi-window manager), dan `settings`
+  (halaman inline di Settings → Extensions); alias lama
+  `right`/`bottom`/`workspace`/`modal` diterima, location lain ditolak.
 - Untuk scaffolding, kompilasi, validasi, packaging `.nyawit-ext`,
   inspeksi, serta keygen/tanda tangan Ed25519 tersedia CLI pengembang
   `nyawit-ext-cli` (`new`, `build`, `validate`, `package`, `inspect`,
@@ -290,107 +298,220 @@ Aturan sandbox, tanpa kecuali:
 
 ## 6. Kontrak WIT dan versi API
 
-- Kontrak host–guest adalah **WIT (WebAssembly Interface Types)**, satu
-  folder per versi API di `crates/nyawit-extensions/wit/`, meniru Zed:
-  - `wit/since_v0.1.0/nyawit.wit` — kontrak **ABI inti (legacy)**, dijalankan
-    oleh `src/host.rs` (`AuthExtension`).
-  - `wit/since_v0.2.0/nyawit.wit` — kontrak **WebAssembly Component Model**,
-    dijalankan oleh `src/component_host.rs`.
-  - `wit/since_v0.3.0/nyawit.wit` — kontrak Component Model **superset
-    v0.2**: semua world kategori v0.2 ada dengan export yang sama,
-    antarmuka host menambah storage KV terisolasi, HTTP allowlist
-    domain, akses collection ter-scope, dan audit; ditambah world
-    generik `v03-extension` (`run-action`) untuk command ekstensi.
-    World kategori dijalankan `src/component_host.rs`, world
-    `run-action` oleh `src/v03_host.rs` (`V03Extension`,
-    `load_v03_from_dir`).
-- Dispatcher memilih host/linker secara otomatis berdasarkan
-  `api-version` manifest (`VersionedAuthExtension` untuk `auth`,
-  dispatch per world di component host untuk kategori lain): modul
-  `0.1.x` dimuat sebagai core module (`\0asm\x01\0\0\0`), modul
-  `0.2.x`/`0.3.x` dimuat sebagai Component (`\0asm\x0d\0\x01\0`)
-  pada world kontraknya masing-masing. Versi di luar
-  `0.1.x`/`0.2.x`/`0.3.x` ditolak (`UnsupportedApiVersion`).
+- Kontrak host–guest adalah **WIT (WebAssembly Interface Types)** tunggal
+  di `crates/nyawit-extensions/wit/since_v0.4.0/nyawit.wit`:
+  - Host **hanya mendukung `api-version = "0.4.x"`** (WebAssembly Component
+    Model, magic `\0asm\x0d\0\x01\0`). Kontrak legacy `0.1.x`–`0.3.x`,
+    `v03_host.rs`, dan pengujian lamanya telah dihapus.
+  - Versi di luar `0.4.x` ditolak (`UnsupportedApiVersion`).
 - Target kompilasi ekstensi kode:
-  - `api-version = "0.1.x"`: `wasm32-unknown-unknown` (export `memory`,
-    `alloc`, dan `sign_request` JSON).
-  - `api-version = "0.2.x"` / `"0.3.x"`: `wasm32-wasip2` / Component
-    Model, **tanpa import WASI**. Tidak ada SDK Nyawit: generate
-    bindings dari file WIT versi yang dinyatakan manifest dengan
-    tooling bahasa masing-masing (mis. `wit-bindgen` untuk Rust,
-    `componentize-py` untuk Python, `jco` untuk JavaScript) lalu
-    implementasikan world kategorinya (atau world `v03-extension`
-    untuk command `run-action` pada `0.3.x`).
-- Menambah hook/tipe baru boleh di versi minor API. Mengubah atau
-  menghapus yang sudah terbit dilarang; buat versi API baru dan dukung
-  versi lama minimal dua rilis aplikasi.
+  - `api-version = "0.4.x"`: `wasm32-wasip2` / Component Model, **tanpa
+    import WASI**. Tidak ada SDK Nyawit: generate bindings dari
+    `wit/since_v0.4.0/nyawit.wit` dengan tooling bahasa masing-masing
+    (mis. `wit-bindgen` untuk Rust, `componentize-py` untuk Python, `jco`
+    untuk JavaScript) lalu implementasikan world kategorinya.
+  - Daftar world dalam `wit/since_v0.4.0/nyawit.wit`:
+    - `v04-extension` (`run-action`, `render-surface`, `handle-ui-event`)
+    - `extension` (`auth`: `sign-request`)
+    - `dynamic-variable-extension`
+    - `codegen-extension`
+    - `transform-extension`
+    - `importer-extension`
+    - `exporter-extension`
+    - `integration-extension`
+    - `ui-extension`
+    - `protocol-extension`
+    - `component-extension`
+  - **Multi-kapabilitas WASM:** karena `extension.toml` memakai satu field
+    `entry = "nama.wasm"`, ekstensi yang menggabungkan beberapa capability
+    WASM wajib mengekspor seluruh world/interface yang dibutuhkan dari satu
+    komponen `.wasm` tersebut.
+  - Saat memuat `v04-extension`, host memvalidasi export lewat
+    `V04ExtensionPre` agar paket `ui` yang hanya mengekspor `ui-extension`
+    jatuh bersih ke fallback `load_ui_from_dir`.
 - Hook yang tidak diisi memakai perilaku default kosong; ekstensi hanya
   mengisi hook kategorinya.
-- Input/output hook adalah data terstruktur (JSON pada ABI inti v0.1,
-  tipe WIT bertipe kuat pada Component Model v0.2/v0.3). Ekstensi dilarang
+- Input/output hook adalah tipe WIT bertipe kuat. Ekstensi dilarang
   mengandalkan format internal aplikasi di luar kontrak.
 
-Hook yang direncanakan / aktif:
+Hook yang aktif (`api-version = "0.4.x"`):
 
 | Hook | Kategori | Status Host | Kontrak |
 | --- | --- | --- | --- |
-| `sign-request` | `auth` | **Aktif** (`0.1.x`, `0.2.x` & `0.3.x`, wired di GUI & Runner, E2E verified) | `{method,url,headers}` → `{headers}` |
-| `dynamic-variable` | `dynamic-variable` | **Aktif** (`0.2.x`/`0.3.x`, wired di send path, E2E verified) | `{name,args}` → `{value}` |
-| `transform-request` | `transform` | **Aktif** (`0.2.x`/`0.3.x`, wired di send path, E2E verified) | request (redacted) → request |
-| `transform-response` | `transform` | **Aktif** (`0.2.x`/`0.3.x`, wired di `HttpResponse`, E2E verified) | response → response |
-| `validate` | `transform` | **Aktif** (`0.2.x`/`0.3.x`, wired ke tab Tests, E2E verified) | response → daftar hasil assertion |
-| `import` / `export` | `importer`/`exporter` | **Aktif** (`0.2.x`/`0.3.x`, wired di dialog Import/Export, E2E verified) | bytes ↔ collection JSON (ter-redaksi ke guest) |
-| `generate` | `codegen` | **Aktif** (`0.2.x`/`0.3.x`, wired di CodegenDialog, E2E verified) | request (redacted) → kode |
-| `on-run-finished` | `integration` | **Aktif** (`0.2.x`/`0.3.x`, wired di Runner, E2E verified) | hasil runner → — |
-| `render-view` / `on-ui-event` | `ui` | **Aktif** (`0.2.x`/`0.3.x`, panel + event loop di detail ekstensi, E2E verified) | pohon komponen deklaratif (arena) ↔ event |
-| `send-protocol` | `protocol` | **Aktif** (`0.2.x`/`0.3.x`, wired untuk scheme non-HTTP/WS/gRPC, E2E verified) | request (redacted) → response |
-| `render-component` / `on-component-event` | `component` | **Aktif** (`0.2.x`/`0.3.x`, slot `status.badge` terpasang di status bar, E2E verified) | pohon komponen deklaratif ↔ event |
+| `sign-request` | `auth` | **Aktif** (`0.4.x`, wired di GUI & Runner, E2E verified) | `{method,url,headers}` → `{headers}` |
+| `dynamic-variable` | `dynamic-variable` | **Aktif** (`0.4.x`, wired di send path, E2E verified) | `{name,args}` → `{value}` |
+| `transform-request` | `transform` | **Aktif** (`0.4.x`, wired di send path, E2E verified) | request (redacted) → request |
+| `transform-response` | `transform` | **Aktif** (`0.4.x`, wired di `HttpResponse`, E2E verified) | response → response |
+| `validate` | `transform` | **Aktif** (`0.4.x`, wired ke tab Tests, E2E verified) | response → daftar hasil assertion |
+| `import` / `export` | `importer`/`exporter` | **Aktif** (`0.4.x`, wired di dialog Import/Export, E2E verified) | bytes ↔ collection JSON (ter-redaksi ke guest) |
+| `generate` | `codegen` | **Aktif** (`0.4.x`, wired di CodegenDialog, E2E verified) | request (redacted) → kode |
+| `on-run-finished` | `integration` | **Aktif** (`0.4.x`, wired di Runner, E2E verified) | hasil runner → — |
+| `render-surface` / `handle-ui-event` / `render-view` | `ui` | **Aktif** (`0.4.x`, panel dock, multi-tab workspace, OS window, settings inline) | pohon komponen deklaratif ↔ event + `ui-action` |
+| `send-protocol` | `protocol` | **Aktif** (`0.4.x`, wired untuk scheme non-HTTP/WS/gRPC, E2E verified) | request (redacted) → response |
+| `render-component` / `on-component-event` | `component` | **Aktif** (`0.4.x`, slot chrome `sidebar.footer`, `request.banner`, `response.header`, `status.badge`) | pohon komponen deklaratif ↔ event |
+| `run-action` | `v04-extension` | **Aktif** (`0.4.x`, Command Palette & toolbar) | `{command,payload,surface-context}` → hasil + `ui-action` |
 
-Host API yang aktif:
-- `v0.1.0`: `env.get_variable` (non-secret saja, dibatasi `variables.read`).
-- `v0.2.0`: `host.get-variable` (non-secret saja, dibatasi `variables.read`)
-  dan `host.log(level, message)` (masuk ring buffer diagnostik per ekstensi
-  maks. 100 entri lewat `recent_extension_logs` / `clear_extension_logs`,
-  ditampilkan di halaman detail ekstensi).
-- `v0.3.0` (`wit/since_v0.3.0/nyawit.wit`; world kategori di
-  `component_host.rs`, world `run-action` di `v03_host.rs`):
-  `storage` (KV terisolasi per ekstensi, maks. 512 key / 64 KiB/nilai;
-  tersedia di hook kategori bila ekstensi dimuat dari disk, root
-  `extension-storage` di samping folder `extensions`),
-  `http_allowlist` (HTTPS-only, blokir loopback/IP privat), scoped
-  `collections` (JSON ter-redaksi, §5), dan `audit` (ring buffer audit
-  mutasi). `http-request` dan akses collection **fail-closed di hook
-  kategori** — tidak ada allowlist/scope user yang diberikan untuk
-  panggilan hook, dan host tidak mengarangnya; keduanya hidup di
-  world `run-action`, tempat aplikasi memberikan allowlist domain dan
-  daftar collection ter-scope secara eksplisit per panggilan.
-  `run-action` sendiri terikat manifest + grant saat dimuat lewat
-  `load_v03_from_dir` dan ter-batas ukuran action/payload/hasil.
+Host API yang aktif (`wit/since_v0.4.0/nyawit.wit`):
+- `host.get-variable` (non-secret saja, dibatasi `variables.read`) dan
+  `host.log(level, message)` (ring buffer diagnostik per ekstensi maks.
+  100 entri).
+- `storage` (KV terisolasi per ekstensi, maks. 512 key / 64 KiB/nilai;
+  root `extension-storage` di samping folder `extensions`).
+- `http_allowlist` (HTTPS-only, blokir loopback/IP privat; fail-closed
+  bila tidak ada allowlist domain dari user).
+- Scoped `collections` (JSON ter-redaksi, §5; fail-closed tanpa scope).
+- `surface-context` (`surface`, `active-workspace`, `active-request-id`,
+  `safe-mode`) dan daftar `ui-action` deklaratif yang dieksekusi host
+  (validasi keamanan URL/aksi di `v04_host.rs`).
+- `audit` ring buffer untuk pencatatan mutasi.
 - Dukungan CLI, Palette & DX: `[[commands]]` dari ekstensi aktif tampil
   live di Command Palette (`> ...`); `nyawit-cli run` mendukung
-  `--extensions-dir` & `--safe-mode` (`auth` & `dynamic-variable`,
-  fail-closed); `trust.rs` menyediakan policy
-  `schema_version`/`expires_at`/`revoked_keys`, channel `stable`/`beta`,
-  pinned Ed25519 custom store, dan aturan auto-update store kustom;
-  `dx.rs` menyediakan `CrashGuard`, `DevWatcher`, cache arsip rollback
-  offline, dan tombol *Report bug* terisi otomatis. (Auto Safe Mode
-  crash-loop dari `CrashGuard` belum terbukti terpasang di startup GUI;
-  jangan mengandalkannya.)
+  `--extensions-dir` & `--safe-mode`; `trust.rs` menegakkan checksum
+  SHA-256 dan verifikasi tanda tangan Ed25519; `CrashGuard::begin_launch()`
+  aktif saat startup GUI untuk auto Safe Mode pada crash-loop berulang;
+  `DevWatcher` mendukung multi-folder dev extension; fetch katalog store
+  mengirim header `Cache-Control: no-cache` + `Pragma: no-cache` dan
+  auto-refresh tiap 5 menit selama panel Extensions terbuka.
 
-Host API jaringan berdaftar host, key-value store per ekstensi, dan
-collections scoped adalah permukaan v0.3 di atas; perluasan berikutnya
-masuk versi API baru sesuai rencana tahap.
+## 7. Tema, ikon, snippet, dan style komponen (data saja)
 
-## 7. Tema, ikon, snippet (data saja)
+Seluruh ekstensi data mendukung prinsip **`Enable ≠ Select`**: beberapa
+ekstensi sejenis boleh **aktif (enabled) bersamaan**, lalu user memilih
+varian yang dipakai melalui halaman Settings terpisah:
+`Settings → Themes`, `Settings → Icons`, dan `Settings → Styles`.
+Ekstensi data tetap wajib `extension.toml`, `README.md`, dan `LICENSE`.
+Batas ukuran file payload: `256 KiB` per file JSON.
 
-- Tema menyatakan token warna aplikasi (canvas, surface, teks, aksen,
-  method, status, editor), font, dan radius dasar dalam JSON. Tema tidak
-  bisa mengubah layout.
-- Ikon adalah SVG bentuk saja; warna mengikuti tema aplikasi. Ikon wajib
-  terbaca pada ukuran 16px dan tidak membawa script/tautan luar.
+### 7.1 Tema (`themes = [...]`)
+
+- Tema menyatakan `name?`, `dark`, dan objek `colors` (`#rrggbb`). Role
+  warna wajib: `background`, `surface`, `primary`, `text` (role tambahan
+  seperti `surface_variant`, `text_muted`, dll. didukung dan disimpan).
+- Mendukung **multi-varian** dalam satu ekstensi lewat:
+  - beberapa file: `themes = ["themes/hutan.json", "themes/siang.json"]`, atau
+  - bundle JSON tunggal: `{"themes": [{...}, {...}]}` (maks. 64 varian).
+- Tema tidak bisa mengubah layout; ditampilkan sebagai kartu mini-window
+  di `Settings → Themes`.
+
+### 7.2 Ikon (`icon-themes = [...]`)
+
+- Ikon berupa objek JSON `IconPack`:
+  - `name?`: nama varian (tampil di kartu `Settings → Icons`).
+  - `view_box`: 4 angka finite dipisah spasi (default `"0 0 24 24"`).
+  - `icons`: daftar `{ "name": "<slug>", "path": "<svg path data>" }`
+    (1–256 ikon per pack, path maks. `8192` karakter, hanya perintah path
+    SVG polos alfanumerik + spasi/`,`/`.`/`-`/`+` — tanpa markup XML atau
+    script).
+  - `folder_names?`: map opsional nama folder → slug ikon (§7.3).
+  - `folder_names_open?`: map opsional nama folder saat terbuka → slug ikon (§7.3).
+- Mendukung **multi-varian** lewat `icon-themes = ["icons/dasar.json", ...]`
+  atau bundle JSON `{"packs": [...]}` / `{"icon_themes": [...]}` /
+  `{"icon-themes": [...]}` (maks. 32 varian per file).
+- **Pewarnaan otomatis (`ThemedSvg`):** path SVG dirender satu warna
+  mengikuti warna teks/tema enclosing widget (tombol *hover*, *pressed*,
+  *disabled*, aksen, dan teks redup ikut menyesuaikan otomatis).
+- Ikon yang tidak disediakan pack otomatis *fallback* ke ikon bawaan
+  Lucide / SVG inline Nyawit.
+- **Alias kompatibilitas:** pack lama yang hanya mendefinisikan `leaf`
+  tetap otomatis menimpa ikon `environments` (dan sebaliknya).
+
+**Daftar lengkap 80 slug ikon (`ALL_ICON_NAMES`)** yang dapat di-custom
+di seluruh UI Nyawit (pratinjau langsung tersedia di `Settings → Icons`):
+
+| Kelompok | Slug |
+| --- | --- |
+| Inti (13) | `folder`, `folder_open`, `file`, `send`, `key`, `globe`, `leaf`, `plus`, `search`, `settings`, `trash`, `edit`, `check` |
+| Navigasi & permukaan (13) | `history`, `environments`, `extensions`, `layout`, `sparkles`, `store`, `book`, `bug`, `puzzle`, `shield`, `pin`, `tag`, `archive` |
+| Protokol (3) | `ws`, `sse`, `grpc` |
+| Aksi & chrome (22) | `close`, `copy`, `import`, `export`, `folder_plus`, `file_plus`, `file_input`, `folder_git`, `curl`, `clipboard_paste`, `eye`, `eye_closed`, `refresh`, `rotate_ccw`, `save`, `play`, `panel_left`, `columns`, `rows`, `minimize`, `maximize`, `restore` |
+| Status & indikator (13) | `timer`, `braces`, `alert`, `alert_triangle`, `shield_alert`, `lock`, `unplug`, `wifi_off`, `hourglass`, `ellipsis`, `bell`, `update`, `info` |
+| Disclosure & panah (7) | `chevron_up`, `chevron_down`, `chevron_right`, `arrow_right`, `arrow_left`, `arrow_up`, `arrow_down` |
+| VCS & lain-lain (9) | `git_branch`, `pull`, `push`, `palette`, `network`, `keyboard`, `database`, `code`, `enter_key` |
+
+### 7.3 Deteksi ikon folder berdasarkan nama (ala VS Code)
+
+Baris Collection, Folder (termasuk saat *loading*), dan dialog pemilih
+lokasi menentukan ikon folder lewat `icons::folder_for_name(name, open)`
+dengan urutan prioritas:
+
+1. **Rule dari ekstensi aktif (`icons.json`)**:
+   - Saat terbuka (`open == true`), cek `folder_names_open` lalu
+     `folder_names`.
+   - Saat tertutup, cek `folder_names`.
+   - Pencocokan bersifat *case-insensitive* (spasi tepi dipangkas, awalan
+     `.` / `_` diabaikan): cocokkan nama lengkap lebih dulu, lalu per
+     token hasil pemisahan `-`, `_`, spasi, `.`, atau `/` (dari kiri ke
+     kanan).
+2. **Rule semantik bawaan Nyawit** (bila ekstensi tidak mengatur nama
+   tersebut):
+   - `auth` / `oauth` / `login` / `logout` / `signin` / `signup` / `session(s)` / `token(s)` / `security` / `rbac` / `permission(s)` → `lock`
+   - `key(s)` / `secret(s)` / `cert(s)` / `ssl` / `tls` / `crypto` → `key`
+   - `admin` / `internal` / `system` / `ops` / `devops` / `infra` / `user(s)` / `profile(s)` / `account(s)` / `member(s)` / `team(s)` → `shield`
+   - `api(s)` / `rest` / `v1`..`v4` / `endpoint(s)` / `route(s)` → `globe`
+   - `graphql` / `gql` → `braces`
+   - `grpc` / `proto` / `protobuf` / `rpc` → `grpc`
+   - `ws` / `websocket(s)` / `socket(s)` / `realtime` → `ws`
+   - `sse` / `stream(s)` / `event(s)` / `webhook(s)` / `hook(s)` → `sse`
+   - `config(s)` / `configuration` / `setting(s)` / `env(s)` / `environment(s)` → `settings`
+   - `doc(s)` / `documentation` / `guide(s)` / `readme` / `wiki` / `manual` → `book`
+   - `test(s)` / `spec(s)` / `e2e` / `integration` / `unit` / `mock(s)` / `fixture(s)` / `debug` / `qa` → `bug`
+   - `db` / `database(s)` / `data` / `sql` / `postgres` / `mysql` / `mongo` / `redis` / `storage` / `cache` / `model(s)` / `schema(s)` / `migration(s)` → `database`
+   - `git` / `github` / `gitlab` / `vcs` / `repo(s)` / `ci` → `folder_git`
+   - `billing` / `payment(s)` / `order(s)` / `invoice(s)` / `store` / `shop` / `cart` / `checkout` / `product(s)` / `catalog` → `store`
+   - `search` / `find` / `filter` / `query` / `queries` → `search`
+   - `upload(s)` / `download(s)` / `import(s)` / `export(s)` / `archive` / `backup(s)` → `archive`
+   - `code` / `script(s)` / `src` / `lib` / `util(s)` / `helper(s)` / `core` / `common` / `shared` / `sdk` / `component(s)` / `module(s)` / `plugin(s)` / `extension(s)` → `code`
+   - `tag(s)` / `label(s)` / `category` / `categories` → `tag`
+   - `pin` / `pinned` / `favorite(s)` / `starred` / `bookmark(s)` → `pin`
+   - `notify` / `notification(s)` / `mail` / `email(s)` / `inbox` / `message(s)` / `alert(s)` → `bell`
+   - `history` / `log(s)` / `audit` / `activity` / `changelog` → `history`
+   - `health` / `status` / `metric(s)` / `monitor(ing)` / `telemetry` / `ping` / `timer` / `cron` / `job(s)` / `scheduler` → `timer`
+   - `network` / `proxy` / `gateway` / `dns` / `cdn` / `http` / `https` → `network`
+   - `theme(s)` / `style(s)` / `ui` / `design` / `appearance` / `color(s)` / `asset(s)` / `image(s)` / `media` / `icon(s)` → `palette`
+3. **Fallback umum:** `folder_open` saat terbuka (fallback ke `folder` bila pack tidak mendefinisikan `folder_open`), atau `folder` saat tertutup.
+
+Contoh `icons.json` dengan `folder_names` dan `folder_names_open`:
+
+```json
+{
+  "name": "Ikon Kustom",
+  "view_box": "0 0 24 24",
+  "icons": [
+    { "name": "folder", "path": "M3 5h7l2 3h9v11H3z" },
+    { "name": "folder_open", "path": "M3 7h6l2 2h10v2H5l-2 8z" },
+    { "name": "lock", "path": "M7 11V7a5 5 0 0 1 10 0v4M5 11h14v10H5z" },
+    { "name": "sparkles", "path": "M12 2l2 7h7l-6 4 2 7-5-4-5 4 2-7-6-4h7z" }
+  ],
+  "folder_names": {
+    "auth": "lock",
+    "favorit": "sparkles"
+  },
+  "folder_names_open": {
+    "favorit": "folder_open"
+  }
+}
+```
+
+Validasi di `nyawit-extensions`:
+- Key `folder_names` / `folder_names_open`: huruf kecil `a-z`, `0-9`, `-`, `_`, `.`, spasi (maks. 64 karakter).
+- Value target: slug ikon valid (`a-z`, `0-9`, `-`, `_`, maks. 64 karakter).
+
+### 7.4 Snippet (`snippets` / `snippet-files`) & style komponen (`components = [...]`)
+
 - Snippet/template menyatakan nama, bahasa, dan isi. Snippet tidak boleh
-  menyisipkan kredensial contoh yang menyerupai secret asli.
-- Ekstensi data tetap wajib manifest, README, dan LICENSE.
+  menyisipkan kredensial contoh yang menyerupai secret asli. Beberapa
+  pack snippet dapat aktif bersamaan dan ditoggle satu per satu di
+  `Settings → Extensions`.
+- Style komponen (`components.json`, atau bundle `{"styles": [...]}` /
+  `{"components": [...]}` maks. 32 varian) menerima override numerik yang
+  di-*clamp* ketat agar tidak merusak layout:
+  - `button_radius` (`0.0..=24.0`), `input_radius` (`0.0..=24.0`),
+    `card_radius` (`0.0..=32.0`), `badge_radius` (`0.0..=24.0`)
+  - `button_height_delta` (`-6.0..=12.0`), `padding_scale` (`0.6..=1.8`)
+  - `border_width` (`0.0..=4.0`), `font_size_delta` (`-2.0..=4.0`)
+  - `colors` opsional (`#rrggbb`): `button_bg`, `button_text`,
+    `input_bg`, `card_bg`, `border_color`, `badge_bg`.
+  Dipilih lewat kartu mini-widget di `Settings → Styles`.
 
 ## 8. Komponen UI custom
 
@@ -408,8 +529,10 @@ masuk versi API baru sesuai rencana tahap.
 - Id: `publisher.nama-ekstensi` (§4). Publisher adalah nama pembuat/organisasi
   yang konsisten di semua ekstensinya.
 - Nama tampil singkat, deskripsi satu kalimat jujur soal fungsi dan izin.
-- Tema/ikon identik dari pembuat berbeda dibedakan id dan publisher; yang
-  aktif hanya satu, sisanya tersimpan tidak dipakai.
+- Tema/ikon/style identik dari pembuat berbeda dibedakan id dan publisher;
+  beberapa ekstensi dapat tetap *enabled* bersamaan, lalu pilihan aktif
+  diatur per jenis di `Settings → Themes`, `Settings → Icons`, dan
+  `Settings → Styles` (`Enable ≠ Select`).
 - Versi ekstensi dan versi API adalah dua hal berbeda dan keduanya wajib
   dinyatakan.
 
@@ -474,8 +597,7 @@ Meniru Zed:
 ## 13. Contoh minimal, kontrak WIT, dan CLI packaging/validator
 
 Tidak ada SDK. Yang disediakan proyek adalah kontrak WIT terbuka
-(`crates/nyawit-extensions/wit/since_v0.1.0/`, `since_v0.2.0/`, dan
-`since_v0.3.0/`) dan
+(`crates/nyawit-extensions/wit/since_v0.4.0/nyawit.wit`) dan
 CLI pengembang `nyawit-ext-cli` (crate `crates/nyawit-ext-cli`).
 Alur membuat ekstensi kode:
 
@@ -516,12 +638,12 @@ Alur membuat ekstensi kode:
    saja (bukan sebagai izin kapabilitas ekstra), jadi registry
    lama tidak mematahkan ekstensi satu-kind yang sah, dan paket
    multi-kapabilitas tidak bisa menyelinap lewat entri lama.
-- Ekstensi auth contoh v0.1 (core-WASM):
+- Ekstensi auth contoh v0.4.0 (Component Model):
   `crates/nyawit-extensions/examples/extensions/example-auth/`
   (manifest `nyawit.example-auth`, izin `auth.sign` + `variables.read`,
-  hook `sign-request` menambah header tanda tangan dari method dan URL,
-  membaca variabel non-secret lewat host API, dan tidak pernah melihat
-  secret).
+  component zero-WASI dari `example_auth_v04.wat`, hook `sign-request`
+  menambah header tanda tangan dari method dan URL, membaca variabel
+  non-secret lewat host API, dan tidak pernah melihat secret).
 - Ekstensi default tema, ikon, snippet, dan auth diunduh dari repo
   registry resmi `nyawit-dev/nyawit-extensions` (tidak lagi dibundel di
   dalam crate aplikasi).
@@ -598,8 +720,8 @@ ditolak registry dan dinonaktifkan aplikasi.
   versi itu. Memakai permukaan di luar kontrak dilarang.
 - Kontrak terbit tidak diubah/dihapus; perubahan mematahkan berarti versi
   API baru, versi lama didukung minimal dua rilis aplikasi.
-- Target kompilasi mengikuti versi API (`wasm32-unknown-unknown` ABI inti
-  `0.1.x`, `wasm32-wasip2` Component Model `0.2.x` tanpa import WASI).
+- Target kompilasi mengikuti versi API (`wasm32-wasip2` Component Model
+  `0.4.x` tanpa import WASI).
 
 ### 15.7 Yang dilarang
 
