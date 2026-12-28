@@ -373,7 +373,9 @@ fn push_ui_panel_and_logs<'a>(
                     Some(nyawit_extensions::ViewPlacement::Sidebar) => "sidebar dock",
                     Some(nyawit_extensions::ViewPlacement::Panel) => "bottom panel",
                     Some(nyawit_extensions::ViewPlacement::Dialog) => "dialog",
-                    _ => "workspace",
+                    Some(nyawit_extensions::ViewPlacement::Settings) => "settings",
+                    Some(nyawit_extensions::ViewPlacement::Window) => "window",
+                    Some(nyawit_extensions::ViewPlacement::Tab) | None => "workspace",
                 };
                 actions = actions.push(
                     btn::button(

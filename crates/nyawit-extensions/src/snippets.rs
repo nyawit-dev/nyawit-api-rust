@@ -85,17 +85,26 @@ pub fn load_snippets(extensions_dir: &Path, id: &str) -> Result<Vec<Snippet>> {
             manifest.id, manifest.kind
         )));
     }
-    let file = manifest.snippets_path().unwrap_or("snippets.json");
-    let path = extensions_dir.join(id).join(file);
-    let mut bytes = Vec::new();
-    std::fs::File::open(&path)
-        .and_then(|payload| {
-            payload
-                .take(MAX_SNIPPETS_BYTES as u64 + 1)
-                .read_to_end(&mut bytes)
-        })
-        .map_err(|e| ExtensionError::InvalidCatalog(format!("{}: {e}", path.display())))?;
-    parse_snippets(&bytes)
+    let files = manifest.snippets_paths();
+    let files = if files.is_empty() {
+        vec!["snippets.json"]
+    } else {
+        files
+    };
+    let mut all = Vec::new();
+    for file in files {
+        let path = extensions_dir.join(id).join(file);
+        let mut bytes = Vec::new();
+        std::fs::File::open(&path)
+            .and_then(|payload| {
+                payload
+                    .take(MAX_SNIPPETS_BYTES as u64 + 1)
+                    .read_to_end(&mut bytes)
+            })
+            .map_err(|e| ExtensionError::InvalidCatalog(format!("{}: {e}", path.display())))?;
+        all.extend(parse_snippets(&bytes)?);
+    }
+    Ok(all)
 }
 
 #[cfg(test)]

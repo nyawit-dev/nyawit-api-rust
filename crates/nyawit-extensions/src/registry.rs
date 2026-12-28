@@ -1191,15 +1191,27 @@ pub(crate) fn check_payload_present(staging: &Path, manifest: &Manifest) -> Resu
             .map_err(|error| invalid(format!("package is missing {file}: {error}")))
     };
     for theme_path in manifest.theme_paths() {
-        crate::data::parse_theme(&read(theme_path)?)?;
+        crate::data::parse_themes(&read(theme_path)?)?;
     }
     for icon_path in manifest.icon_theme_paths() {
-        crate::data::parse_icons(&read(icon_path)?)?;
+        crate::data::parse_icon_packs(&read(icon_path)?)?;
     }
-    if let Some(snippets_path) = manifest.snippets_path()
-        && crate::snippets::parse_snippets(&read(snippets_path)?)?.is_empty()
-    {
-        return Err(invalid("package snippet pack is empty".into()));
+    let explicit_components = !manifest.components.is_empty();
+    for style_path in manifest.component_style_paths() {
+        if !explicit_components && !staging.join(style_path).exists() {
+            continue;
+        }
+        crate::data::parse_component_styles(&read(style_path)?)?;
+    }
+    let snippet_paths = manifest.snippets_paths();
+    if !snippet_paths.is_empty() {
+        let mut total_snippets = 0usize;
+        for snippets_path in snippet_paths {
+            total_snippets += crate::snippets::parse_snippets(&read(snippets_path)?)?.len();
+        }
+        if total_snippets == 0 {
+            return Err(invalid("package snippet pack is empty".into()));
+        }
     }
     if let Some(entry) = &manifest.entry {
         let path = staging.join(entry);

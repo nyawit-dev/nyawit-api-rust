@@ -274,18 +274,33 @@ fn validate_dir(dir: &Path) -> Result<Manifest, String> {
         Manifest::from_path(&manifest_path).map_err(|e| format!("extension.toml: {e}"))?;
     for theme in manifest.theme_paths() {
         let bytes = std::fs::read(dir.join(theme)).map_err(|e| format!("{theme}: {e}"))?;
-        nyawit_extensions::parse_theme(&bytes).map_err(|e| format!("{theme}: {e}"))?;
+        nyawit_extensions::parse_themes(&bytes).map_err(|e| format!("{theme}: {e}"))?;
     }
     for icons in manifest.icon_theme_paths() {
         let bytes = std::fs::read(dir.join(icons)).map_err(|e| format!("{icons}: {e}"))?;
-        nyawit_extensions::parse_icons(&bytes).map_err(|e| format!("{icons}: {e}"))?;
+        nyawit_extensions::parse_icon_packs(&bytes).map_err(|e| format!("{icons}: {e}"))?;
     }
-    if let Some(snippets) = manifest.snippets_path() {
-        let bytes = std::fs::read(dir.join(snippets)).map_err(|e| format!("{snippets}: {e}"))?;
-        let parsed =
-            nyawit_extensions::parse_snippets(&bytes).map_err(|e| format!("{snippets}: {e}"))?;
-        if parsed.is_empty() {
-            return Err(format!("{snippets}: snippet pack is empty"));
+    let explicit_components = !manifest.components.is_empty();
+    for style in manifest.component_style_paths() {
+        let full = dir.join(style);
+        if !explicit_components && !full.exists() {
+            continue;
+        }
+        let bytes = std::fs::read(&full).map_err(|e| format!("{style}: {e}"))?;
+        nyawit_extensions::parse_component_styles(&bytes).map_err(|e| format!("{style}: {e}"))?;
+    }
+    let snippet_paths = manifest.snippets_paths();
+    if !snippet_paths.is_empty() {
+        let mut total = 0usize;
+        for snippets in snippet_paths {
+            let bytes =
+                std::fs::read(dir.join(snippets)).map_err(|e| format!("{snippets}: {e}"))?;
+            total += nyawit_extensions::parse_snippets(&bytes)
+                .map_err(|e| format!("{snippets}: {e}"))?
+                .len();
+        }
+        if total == 0 {
+            return Err("snippet pack is empty".to_owned());
         }
     }
     if let Some(entry) = &manifest.entry {

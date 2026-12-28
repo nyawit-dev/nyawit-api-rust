@@ -28,12 +28,18 @@ pub enum Permission {
     /// exposed to extensions, with or without this permission.
     #[serde(rename = "variables.read")]
     VariablesRead,
-    /// Contribute a panel to the application UI.
+    /// Contribute a panel/screen to the application UI.
     #[serde(rename = "ui.panel")]
     UiPanel,
     /// Contribute a reusable UI component.
     #[serde(rename = "ui.component")]
     UiComponent,
+    /// Contribute a custom settings screen/section.
+    #[serde(rename = "ui.settings")]
+    UiSettings,
+    /// Open a separate host-managed window.
+    #[serde(rename = "ui.window")]
+    UiWindow,
     /// Sign outgoing requests (the WASM `sign_request` guest export).
     #[serde(rename = "auth.sign")]
     AuthSign,
@@ -41,13 +47,15 @@ pub enum Permission {
 
 impl Permission {
     /// Every permission, in declaration order.
-    pub const ALL: [Permission; 7] = [
+    pub const ALL: [Permission; 9] = [
         Permission::CollectionsRead,
         Permission::CollectionsWrite,
         Permission::Network,
         Permission::VariablesRead,
         Permission::UiPanel,
         Permission::UiComponent,
+        Permission::UiSettings,
+        Permission::UiWindow,
         Permission::AuthSign,
     ];
 
@@ -60,6 +68,8 @@ impl Permission {
             Permission::VariablesRead => "variables.read",
             Permission::UiPanel => "ui.panel",
             Permission::UiComponent => "ui.component",
+            Permission::UiSettings => "ui.settings",
+            Permission::UiWindow => "ui.window",
             Permission::AuthSign => "auth.sign",
         }
     }

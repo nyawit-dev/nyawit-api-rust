@@ -38,6 +38,9 @@ pub const ICONS_DASAR_ID: &str = "dev.nyawit.icons-dasar";
 const MAX_PAYLOAD_BYTES: usize = 256 * 1024;
 const MAX_ICONS: usize = 256;
 const MAX_ICON_PATH_CHARS: usize = 8192;
+const MAX_THEME_VARIANTS: usize = 64;
+const MAX_ICON_PACK_VARIANTS: usize = 32;
+const MAX_COMPONENT_STYLE_VARIANTS: usize = 32;
 
 /// A parsed `theme.json`: a dark/light flag plus named hex
 /// colours (`#rrggbb`). Missing colours are the host's to derive;
@@ -154,12 +157,47 @@ fn clamp_opt(value: Option<f32>, min: f32, max: f32, field: &str) -> Result<Opti
 }
 
 /// Parse and validate a `components.json` style token override payload.
-pub fn parse_component_style(bytes: &[u8]) -> Result<ComponentStylePayload> {
+/// Accepts either a single style object or a bundle `{"styles": [...]}`.
+pub fn parse_component_styles(bytes: &[u8]) -> Result<Vec<ComponentStylePayload>> {
     if bytes.len() > MAX_PAYLOAD_BYTES {
         return Err(invalid("components.json is too large"));
     }
-    let mut payload: ComponentStylePayload = serde_json::from_slice(bytes)
+    let value: serde_json::Value = serde_json::from_slice(bytes)
         .map_err(|e| ExtensionError::InvalidCatalog(format!("components.json: {e}")))?;
+    let raw_items: Vec<serde_json::Value> = if let Some(obj) = value.as_object()
+        && let Some(arr) = obj
+            .get("styles")
+            .or_else(|| obj.get("components"))
+            .and_then(serde_json::Value::as_array)
+    {
+        if arr.is_empty() || arr.len() > MAX_COMPONENT_STYLE_VARIANTS {
+            return Err(invalid(&format!(
+                "components.json bundle must carry 1..={MAX_COMPONENT_STYLE_VARIANTS} styles"
+            )));
+        }
+        arr.clone()
+    } else {
+        vec![value]
+    };
+    let mut out = Vec::with_capacity(raw_items.len());
+    for item in raw_items {
+        let mut payload: ComponentStylePayload = serde_json::from_value(item)
+            .map_err(|e| ExtensionError::InvalidCatalog(format!("components.json: {e}")))?;
+        validate_component_style(&mut payload)?;
+        out.push(payload);
+    }
+    Ok(out)
+}
+
+/// Parse and validate a single `components.json` style token override payload.
+pub fn parse_component_style(bytes: &[u8]) -> Result<ComponentStylePayload> {
+    parse_component_styles(bytes)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| invalid("components.json carries no styles"))
+}
+
+fn validate_component_style(payload: &mut ComponentStylePayload) -> Result<()> {
     payload.button_radius = clamp_opt(payload.button_radius, 0.0, 24.0, "button_radius")?;
     payload.input_radius = clamp_opt(payload.input_radius, 0.0, 24.0, "input_radius")?;
     payload.card_radius = clamp_opt(payload.card_radius, 0.0, 32.0, "card_radius")?;
@@ -187,13 +225,56 @@ pub fn parse_component_style(bytes: &[u8]) -> Result<ComponentStylePayload> {
             )));
         }
     }
-    Ok(payload)
+    Ok(())
+}
+
+/// Build a stable, unique variant key inside an extension: `rel_path` when a
+/// file contains a single variant (backward-compatible), or
+/// `rel_path#<slug-or-index>` when a file bundles multiple variants.
+fn variant_key(
+    file: &str,
+    total_in_file: usize,
+    index: usize,
+    name: Option<&str>,
+    seen: &mut Vec<String>,
+) -> String {
+    let base = if total_in_file == 1 {
+        file.to_owned()
+    } else {
+        let slug = name
+            .map(|raw| {
+                raw.chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() {
+                            c.to_ascii_lowercase()
+                        } else {
+                            '-'
+                        }
+                    })
+                    .collect::<String>()
+                    .trim_matches('-')
+                    .to_owned()
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| index.to_string());
+        format!("{file}#{slug}")
+    };
+    let mut candidate = base.clone();
+    let mut n = 2usize;
+    while seen.contains(&candidate) {
+        candidate = format!("{base}-{n}");
+        n += 1;
+    }
+    seen.push(candidate.clone());
+    candidate
 }
 
 /// Load every component style token variant declared by the extension
-/// installed at `extensions_dir/<id>/`. If the manifest omits `components`
-/// and the default `components.json` is absent, returns `Ok(Vec::new())` so
-/// pure-WASM `component` extensions stay valid without a style file.
+/// installed at `extensions_dir/<id>/`. Supports both single-object files and
+/// `{"styles": [...]}` bundles across one or many paths. If the manifest omits
+/// `components` and the default `components.json` is absent, returns
+/// `Ok(Vec::new())` so pure-WASM `component` extensions stay valid without a
+/// style file.
 pub fn load_all_component_styles(
     extensions_dir: &Path,
     id: &str,
@@ -202,17 +283,19 @@ pub fn load_all_component_styles(
     let explicit = !manifest.components.is_empty();
     let paths = manifest.component_style_paths();
     let mut out = Vec::new();
+    let mut seen_keys = Vec::new();
     for file in paths {
         let full = extensions_dir.join(id).join(file);
         if !explicit && !full.exists() {
             continue;
         }
         let bytes = read_payload(extensions_dir, id, file)?;
-        out.push((
-            manifest.clone(),
-            file.to_owned(),
-            parse_component_style(&bytes)?,
-        ));
+        let styles = parse_component_styles(&bytes)?;
+        let total = styles.len();
+        for (idx, payload) in styles.into_iter().enumerate() {
+            let key = variant_key(file, total, idx, payload.name.as_deref(), &mut seen_keys);
+            out.push((manifest.clone(), key, payload));
+        }
     }
     Ok(out)
 }
@@ -238,16 +321,49 @@ pub fn parse_hex_color(value: &str) -> Option<(u8, u8, u8)> {
     Some((byte(0)?, byte(2)?, byte(4)?))
 }
 
-/// Parse and validate a `theme.json` payload. At least the
-/// `background`, `surface`, `primary` and `text` roles must be
-/// present — without them the host cannot paint a window — and
-/// every colour present must be `#rrggbb`.
-pub fn parse_theme(bytes: &[u8]) -> Result<ThemePayload> {
+/// Parse and validate one or more theme definitions from `theme.json`.
+/// Accepts either a single theme object (`{"name"?, "dark", "colors"}`) or a
+/// multi-theme bundle (`{"themes": [{...}, {...}]}`).
+pub fn parse_themes(bytes: &[u8]) -> Result<Vec<ThemePayload>> {
     if bytes.len() > MAX_PAYLOAD_BYTES {
         return Err(invalid("theme.json is too large"));
     }
-    let payload: ThemePayload = serde_json::from_slice(bytes)
+    let value: serde_json::Value = serde_json::from_slice(bytes)
         .map_err(|e| ExtensionError::InvalidCatalog(format!("theme.json: {e}")))?;
+    let raw_items: Vec<serde_json::Value> = if let Some(obj) = value.as_object()
+        && let Some(arr) = obj.get("themes").and_then(serde_json::Value::as_array)
+    {
+        if arr.is_empty() || arr.len() > MAX_THEME_VARIANTS {
+            return Err(invalid(&format!(
+                "theme.json bundle must carry 1..={MAX_THEME_VARIANTS} themes"
+            )));
+        }
+        arr.clone()
+    } else {
+        vec![value]
+    };
+    let mut out = Vec::with_capacity(raw_items.len());
+    for item in raw_items {
+        let payload: ThemePayload = serde_json::from_value(item)
+            .map_err(|e| ExtensionError::InvalidCatalog(format!("theme.json: {e}")))?;
+        validate_theme(&payload)?;
+        out.push(payload);
+    }
+    Ok(out)
+}
+
+/// Parse and validate a `theme.json` payload (single theme, or the first theme
+/// in a `{"themes": [...]}` bundle). At least the `background`, `surface`,
+/// `primary` and `text` roles must be present — without them the host cannot
+/// paint a window — and every colour present must be `#rrggbb`.
+pub fn parse_theme(bytes: &[u8]) -> Result<ThemePayload> {
+    parse_themes(bytes)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| invalid("theme.json carries no themes"))
+}
+
+fn validate_theme(payload: &ThemePayload) -> Result<()> {
     for (role, value) in &payload.colors {
         if role.is_empty()
             || !role
@@ -269,19 +385,57 @@ pub fn parse_theme(bytes: &[u8]) -> Result<ThemePayload> {
             )));
         }
     }
-    Ok(payload)
+    Ok(())
 }
 
-/// Parse and validate an `icons.json` payload. Icon names are
-/// lowercase slugs, unique in the pack; path data may only carry
-/// SVG path commands, numbers and separators — never markup — so
-/// it can be embedded in an `<svg>` document safely.
-pub fn parse_icons(bytes: &[u8]) -> Result<IconPack> {
+/// Parse and validate one or more icon packs from `icons.json`.
+/// Accepts either a single pack (`{"name"?, "view_box", "icons"}`) or a
+/// multi-pack bundle (`{"packs": [...]}` / `{"icon_themes": [...]}` /
+/// `{"icon-themes": [...]}`).
+pub fn parse_icon_packs(bytes: &[u8]) -> Result<Vec<IconPack>> {
     if bytes.len() > MAX_PAYLOAD_BYTES {
         return Err(invalid("icons.json is too large"));
     }
-    let pack: IconPack = serde_json::from_slice(bytes)
+    let value: serde_json::Value = serde_json::from_slice(bytes)
         .map_err(|e| ExtensionError::InvalidCatalog(format!("icons.json: {e}")))?;
+    let raw_items: Vec<serde_json::Value> = if let Some(obj) = value.as_object()
+        && let Some(arr) = obj
+            .get("packs")
+            .or_else(|| obj.get("icon_themes"))
+            .or_else(|| obj.get("icon-themes"))
+            .and_then(serde_json::Value::as_array)
+    {
+        if arr.is_empty() || arr.len() > MAX_ICON_PACK_VARIANTS {
+            return Err(invalid(&format!(
+                "icons.json bundle must carry 1..={MAX_ICON_PACK_VARIANTS} packs"
+            )));
+        }
+        arr.clone()
+    } else {
+        vec![value]
+    };
+    let mut out = Vec::with_capacity(raw_items.len());
+    for item in raw_items {
+        let pack: IconPack = serde_json::from_value(item)
+            .map_err(|e| ExtensionError::InvalidCatalog(format!("icons.json: {e}")))?;
+        validate_icon_pack(&pack)?;
+        out.push(pack);
+    }
+    Ok(out)
+}
+
+/// Parse and validate an `icons.json` payload (single pack, or the first pack
+/// in a multi-pack bundle). Icon names are lowercase slugs, unique in the
+/// pack; path data may only carry SVG path commands, numbers and separators —
+/// never markup — so it can be embedded in an `<svg>` document safely.
+pub fn parse_icons(bytes: &[u8]) -> Result<IconPack> {
+    parse_icon_packs(bytes)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| invalid("icons.json carries no packs"))
+}
+
+fn validate_icon_pack(pack: &IconPack) -> Result<()> {
     if pack.icons.is_empty() || pack.icons.len() > MAX_ICONS {
         return Err(invalid("icons.json must carry 1..=256 icons"));
     }
@@ -322,7 +476,7 @@ pub fn parse_icons(bytes: &[u8]) -> Result<IconPack> {
             )));
         }
     }
-    Ok(pack)
+    Ok(())
 }
 
 fn valid_view_box(view_box: &str) -> bool {
@@ -339,8 +493,9 @@ fn valid_view_box(view_box: &str) -> bool {
 /// themes (`theme.json`) and Zed-style multi-capability manifests
 /// declaring `themes = [...]`.
 /// Load every theme variant declared by the extension installed at
-/// `extensions_dir/<id>/` (supports single `theme.json` and multi-theme
-/// `themes = [...]` packs). Returns `(manifest, rel_path, payload)`.
+/// `extensions_dir/<id>/` (supports single `theme.json`, multi-file
+/// `themes = [...]`, and multi-theme `{"themes": [...]}` bundles).
+/// Returns `(manifest, variant_key, payload)`.
 pub fn load_all_themes(
     extensions_dir: &Path,
     id: &str,
@@ -350,17 +505,24 @@ pub fn load_all_themes(
     if paths.is_empty() {
         return Err(invalid("theme extension declares no theme file"));
     }
-    let mut out = Vec::with_capacity(paths.len());
+    let mut out = Vec::new();
+    let mut seen_keys = Vec::new();
     for file in paths {
         let bytes = read_payload(extensions_dir, id, file)?;
-        out.push((manifest.clone(), file.to_owned(), parse_theme(&bytes)?));
+        let variants = parse_themes(&bytes)?;
+        let total = variants.len();
+        for (idx, payload) in variants.into_iter().enumerate() {
+            let key = variant_key(file, total, idx, payload.name.as_deref(), &mut seen_keys);
+            out.push((manifest.clone(), key, payload));
+        }
     }
     Ok(out)
 }
 
 /// Load every icon pack variant declared by the extension installed at
-/// `extensions_dir/<id>/` (supports single `icons.json` and multi-pack
-/// `icon-themes = [...]`). Returns `(manifest, rel_path, pack)`.
+/// `extensions_dir/<id>/` (supports single `icons.json`, multi-file
+/// `icon-themes = [...]`, and multi-pack `{"packs": [...]}` bundles).
+/// Returns `(manifest, variant_key, pack)`.
 pub fn load_all_icon_packs(
     extensions_dir: &Path,
     id: &str,
@@ -370,10 +532,16 @@ pub fn load_all_icon_packs(
     if paths.is_empty() {
         return Err(invalid("icon extension declares no icon file"));
     }
-    let mut out = Vec::with_capacity(paths.len());
+    let mut out = Vec::new();
+    let mut seen_keys = Vec::new();
     for file in paths {
         let bytes = read_payload(extensions_dir, id, file)?;
-        out.push((manifest.clone(), file.to_owned(), parse_icons(&bytes)?));
+        let packs = parse_icon_packs(&bytes)?;
+        let total = packs.len();
+        for (idx, pack) in packs.into_iter().enumerate() {
+            let key = variant_key(file, total, idx, pack.name.as_deref(), &mut seen_keys);
+            out.push((manifest.clone(), key, pack));
+        }
     }
     Ok(out)
 }
@@ -522,5 +690,63 @@ mod tests {
         assert_eq!(parsed.color("button_bg"), Some((0x11, 0x22, 0x33)));
         assert!(parse_component_style(br#"{"colors":{"button_bg":"red"}}"#).is_err());
         assert!(parse_component_style(br##"{"colors":{"BadRole":"#112233"}}"##).is_err());
+    }
+
+    #[test]
+    fn parses_multi_theme_icon_and_style_bundles() {
+        let theme_bundle = br##"{"themes":[
+            {"name":"Midnight Dark","dark":true,"colors":{"background":"#101018","surface":"#181824","primary":"#7aa2f7","text":"#e0e6f8"}},
+            {"name":"Day Light","dark":false,"colors":{"background":"#fafafa","surface":"#ffffff","primary":"#2f6feb","text":"#1f2328"}}
+        ]}"##;
+        let themes = parse_themes(theme_bundle).expect("multi theme bundle");
+        assert_eq!(themes.len(), 2);
+        assert_eq!(themes[0].name.as_deref(), Some("Midnight Dark"));
+        assert!(!themes[1].dark);
+        assert!(parse_themes(br#"{"themes":[]}"#).is_err());
+
+        let icon_bundle = br#"{"packs":[
+            {"name":"Outline","view_box":"0 0 24 24","icons":[{"name":"folder","path":"M0 0h10v10z"}]},
+            {"name":"Compact","view_box":"0 0 16 16","icons":[{"name":"send","path":"M0 0l10 10"}]}
+        ]}"#;
+        let packs = parse_icon_packs(icon_bundle).expect("multi icon bundle");
+        assert_eq!(packs.len(), 2);
+        assert_eq!(packs[1].name.as_deref(), Some("Compact"));
+        assert!(parse_icon_packs(br#"{"packs":[]}"#).is_err());
+
+        let style_bundle = br#"{"styles":[
+            {"name":"Sharp","button_radius":2},
+            {"name":"Pill","button_radius":16}
+        ]}"#;
+        let styles = parse_component_styles(style_bundle).expect("multi style bundle");
+        assert_eq!(styles.len(), 2);
+        assert_eq!(styles[0].button_radius, Some(2.0));
+        assert_eq!(styles[1].button_radius, Some(16.0));
+        assert!(parse_component_styles(br#"{"styles":[]}"#).is_err());
+
+        let dir = std::env::temp_dir().join(format!("nyawit-bundle-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ext = dir.join("dev.contoh.family");
+        std::fs::create_dir_all(&ext).expect("mkdir");
+        std::fs::write(
+            ext.join("extension.toml"),
+            "id = \"dev.contoh.family\"\nname = \"Family\"\nversion = \"1.0.0\"\napi-version = \"0.3.0\"\nkind = \"theme\"\ncapabilities = [\"icons\", \"component\"]\ndescription = \"Multi family.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [\"ui.component\"]\n",
+        )
+        .expect("manifest");
+        std::fs::write(ext.join("theme.json"), theme_bundle).expect("themes");
+        std::fs::write(ext.join("icons.json"), icon_bundle).expect("icons");
+        std::fs::write(ext.join("components.json"), style_bundle).expect("styles");
+
+        let loaded_themes = load_all_themes(&dir, "dev.contoh.family").expect("load themes");
+        assert_eq!(loaded_themes.len(), 2);
+        assert_eq!(loaded_themes[0].1, "theme.json#midnight-dark");
+        assert_eq!(loaded_themes[1].1, "theme.json#day-light");
+        let loaded_icons = load_all_icon_packs(&dir, "dev.contoh.family").expect("load icons");
+        assert_eq!(loaded_icons.len(), 2);
+        assert_eq!(loaded_icons[0].1, "icons.json#outline");
+        let loaded_styles =
+            load_all_component_styles(&dir, "dev.contoh.family").expect("load styles");
+        assert_eq!(loaded_styles.len(), 2);
+        assert_eq!(loaded_styles[1].1, "components.json#pill");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

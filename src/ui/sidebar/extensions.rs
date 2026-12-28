@@ -282,7 +282,13 @@ pub(crate) fn enabled_script_snippets(state: &AppState) -> Vec<nyawit_extensions
         .installed
         .extensions()
         .iter()
-        .filter(|record| state.extension_ui.installed.effective_enabled(&record.id))
+        .filter(|record| {
+            state.extension_ui.installed.effective_enabled(&record.id)
+                && !state
+                    .extension_ui
+                    .disabled_snippet_packs
+                    .contains(&record.id)
+        })
         .filter(|record| {
             record.kind == ExtensionKind::Snippets
                 || nyawit_extensions::Manifest::from_path(
@@ -305,19 +311,30 @@ pub(crate) fn enabled_script_snippets(state: &AppState) -> Vec<nyawit_extensions
         .map(|record| {
             let ext_dir = dir.join(&record.id);
             let manifest_path = ext_dir.join("extension.toml");
-            let snippets_file = nyawit_extensions::Manifest::from_path(&manifest_path)
+            let snippets_modified = nyawit_extensions::Manifest::from_path(&manifest_path)
                 .ok()
-                .and_then(|manifest| manifest.snippets_path().map(str::to_owned))
-                .unwrap_or_else(|| "snippets.json".to_owned());
-            let modified = std::fs::metadata(ext_dir.join(snippets_file))
-                .and_then(|meta| meta.modified())
-                .ok();
+                .map(|manifest| {
+                    manifest
+                        .snippets_paths()
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .filter(|paths| !paths.is_empty())
+                .unwrap_or_else(|| vec!["snippets.json".to_owned()])
+                .into_iter()
+                .filter_map(|rel| {
+                    std::fs::metadata(ext_dir.join(rel))
+                        .and_then(|meta| meta.modified())
+                        .ok()
+                })
+                .max();
             let manifest_modified = std::fs::metadata(&manifest_path)
                 .and_then(|meta| meta.modified())
                 .ok();
             (
                 record.id.clone(),
-                modified,
+                snippets_modified,
                 manifest_modified,
                 record.version,
                 record.granted_permissions.clone(),
@@ -552,14 +569,31 @@ pub(crate) struct ExtUiState {
     /// `(extension_id, relative_icons_path)`. `None` means built-in icons.
     /// Persisted in session.
     pub active_icons: Option<(String, String)>,
+    /// Whether the user explicitly chose a built-in theme (so enabling
+    /// or restarting with theme extensions must not override it).
+    pub theme_prefers_builtin: bool,
+    /// Whether the user explicitly chose built-in icons (so enabling or
+    /// restarting with icon extensions must not override it).
+    pub icons_prefers_builtin: bool,
     /// Active component style pack chosen in Settings -> Appearance:
     /// `(extension_id, relative_components_path)`. `None` means built-in metrics.
     /// Persisted in session.
     pub active_component_style: Option<(String, String)>,
+    /// Snippet extension ids muted in the script editor while keeping the
+    /// extension itself enabled (handy for multi-capability packs). Persisted.
+    pub disabled_snippet_packs: BTreeSet<String>,
+    /// Preferred extension per overridable chrome slot (`sidebar.footer`,
+    /// `request.banner`, `response.header`, `status.badge`). Absent = Auto
+    /// (first enabled provider); `"none"` = hidden. Persisted.
+    pub active_component_slots: BTreeMap<String, String>,
+    /// Global default `auth` extension selector (`None` = all active,
+    /// `Some("none")` = skip extension signing, `Some(id)` = only that id).
+    /// Per-request `request_auth_override` takes precedence. Persisted.
+    pub default_auth_extension: Option<String>,
     /// Per-request `auth` extension selector, keyed by saved `request_id`
-    /// (or `tab.id` for unsaved tabs). `None`/absent = apply all active
-    /// `auth` extensions; `"none"` = skip extension signing; otherwise the
-    /// exact extension id to apply. Persisted in session.
+    /// (or `tab.id` for unsaved tabs). `None`/absent = apply global default;
+    /// `"none"` = skip extension signing; otherwise the exact extension id.
+    /// Persisted in session.
     pub request_auth_override: BTreeMap<String, String>,
     /// User-approved HTTPS domain allowlist per `network` extension (`v0.3.0`).
     /// Persisted in session.
@@ -584,6 +618,14 @@ pub(crate) struct ExtUiState {
         String,
         nyawit_extensions::ComponentStylePayload,
     )>,
+    /// All snippet packs contributed by enabled, healthy `snippets` extensions
+    /// (populated by `apply_data_extensions`, never persisted):
+    /// `(extension_id, display_name, js_snippet_count)`.
+    pub available_snippet_packs: Vec<(String, String, usize)>,
+    /// All providers for each overridable chrome slot across enabled, healthy
+    /// `component` extensions (populated by `refresh_component_slots`, never
+    /// persisted): `slot -> [(extension_id, display_name)]`.
+    pub available_component_slots: BTreeMap<String, Vec<(String, String)>>,
 }
 
 /// Whether store catalogs have been fetched this session.
@@ -619,13 +661,20 @@ impl Default for ExtUiState {
             settings_values: BTreeMap::new(),
             active_theme: None,
             active_icons: None,
+            theme_prefers_builtin: false,
+            icons_prefers_builtin: false,
             active_component_style: None,
+            disabled_snippet_packs: BTreeSet::new(),
+            active_component_slots: BTreeMap::new(),
+            default_auth_extension: None,
             request_auth_override: BTreeMap::new(),
             http_allowlist: BTreeMap::new(),
             allowed_collections: BTreeMap::new(),
             available_themes: Vec::new(),
             available_icons: Vec::new(),
             available_component_styles: Vec::new(),
+            available_snippet_packs: Vec::new(),
+            available_component_slots: BTreeMap::new(),
         }
     }
 }
@@ -643,7 +692,12 @@ impl ExtUiState {
             && self.settings_values.is_empty()
             && self.active_theme.is_none()
             && self.active_icons.is_none()
+            && !self.theme_prefers_builtin
+            && !self.icons_prefers_builtin
             && self.active_component_style.is_none()
+            && self.disabled_snippet_packs.is_empty()
+            && self.active_component_slots.is_empty()
+            && self.default_auth_extension.is_none()
             && self.request_auth_override.is_empty()
             && self.http_allowlist.is_empty()
             && self.allowed_collections.is_empty()
@@ -945,13 +999,20 @@ impl ExtUiState {
             settings_values: self.settings_values,
             active_theme: self.active_theme,
             active_icons: self.active_icons,
+            theme_prefers_builtin: self.theme_prefers_builtin,
+            icons_prefers_builtin: self.icons_prefers_builtin,
             active_component_style: self.active_component_style,
+            disabled_snippet_packs: self.disabled_snippet_packs,
+            active_component_slots: self.active_component_slots,
+            default_auth_extension: self.default_auth_extension,
             request_auth_override: self.request_auth_override,
             http_allowlist: self.http_allowlist,
             allowed_collections: self.allowed_collections,
             available_themes: Vec::new(),
             available_icons: Vec::new(),
             available_component_styles: Vec::new(),
+            available_snippet_packs: Vec::new(),
+            available_component_slots: BTreeMap::new(),
         }
     }
 
@@ -1333,7 +1394,12 @@ impl serde::Serialize for ExtUiState {
         state.serialize_field("settings_values", &self.settings_values)?;
         state.serialize_field("active_theme", &self.active_theme)?;
         state.serialize_field("active_icons", &self.active_icons)?;
+        state.serialize_field("theme_prefers_builtin", &self.theme_prefers_builtin)?;
+        state.serialize_field("icons_prefers_builtin", &self.icons_prefers_builtin)?;
         state.serialize_field("active_component_style", &self.active_component_style)?;
+        state.serialize_field("disabled_snippet_packs", &self.disabled_snippet_packs)?;
+        state.serialize_field("active_component_slots", &self.active_component_slots)?;
+        state.serialize_field("default_auth_extension", &self.default_auth_extension)?;
         state.serialize_field("request_auth_override", &self.request_auth_override)?;
         state.serialize_field("http_allowlist", &self.http_allowlist)?;
         state.serialize_field("allowed_collections", &self.allowed_collections)?;
@@ -1456,10 +1522,43 @@ impl ExtUiState {
             .get("active_icons")
             .and_then(|v| serde_json::from_value::<Option<(String, String)>>(v.clone()).ok())
             .flatten();
+        state.theme_prefers_builtin = object
+            .get("theme_prefers_builtin")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        state.icons_prefers_builtin = object
+            .get("icons_prefers_builtin")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
         state.active_component_style = object
             .get("active_component_style")
             .and_then(|v| serde_json::from_value::<Option<(String, String)>>(v.clone()).ok())
             .flatten();
+        if let Some(arr) = object
+            .get("disabled_snippet_packs")
+            .and_then(serde_json::Value::as_array)
+        {
+            for item in arr {
+                if let Some(id) = item.as_str() {
+                    state.disabled_snippet_packs.insert(id.to_owned());
+                }
+            }
+        }
+        if let Some(slots) = object
+            .get("active_component_slots")
+            .and_then(serde_json::Value::as_object)
+        {
+            for (k, v) in slots {
+                if let Some(s) = v.as_str() {
+                    state.active_component_slots.insert(k.clone(), s.to_owned());
+                }
+            }
+        }
+        state.default_auth_extension = object
+            .get("default_auth_extension")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         if let Some(overrides) = object
             .get("request_auth_override")
             .and_then(serde_json::Value::as_object)
@@ -1885,17 +1984,12 @@ fn inline(text: &str) -> String {
     out.trim().to_owned()
 }
 
-/// Whether a record's switch reads ON. A theme pack's switch is a
-/// radio for the one theme that paints: only the active pack reads
-/// ON, however many packs stay enabled for Appearance.
+/// Whether a record's switch reads ON. Multiple extensions of the same
+/// kind (themes, icons, snippets, component styles, auth, …) may stay
+/// enabled simultaneously; Settings chooses which variant/provider is
+/// applied.
 pub(crate) fn switch_on(record: &InstalledExtension) -> bool {
-    if record.kind == nyawit_extensions::ExtensionKind::Theme {
-        record.enabled
-            && crate::ui::theme::Palette::extension_theme_id().as_deref()
-                == Some(record.id.as_str())
-    } else {
-        record.enabled
-    }
+    record.enabled
 }
 
 fn switch_for<'a>(

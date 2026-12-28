@@ -212,7 +212,12 @@ impl ExtensionKind {
                 Permission::CollectionsWrite,
                 Permission::VariablesRead,
             ],
-            ExtensionKind::Ui => &[Permission::UiPanel, Permission::VariablesRead],
+            ExtensionKind::Ui => &[
+                Permission::UiPanel,
+                Permission::UiSettings,
+                Permission::UiWindow,
+                Permission::VariablesRead,
+            ],
             ExtensionKind::Protocol => &[Permission::Network, Permission::VariablesRead],
             ExtensionKind::Component => &[Permission::UiComponent],
         }
@@ -244,6 +249,10 @@ pub struct ContributedCommand {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
 }
 
 /// One static setting contributed by an extension (declarative configuration schema).
@@ -255,10 +264,41 @@ pub struct ContributedSetting {
     pub setting_type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
 }
 
 fn default_setting_type() -> String {
     "string".to_owned()
+}
+
+/// One menu contribution binding a command to a host menu location.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContributedMenu {
+    pub location: String,
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+}
+
+/// Declares a settings page/section backed by an extension view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContributedSettingsPage {
+    pub id: String,
+    pub title: String,
+    /// View id (must exist in `[[views]]` and resolve to settings placement).
+    pub view: String,
+}
+
+/// Activation events controlling lazy loading.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Activation {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<String>,
 }
 
 /// Where a contributed view docks when the user opens it. The
@@ -273,10 +313,15 @@ pub enum ViewPlacement {
     Sidebar,
     /// Bottom dock above the status bar.
     Panel,
-    /// The main area, like an editor tab.
+    /// The main area, like an editor tab / screen.
     Tab,
     /// A modal dialog card.
     Dialog,
+    /// A settings-hosted screen/section inside the app Settings.
+    Settings,
+    /// A separate OS window (host-managed). Falls back safely when
+    /// multi-window is unavailable.
+    Window,
 }
 
 impl ViewPlacement {
@@ -286,8 +331,11 @@ impl ViewPlacement {
         match location.trim().to_ascii_lowercase().as_str() {
             "sidebar" | "right" => Some(Self::Sidebar),
             "panel" | "bottom" => Some(Self::Panel),
-            "tab" | "workspace" | "request-tab" | "response-tab" => Some(Self::Tab),
+            "tab" | "workspace" | "request-tab" | "response-tab" | "main_tab" | "main-tab"
+            | "editor" => Some(Self::Tab),
             "dialog" | "modal" => Some(Self::Dialog),
+            "settings" | "settings_page" | "settings-page" => Some(Self::Settings),
+            "window" | "external-window" => Some(Self::Window),
             _ => None,
         }
     }
@@ -298,22 +346,40 @@ impl ViewPlacement {
             Self::Panel => "panel",
             Self::Tab => "tab",
             Self::Dialog => "dialog",
+            Self::Settings => "settings",
+            Self::Window => "window",
         }
     }
 }
 
 /// One static view contributed by an extension. `location` picks
-/// the dock: `sidebar` (default), `panel`, `tab`, or `dialog`.
+/// the surface: `sidebar`, `panel`, `tab/main_tab`, `dialog`, `settings`, `window`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContributedView {
     pub id: String,
     pub title: String,
     #[serde(default = "default_view_location")]
     pub location: String,
+    /// Optional command id that opens this view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Optional host icon key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Whether only one instance may be open.
+    #[serde(default = "default_true")]
+    pub singleton: bool,
+    /// Whether the host shows close controls.
+    #[serde(default = "default_true")]
+    pub closable: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl ContributedView {
-    /// The dock this view opens in; `None` for a location the
+    /// The dock/surface this view opens in; `None` for a location the
     /// manifest validator would have rejected.
     pub fn placement(&self) -> Option<ViewPlacement> {
         ViewPlacement::parse(&self.location)
@@ -381,6 +447,16 @@ pub struct Manifest {
     /// capability).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snippets: Option<String>,
+    /// Optional relative paths to multiple snippet JSON files (allows one
+    /// extension to ship several snippet packs, alongside `themes` and
+    /// `icon-themes`).
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        rename = "snippet-files",
+        alias = "snippet_files"
+    )]
+    pub snippet_files: Vec<String>,
     /// Optional relative paths to component style token JSON files (defaults
     /// to `["components.json"]` when empty and the manifest has the
     /// `component` capability).
@@ -395,6 +471,20 @@ pub struct Manifest {
     /// Static views contributed by this extension (VS Code `contributes.views`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub views: Vec<ContributedView>,
+    /// Menu contributions binding commands to host locations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub menus: Vec<ContributedMenu>,
+    /// Settings pages backed by extension views.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        rename = "settings-pages",
+        alias = "settings_pages"
+    )]
+    pub settings_pages: Vec<ContributedSettingsPage>,
+    /// Activation events (lazy load hints).
+    #[serde(default)]
+    pub activation: Activation,
 }
 
 impl Manifest {
@@ -503,6 +593,7 @@ impl Manifest {
             .iter()
             .chain(self.icon_themes.iter())
             .chain(self.snippets.iter())
+            .chain(self.snippet_files.iter())
             .chain(self.components.iter())
         {
             if !valid_entry_path(path) {
@@ -563,11 +654,80 @@ impl Manifest {
             }
             if view.placement().is_none() {
                 return Err(ExtensionError::ManifestParse(format!(
-                    "invalid view location {:?} for {:?} (use sidebar, panel, tab, or dialog)",
+                    "invalid view location {:?} for {:?} (use sidebar, panel, tab/main_tab, dialog, settings, or window)",
                     view.location, view.id
                 )));
             }
+            if let Some(command) = &view.command
+                && !cmd_ids.contains(&command.as_str())
+            {
+                return Err(ExtensionError::ManifestParse(format!(
+                    "view {:?} references unknown command {:?}",
+                    view.id, command
+                )));
+            }
             view_ids.push(&view.id);
+        }
+
+        let mut menu_keys: Vec<String> = Vec::new();
+        for menu in &self.menus {
+            if menu.location.trim().is_empty() || menu.command.trim().is_empty() {
+                return Err(ExtensionError::ManifestParse(
+                    "contributed menu needs non-empty location and command".to_owned(),
+                ));
+            }
+            if !cmd_ids.contains(&menu.command.as_str()) {
+                return Err(ExtensionError::ManifestParse(format!(
+                    "menu references unknown command {:?}",
+                    menu.command
+                )));
+            }
+            let key = format!("{}::{}", menu.location, menu.command);
+            if menu_keys.contains(&key) {
+                return Err(ExtensionError::ManifestParse(format!(
+                    "duplicate menu contribution for {key}"
+                )));
+            }
+            menu_keys.push(key);
+        }
+
+        let mut settings_page_ids: Vec<&str> = Vec::new();
+        for page in &self.settings_pages {
+            if page.id.trim().is_empty()
+                || page.title.trim().is_empty()
+                || page.view.trim().is_empty()
+            {
+                return Err(ExtensionError::ManifestParse(
+                    "settings page needs non-empty id, title, and view".to_owned(),
+                ));
+            }
+            if settings_page_ids.contains(&page.id.as_str()) {
+                return Err(ExtensionError::ManifestParse(format!(
+                    "duplicate settings page id {:?}",
+                    page.id
+                )));
+            }
+            let Some(view) = self.views.iter().find(|v| v.id == page.view) else {
+                return Err(ExtensionError::ManifestParse(format!(
+                    "settings page {:?} references unknown view {:?}",
+                    page.id, page.view
+                )));
+            };
+            if view.placement() != Some(ViewPlacement::Settings) {
+                return Err(ExtensionError::ManifestParse(format!(
+                    "settings page {:?} must reference a settings view, got {:?}",
+                    page.id, view.location
+                )));
+            }
+            settings_page_ids.push(&page.id);
+        }
+
+        for event in &self.activation.events {
+            if event.trim().is_empty() {
+                return Err(ExtensionError::ManifestParse(
+                    "activation event must not be empty".to_owned(),
+                ));
+            }
         }
         Ok(())
     }
@@ -629,8 +789,30 @@ impl Manifest {
         if let Some(path) = self.snippets.as_deref() {
             return Some(path);
         }
+        if let Some(path) = self.snippet_files.first().map(String::as_str) {
+            return Some(path);
+        }
         self.has_capability(ExtensionKind::Snippets)
             .then_some("snippets.json")
+    }
+
+    /// All snippet JSON paths declared by this manifest (`snippets` and
+    /// `snippet-files`, deduplicated; defaults to `["snippets.json"]` when
+    /// neither is set and the manifest provides `Snippets`).
+    pub fn snippets_paths(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        if let Some(path) = self.snippets.as_deref() {
+            out.push(path);
+        }
+        for path in &self.snippet_files {
+            if !out.contains(&path.as_str()) {
+                out.push(path.as_str());
+            }
+        }
+        if out.is_empty() && self.has_capability(ExtensionKind::Snippets) {
+            out.push("snippets.json");
+        }
+        out
     }
 
     /// Component style JSON paths declared by this manifest (defaults to

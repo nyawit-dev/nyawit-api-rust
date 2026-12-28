@@ -1274,7 +1274,11 @@ pub(crate) fn send_request(state: &mut AppState) -> Task<Message> {
         || state.tabs.active_tab().id.clone(),
         |(_, req_id)| req_id.clone(),
     );
-    let auth_override = state.extension_ui.request_auth_override.get(&request_key);
+    let auth_override = state
+        .extension_ui
+        .request_auth_override
+        .get(&request_key)
+        .or(state.extension_ui.default_auth_extension.as_ref());
     let active_auth: Vec<_> = match auth_override.map(String::as_str) {
         Some("none") => Vec::new(),
         Some(only_id) => state

@@ -146,7 +146,8 @@ pub fn check_installed_payload(
         .theme_paths()
         .into_iter()
         .chain(manifest.icon_theme_paths())
-        .chain(manifest.snippets_path())
+        .chain(manifest.snippets_paths())
+        .chain(manifest.component_style_paths())
         .map(str::to_owned)
         .collect();
     if payload_files.is_empty()
@@ -173,14 +174,21 @@ pub fn check_installed_payload(
         }
     }
     if manifest.has_capability(ExtensionKind::Theme)
-        && let Err(error) = crate::data::load_theme(extensions_dir, &record.id)
+        && let Err(error) = crate::data::load_all_themes(extensions_dir, &record.id)
     {
         return corrupt(format!("its theme payload cannot be loaded ({error})"));
     }
     if manifest.has_capability(ExtensionKind::Icons)
-        && let Err(error) = crate::data::load_icons(extensions_dir, &record.id)
+        && let Err(error) = crate::data::load_all_icon_packs(extensions_dir, &record.id)
     {
         return corrupt(format!("its icon payload cannot be loaded ({error})"));
+    }
+    if manifest.has_capability(ExtensionKind::Component)
+        && let Err(error) = crate::data::load_all_component_styles(extensions_dir, &record.id)
+    {
+        return corrupt(format!(
+            "its component style payload cannot be loaded ({error})"
+        ));
     }
     if manifest.has_capability(ExtensionKind::Snippets) {
         match crate::snippets::load_snippets(extensions_dir, &record.id) {

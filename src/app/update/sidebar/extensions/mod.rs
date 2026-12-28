@@ -4,7 +4,7 @@
 //! run the `nyawit-extensions` core flow on the panel state
 //! (`StoreRegistry` / `CatalogCache` / `InstalledRegistry`):
 //! prepare a plan, show its exact version and permissions, and
-//! only on confirmation approve and apply it — re-preparing first
+//! only on confirmation approve and apply it ΓÇö re-preparing first
 //! so a catalog that changed under the dialog is asked about
 //! again instead of applied. Switching a built-in on is the same
 //! shape: the switch click asks, the confirmation grants.
@@ -16,7 +16,7 @@
 //! Dev/local extensions install from a folder on disk through
 //! the same approval: inspect, show the exact manifest and
 //! permissions, copy only on confirmation (re-inspecting
-//! first), and record the source as Local — overriding an
+//! first), and record the source as Local ΓÇö overriding an
 //! installed copy with the same id included.
 //!
 //! A pending confirmation is exclusive: while one is open, every
@@ -137,7 +137,7 @@ pub(crate) fn fetch_catalog_task(state: &mut AppState) -> iced::Task<Message> {
     let _ = refresh_health(state);
     // A loaded catalog is refreshed on every open too: the cached
     // entries stay on screen while it reloads (the Marketplace shows
-    // its "Refreshing catalogs…" state), instead of a stale session
+    // its "Refreshing catalogsΓÇª" state), instead of a stale session
     // cache being presented as current.
     if matches!(state.extension_ui.catalog_status, CatalogStatus::Loading) {
         return iced::Task::none();
@@ -241,7 +241,7 @@ fn store_catalogs_ready(
         );
     }
     // A repair clicked before its store's catalog existed runs
-    // now, still one click from the user's side — or is told
+    // now, still one click from the user's side ΓÇö or is told
     // honestly that the catalog still could not be loaded,
     // instead of fetching in a loop while offline.
     if let Some(id) = state.extension_ui.pending_repair.take() {
@@ -282,7 +282,7 @@ fn store_catalogs_ready(
 /// registry repository and fetch its catalog. When the packages
 /// are already on disk but a record is missing (or the
 /// example-auth switch is out of sync with its record), restore
-/// the records from disk instead — defaults start enabled, with
+/// the records from disk instead ΓÇö defaults start enabled, with
 /// no re-download.
 pub(crate) fn defaults_task(state: &AppState) -> iced::Task<Message> {
     // Safe mode is the escape hatch: no default download and no
@@ -367,7 +367,7 @@ fn catalog_ready(
             state.extension_ui.catalog_status = CatalogStatus::Loaded;
             let _ = refresh_health(state);
             // A repair clicked before any catalog existed runs
-            // now, still one click from the user's side —
+            // now, still one click from the user's side ΓÇö
             // unless a confirmation opened meanwhile, which it
             // must never start under or replace.
             if let Some(id) = state.extension_ui.pending_repair.take() {
@@ -536,9 +536,9 @@ fn defaults_ready(
 
 /// Apply enabled theme/icon/component extensions to the real surfaces.
 /// Every healthy enabled theme and icon pack stays enabled so all of its
-/// variants remain selectable side-by-side in Settings → Appearance; only
+/// variants remain selectable side-by-side in Settings ΓåÆ Appearance; only
 /// one variant paints at a time (`prefer` wins, then the current active
-/// variant, otherwise defaults order — Hutan before Siang). When `prefer`
+/// variant, otherwise defaults order ΓÇö Hutan before Siang). When `prefer`
 /// itself cannot load, the problem is returned for the caller to report
 /// (and revert the switch). Safe mode counts as off, through
 /// `effective_enabled`.
@@ -583,7 +583,7 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
                                 .file_stem()
                                 .and_then(|s| s.to_str())
                                 .unwrap_or(&rel_path);
-                            format!("{} — {stem}", manifest.name)
+                            format!("{} ΓÇö {stem}", manifest.name)
                         } else {
                             manifest.name.clone()
                         }
@@ -670,7 +670,7 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
                                 .file_stem()
                                 .and_then(|s| s.to_str())
                                 .unwrap_or(&rel_path);
-                            format!("{} — {stem}", manifest.name)
+                            format!("{} ΓÇö {stem}", manifest.name)
                         } else {
                             manifest.name.clone()
                         }
@@ -742,7 +742,7 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
                                 .file_stem()
                                 .and_then(|s| s.to_str())
                                 .unwrap_or(&rel_path);
-                            format!("{} — {stem}", manifest.name)
+                            format!("{} ΓÇö {stem}", manifest.name)
                         } else {
                             manifest.name.clone()
                         }
@@ -1592,8 +1592,8 @@ fn download_ready(
 
 /// Open an extension's detail. Selecting a different extension
 /// abandons any pending confirmation and version choice: they
-/// belonged to the previous selection and must never surface —
-/// or be confirmable — under the new one. Re-selecting the same
+/// belonged to the previous selection and must never surface ΓÇö
+/// or be confirmable ΓÇö under the new one. Re-selecting the same
 /// extension (its row clicked again) keeps them.
 fn select(state: &mut AppState, id: String) {
     let known = ext_ui::builtin(&id).is_some()
@@ -1876,7 +1876,7 @@ fn try_run_v03_command(
 /// set. A choice restating the default drops the override.
 fn toggle_extension(state: &mut AppState, id: &str) {
     // Installed record first: its persisted `enabled` flag is the
-    // switch, for every kind (theme, icons, snippets, auth, …).
+    // switch, for every kind (theme, icons, snippets, auth, ΓÇª).
     if let Some(record) = state.extension_ui.installed(id).cloned() {
         // A theme pack's switch is a radio for the active theme:
         // flipping an inactive pack makes it the theme (it stays
@@ -1950,7 +1950,7 @@ fn toggle_extension(state: &mut AppState, id: &str) {
                         let safe_mode = state.extension_ui.installed.safe_mode();
                         let text = if enabled && safe_mode {
                             format!(
-                                "{} enabled (still off while Safe mode is on — click Turn off to apply).",
+                                "{} enabled (still off while Safe mode is on ΓÇö click Turn off to apply).",
                                 record.name
                             )
                         } else {
@@ -2105,5 +2105,5 @@ use maintenance::{
 mod confirm;
 use confirm::{ask_local_install, confirm, pick_local_folder};
 #[cfg(test)]
-#[path = "extensions_tests.rs"]
+#[path = "../extensions_tests.rs"]
 mod tests;

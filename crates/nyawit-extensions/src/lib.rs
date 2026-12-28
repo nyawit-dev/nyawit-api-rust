@@ -68,7 +68,8 @@ pub use component_host::{
 pub use data::{
     ComponentStylePayload, ICONS_DASAR_ID, IconPack, PackIcon, THEME_HUTAN_ID, THEME_SIANG_ID,
     ThemePayload, load_all_component_styles, load_all_icon_packs, load_all_themes, load_icons,
-    load_theme, parse_component_style, parse_hex_color, parse_icons, parse_theme,
+    load_theme, parse_component_style, parse_component_styles, parse_hex_color, parse_icon_packs,
+    parse_icons, parse_theme, parse_themes,
 };
 pub use dx::{
     CRASH_LOOP_THRESHOLD, CrashGuard, DevWatcher, EXTENSION_FAILURE_THRESHOLD,
@@ -103,10 +104,11 @@ pub use local::{
     inspect_local_extension, install_local_extension, install_local_extension_checked,
 };
 pub use manifest::{
-    ApiContract, ContributedCommand, ContributedSetting, ContributedView, ExtensionKind,
-    HOST_API_VERSION, HOST_API_VERSION_V0_1, HOST_API_VERSION_V0_2, HOST_API_VERSION_V0_3,
-    Manifest, SUPPORTED_API_VERSIONS, SUPPORTED_API_VERSIONS_LABEL, ViewPlacement,
-    api_version_compatible, parse_version, valid_extension_id, valid_license,
+    Activation, ApiContract, ContributedCommand, ContributedMenu, ContributedSetting,
+    ContributedSettingsPage, ContributedView, ExtensionKind, HOST_API_VERSION,
+    HOST_API_VERSION_V0_1, HOST_API_VERSION_V0_2, HOST_API_VERSION_V0_3, Manifest,
+    SUPPORTED_API_VERSIONS, SUPPORTED_API_VERSIONS_LABEL, ViewPlacement, api_version_compatible,
+    parse_version, valid_extension_id, valid_license,
 };
 pub use permission::{Permission, UnknownPermission};
 pub use registry::{
