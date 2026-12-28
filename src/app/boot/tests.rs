@@ -543,12 +543,13 @@ fn converting_a_workspace_collection_moves_it_into_a_folder() {
     collection.name = "ConvertMe".to_owned();
 
     let parent = dir.path().join("converted");
-    let _ = crate::app::update::update(
+    let task = crate::app::update::update(
         &mut state,
         crate::message::Message::Workspace(crate::message::WorkspaceMsg::CollectionConvertPicked(
             Some(parent.clone()),
         )),
     );
+    crate::app::settle(&mut state, task);
 
     let folder = parent.join("convertme");
     assert!(

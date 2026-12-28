@@ -1328,7 +1328,8 @@ mod watcher_tests {
             dir: state.workspace_dir.clone(),
             changed: 1,
         };
-        let _ = crate::app::update::update(state, Message::App(msg));
+        let task = crate::app::update::update(state, Message::App(msg));
+        crate::app::settle(state, task);
     }
 
     #[test]
@@ -1480,7 +1481,8 @@ mod watcher_tests {
             dir: folder.clone(),
             changed: 1,
         };
-        let _ = crate::app::update::update(&mut state, Message::App(msg));
+        let task = crate::app::update::update(&mut state, Message::App(msg));
+        crate::app::settle(&mut state, task);
 
         assert_eq!(
             state.requests[&collection.id][0].name, "Externally Logged",

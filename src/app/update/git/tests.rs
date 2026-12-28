@@ -1254,7 +1254,8 @@ fn run_save(state: &mut AppState, overwrite: bool) {
         content,
         overwrite,
     );
-    settle(state, GitMsg::JobFinished(Box::new(answer)));
+    let task = handle(state, GitMsg::JobFinished(Box::new(answer)));
+    crate::app::settle(state, task);
 }
 
 #[test]
@@ -1293,7 +1294,10 @@ fn editing_the_diff_touches_nothing_until_the_explicit_save() {
         "{:?}",
         state.status_message
     );
-    assert!(state.git.jobs.is_busy(), "the panel refreshes after a save");
+    assert!(
+        !state.git.jobs.is_busy(),
+        "the panel refresh after the save ran to completion"
+    );
 }
 
 #[test]
