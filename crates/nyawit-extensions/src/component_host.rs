@@ -1,23 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
-//! WebAssembly Component Model host for `api-version = "0.2.x"` and
-//! `"0.3.x"` extensions, plus the versioned dispatcher
-//! ([`VersionedAuthExtension`]) that selects the matching host/linker per
-//! manifest `api-version` — the same pattern Zed uses across
-//! `wit/since_v0.1.0`, `wit/since_v0.2.0`, and `wit/since_v0.3.0`.
+//! WebAssembly Component Model host for `api-version = "0.4.x"`
+//! extensions, plus the versioned dispatcher
+//! ([`VersionedAuthExtension`]) backed by the single canonical
+//! `wit/since_v0.4.0` contract.
 //!
-//! v0.3 (`wit/since_v0.3.0`) is a strict superset of v0.2: the same kind
-//! worlds with the same exports, on a host interface that adds isolated
-//! storage, allowlisted HTTP and scoped collections. Kind hooks here get
-//! variables, logging and (when loaded from disk) storage; HTTP and
-//! collection access fail closed in kind hooks because no user
-//! allowlist/scope is supplied for those calls — they are live on the
-//! `run-action` world in `crate::v03_host`, where the application passes
-//! the user's allowlist and scoped collections explicitly.
+//! `wit/since_v0.4.0` includes variables, logging, isolated storage,
+//! allowlisted HTTP, scoped collections, and UI surface context/actions.
+//! Kind hooks here get variables, logging and (when loaded from disk)
+//! storage; HTTP and collection access fail closed in kind hooks because
+//! no user allowlist/scope is supplied for those calls — they are live on
+//! the `run-action` world in `crate::v04_host`, where the application
+//! passes the user's allowlist and scoped collections explicitly.
 //!
 //! Security parity with the legacy core-WASM host (`crate::host`):
 //! - binary WASM components only (`\0asm\x0d\x00\x01\x00` header verified);
 //! - no WASI, no filesystem, no network access;
-//! - only the two WIT host functions declared in `wit/since_v0.2.0/nyawit.wit`:
+//! - only the two WIT host functions declared in `wit/since_v0.4.0/nyawit.wit`:
 //!   `get-variable` (non-secret variables only, gated by `variables.read`) and
 //!   `log` (diagnostic logging, capped per message);
 //! - fuel budget ([`DEFAULT_FUEL`]), linear memory cap, and `MAX_MODULE_BYTES`;
@@ -35,7 +33,7 @@ use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 
 use crate::error::{ExtensionError, Result};
 use crate::host::{
-    AuthExtension, DEFAULT_FUEL, MAX_MODULE_BYTES, REDACTED, SignRequest, SignResponse, Variables,
+    DEFAULT_FUEL, MAX_MODULE_BYTES, REDACTED, SignRequest, SignResponse, Variables,
     redact_body, redact_collection_json, redact_sign_request, validate_sign_response,
 };
 use crate::host_budget::{DeadlineWatchdog, HostCallBudget, HostCallKind, KIND_HOOK_DEADLINE};
@@ -82,212 +80,85 @@ pub fn is_core_wasm_module(bytes: &[u8]) -> bool {
     bytes.starts_with(&CORE_MODULE_MAGIC)
 }
 
-mod bindings {
-    wasmtime::component::bindgen!({
-        path: "wit/since_v0.2.0",
-        world: "extension",
-    });
-}
-
-mod dynvar_bindings {
-    wasmtime::component::bindgen!({
-        path: "wit/since_v0.2.0",
-        world: "dynamic-variable-extension",
-    });
-}
-
-mod codegen_bindings {
-    wasmtime::component::bindgen!({
-        path: "wit/since_v0.2.0",
-        world: "codegen-extension",
-    });
-}
-
-mod transform_bindings {
-    wasmtime::component::bindgen!({
-        path: "wit/since_v0.2.0",
-        world: "transform-extension",
-    });
-}
-
-mod importer_bindings {
-    wasmtime::component::bindgen!({
-        path: "wit/since_v0.2.0",
-        world: "importer-extension",
-    });
-}
-
-mod exporter_bindings {
-    wasmtime::component::bindgen!({
-        path: "wit/since_v0.2.0",
-        world: "exporter-extension",
-    });
-}
-
-mod integration_bindings {
-    wasmtime::component::bindgen!({
-        path: "wit/since_v0.2.0",
-        world: "integration-extension",
-    });
-}
-
-mod ui_bindings {
-    wasmtime::component::bindgen!({
-        path: "wit/since_v0.2.0",
-        world: "ui-extension",
-    });
-}
-
-mod protocol_bindings {
-    wasmtime::component::bindgen!({
-        path: "wit/since_v0.2.0",
-        world: "protocol-extension",
-    });
-}
-
-mod component_bindings {
-    wasmtime::component::bindgen!({
-        path: "wit/since_v0.2.0",
-        world: "component-extension",
-    });
-}
-
-// The same kind worlds on the v0.3 contract (`wit/since_v0.3.0`):
-// identical exports, superset host interface. The dispatcher macro
-// below picks the module matching the manifest `api-version`.
+// Single canonical v0.4 contract (`wit/since_v0.4.0`): legacy v0.1/v0.2/v0.3
+// contracts have been removed.
 mod v03_bindings {
     wasmtime::component::bindgen!({
-        path: "wit/since_v0.3.0",
+        path: "wit/since_v0.4.0",
         world: "extension",
     });
 }
 
 mod v03_dynvar_bindings {
     wasmtime::component::bindgen!({
-        path: "wit/since_v0.3.0",
+        path: "wit/since_v0.4.0",
         world: "dynamic-variable-extension",
     });
 }
 
 mod v03_codegen_bindings {
     wasmtime::component::bindgen!({
-        path: "wit/since_v0.3.0",
+        path: "wit/since_v0.4.0",
         world: "codegen-extension",
     });
 }
 
 mod v03_transform_bindings {
     wasmtime::component::bindgen!({
-        path: "wit/since_v0.3.0",
+        path: "wit/since_v0.4.0",
         world: "transform-extension",
     });
 }
 
 mod v03_importer_bindings {
     wasmtime::component::bindgen!({
-        path: "wit/since_v0.3.0",
+        path: "wit/since_v0.4.0",
         world: "importer-extension",
     });
 }
 
 mod v03_exporter_bindings {
     wasmtime::component::bindgen!({
-        path: "wit/since_v0.3.0",
+        path: "wit/since_v0.4.0",
         world: "exporter-extension",
     });
 }
 
 mod v03_integration_bindings {
     wasmtime::component::bindgen!({
-        path: "wit/since_v0.3.0",
+        path: "wit/since_v0.4.0",
         world: "integration-extension",
     });
 }
 
 mod v03_ui_bindings {
     wasmtime::component::bindgen!({
-        path: "wit/since_v0.3.0",
+        path: "wit/since_v0.4.0",
         world: "ui-extension",
     });
 }
 
 mod v03_protocol_bindings {
     wasmtime::component::bindgen!({
-        path: "wit/since_v0.3.0",
+        path: "wit/since_v0.4.0",
         world: "protocol-extension",
     });
 }
 
 mod v03_component_bindings {
     wasmtime::component::bindgen!({
-        path: "wit/since_v0.3.0",
+        path: "wit/since_v0.4.0",
         world: "component-extension",
     });
 }
 
-macro_rules! impl_wit_host {
-    ($mod_name:ident) => {
-        impl $mod_name::nyawit::extensions::host::Host for ComponentHostState {
-            fn get_variable(&mut self, name: String) -> Option<String> {
-                if self
-                    .budget
-                    .charge(HostCallKind::Variable, name.len())
-                    .is_err()
-                    || !self.variables_allowed
-                    || name.is_empty()
-                    || name.len() > 1024
-                {
-                    return None;
-                }
-                self.variables.get_non_secret(&name).map(str::to_owned)
-            }
-
-            fn log(
-                &mut self,
-                level: $mod_name::nyawit::extensions::host::LogLevel,
-                message: String,
-            ) {
-                use $mod_name::nyawit::extensions::host::LogLevel;
-                let label = match level {
-                    LogLevel::Trace => "trace",
-                    LogLevel::Debug => "debug",
-                    LogLevel::Info => "info",
-                    LogLevel::Warn => "warn",
-                    LogLevel::Error => "error",
-                };
-                if self
-                    .budget
-                    .charge(HostCallKind::Log, message.len())
-                    .is_err()
-                {
-                    return;
-                }
-                let truncated = push_extension_log(&self.extension_id, label, &message);
-                if self.logs.len() < 64 {
-                    self.logs
-                        .push((format!("{}:{label}", self.extension_id), truncated));
-                }
-            }
-        }
-    };
-}
-
-impl_wit_host!(transform_bindings);
-impl_wit_host!(importer_bindings);
-impl_wit_host!(exporter_bindings);
-impl_wit_host!(integration_bindings);
-impl_wit_host!(ui_bindings);
-impl_wit_host!(protocol_bindings);
-impl_wit_host!(component_bindings);
-
-/// Host implementation for a v0.3 kind world: variables and logging
-/// exactly as v0.2, plus isolated storage when a storage root was
-/// supplied. `http-request` and the collection functions fail
-/// closed in kind hooks — no user allowlist or collection scope is
-/// supplied for a kind-hook call, and inventing one would widen
-/// what the user approved. They are live on the `run-action`
-/// world (`crate::v03_host`), where the application passes both
-/// explicitly.
+/// Host implementation for a v0.4 kind world: variables, logging, and
+/// isolated storage when a storage root was supplied. `http-request` and
+/// the collection functions fail closed in kind hooks — no user allowlist
+/// or collection scope is supplied for a kind-hook call, and inventing
+/// one would widen what the user approved. They are live on the
+/// `run-action` world (`crate::v04_host`), where the application passes
+/// both explicitly.
 macro_rules! impl_v03_wit_host {
     ($mod_name:ident) => {
         impl $mod_name::nyawit::extensions::host::Host for ComponentHostState {
@@ -376,7 +247,7 @@ macro_rules! impl_v03_wit_host {
                     return Err("network permission is not granted".to_owned());
                 }
                 Err(
-                    "outbound HTTP is not configured for kind hooks; it is available                      on the v0.3 run-action world with a user-approved domain allowlist"
+                    "outbound HTTP is not configured for kind hooks; it is available on the v0.4 run-action world with a user-approved domain allowlist"
                         .to_owned(),
                 )
             }
@@ -394,7 +265,7 @@ macro_rules! impl_v03_wit_host {
                     return Err("collections.read permission is not granted".to_owned());
                 }
                 Err(
-                    "scoped collection access is not configured for kind hooks; it is                      available on the v0.3 run-action world with user-scoped collections"
+                    "scoped collection access is not configured for kind hooks; it is available on the v0.4 run-action world with user-scoped collections"
                         .to_owned(),
                 )
             }
@@ -412,7 +283,7 @@ macro_rules! impl_v03_wit_host {
                     return Err("collections.write permission is not granted".to_owned());
                 }
                 Err(
-                    "scoped collection access is not configured for kind hooks; it is                      available on the v0.3 run-action world with user-scoped collections"
+                    "scoped collection access is not configured for kind hooks; it is available on the v0.4 run-action world with user-scoped collections"
                         .to_owned(),
                 )
             }
@@ -431,56 +302,33 @@ impl_v03_wit_host!(v03_ui_bindings);
 impl_v03_wit_host!(v03_protocol_bindings);
 impl_v03_wit_host!(v03_component_bindings);
 
-/// Instantiate a kind world on the contract the manifest declares
-/// (`0.2.x` or `0.3.x`) and run `$body` with the typed instance.
-/// The body refers to the chosen bindings module as `$b`, so one
-/// body serves both contracts: their exports and record shapes are
-/// identical by design (v0.3 is a superset host, not a new shape).
+/// Instantiate a kind world on the canonical `0.4.x` contract and run
+/// `$body` with the typed instance bound via `$b`.
 macro_rules! dispatch_component_world {
     (
         $self:ident,
         $state:expr,
-        $m02:ident::$w02:ident,
-        $m03:ident::$w03:ident,
+        $_m02:ident::$_w02:ident,
+        $m04:ident::$w04:ident,
         |$store:ident, $instance:ident, $b:ident| $body:block
     ) => {{
+        use $m04 as $b;
         let mut state = $state;
         state.granted_permissions = $self.manifest.permissions.clone();
         state.storage_root = $self.storage_root.clone();
-        match $self.manifest.api_contract() {
-            Some(ApiContract::V0_3Component) => {
-                use $m03 as $b;
-                let mut $store = Store::new(&$self.engine, state);
-                $store.limiter(|state| &mut state.limits);
-                $store.set_epoch_deadline(1);
-                let _watchdog = DeadlineWatchdog::start($self.engine.clone(), KIND_HOOK_DEADLINE);
-                $store
-                    .set_fuel($self.fuel)
-                    .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-                let mut linker = Linker::new(&$self.engine);
-                $b::$w03::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)
-                    .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
-                let $instance = $b::$w03::instantiate(&mut $store, &$self.component, &linker)
-                    .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-                $body
-            }
-            _ => {
-                use $m02 as $b;
-                let mut $store = Store::new(&$self.engine, state);
-                $store.limiter(|state| &mut state.limits);
-                $store.set_epoch_deadline(1);
-                let _watchdog = DeadlineWatchdog::start($self.engine.clone(), KIND_HOOK_DEADLINE);
-                $store
-                    .set_fuel($self.fuel)
-                    .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-                let mut linker = Linker::new(&$self.engine);
-                $b::$w02::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)
-                    .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
-                let $instance = $b::$w02::instantiate(&mut $store, &$self.component, &linker)
-                    .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-                $body
-            }
-        }
+        let mut $store = Store::new(&$self.engine, state);
+        $store.limiter(|state| &mut state.limits);
+        $store.set_epoch_deadline(1);
+        let _watchdog = DeadlineWatchdog::start($self.engine.clone(), KIND_HOOK_DEADLINE);
+        $store
+            .set_fuel($self.fuel)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let mut linker = Linker::new(&$self.engine);
+        $b::$w04::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)
+            .map_err(|e| ExtensionError::InvalidModule(e.to_string()))?;
+        let $instance = $b::$w04::instantiate(&mut $store, &$self.component, &linker)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        $body
     }};
 }
 
@@ -547,120 +395,6 @@ pub fn clear_extension_logs(extension_id: &str) {
         .remove(extension_id);
 }
 
-impl bindings::nyawit::extensions::host::Host for ComponentHostState {
-    fn get_variable(&mut self, name: String) -> Option<String> {
-        if self
-            .budget
-            .charge(HostCallKind::Variable, name.len())
-            .is_err()
-            || !self.variables_allowed
-            || name.is_empty()
-            || name.len() > 1024
-        {
-            return None;
-        }
-        self.variables.get_non_secret(&name).map(str::to_owned)
-    }
-
-    fn log(&mut self, level: bindings::nyawit::extensions::host::LogLevel, message: String) {
-        use bindings::nyawit::extensions::host::LogLevel;
-        let label = match level {
-            LogLevel::Trace => "trace",
-            LogLevel::Debug => "debug",
-            LogLevel::Info => "info",
-            LogLevel::Warn => "warn",
-            LogLevel::Error => "error",
-        };
-        let truncated = push_extension_log(&self.extension_id, label, &message);
-        if self.logs.len() < 64 {
-            self.logs
-                .push((format!("{}:{label}", self.extension_id), truncated));
-        }
-    }
-}
-
-impl dynvar_bindings::nyawit::extensions::host::Host for ComponentHostState {
-    fn get_variable(&mut self, name: String) -> Option<String> {
-        if self
-            .budget
-            .charge(HostCallKind::Variable, name.len())
-            .is_err()
-            || !self.variables_allowed
-            || name.is_empty()
-            || name.len() > 1024
-        {
-            return None;
-        }
-        self.variables.get_non_secret(&name).map(str::to_owned)
-    }
-
-    fn log(&mut self, level: dynvar_bindings::nyawit::extensions::host::LogLevel, message: String) {
-        use dynvar_bindings::nyawit::extensions::host::LogLevel;
-        let label = match level {
-            LogLevel::Trace => "trace",
-            LogLevel::Debug => "debug",
-            LogLevel::Info => "info",
-            LogLevel::Warn => "warn",
-            LogLevel::Error => "error",
-        };
-        if self
-            .budget
-            .charge(HostCallKind::Log, message.len())
-            .is_err()
-        {
-            return;
-        }
-        if self.logs.len() < 64 {
-            let truncated = message.chars().take(MAX_LOG_MESSAGE_BYTES).collect();
-            self.logs
-                .push((format!("{}:{label}", self.extension_id), truncated));
-        }
-    }
-}
-
-impl codegen_bindings::nyawit::extensions::host::Host for ComponentHostState {
-    fn get_variable(&mut self, name: String) -> Option<String> {
-        if self
-            .budget
-            .charge(HostCallKind::Variable, name.len())
-            .is_err()
-            || !self.variables_allowed
-            || name.is_empty()
-            || name.len() > 1024
-        {
-            return None;
-        }
-        self.variables.get_non_secret(&name).map(str::to_owned)
-    }
-
-    fn log(
-        &mut self,
-        level: codegen_bindings::nyawit::extensions::host::LogLevel,
-        message: String,
-    ) {
-        use codegen_bindings::nyawit::extensions::host::LogLevel;
-        let label = match level {
-            LogLevel::Trace => "trace",
-            LogLevel::Debug => "debug",
-            LogLevel::Info => "info",
-            LogLevel::Warn => "warn",
-            LogLevel::Error => "error",
-        };
-        if self
-            .budget
-            .charge(HostCallKind::Log, message.len())
-            .is_err()
-        {
-            return;
-        }
-        if self.logs.len() < 64 {
-            let truncated = message.chars().take(MAX_LOG_MESSAGE_BYTES).collect();
-            self.logs
-                .push((format!("{}:{label}", self.extension_id), truncated));
-        }
-    }
-}
-
 /// Request handed to a `codegen` extension (redacted before entering the guest).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CodegenRequest {
@@ -675,7 +409,7 @@ pub struct CodegenRequest {
     pub credential_names: Vec<String>,
 }
 
-/// A compiled WebAssembly Component Model `dynamic-variable` extension (`0.2.x`/`0.3.x`).
+/// A compiled WebAssembly Component Model `dynamic-variable` extension (`0.4.x`).
 pub struct ComponentDynamicVarExtension {
     engine: Engine,
     component: Component,
@@ -746,7 +480,7 @@ impl ComponentDynamicVarExtension {
     }
 }
 
-/// A compiled WebAssembly Component Model `codegen` extension (`0.2.x`/`0.3.x`).
+/// A compiled WebAssembly Component Model `codegen` extension (`0.4.x`).
 pub struct ComponentCodegenExtension {
     engine: Engine,
     component: Component,
@@ -843,10 +577,7 @@ fn compile_component(
             kind: manifest.kind,
         });
     }
-    if !matches!(
-        manifest.api_contract(),
-        Some(ApiContract::V0_2Component | ApiContract::V0_3Component)
-    ) {
+    if !matches!(manifest.api_contract(), Some(ApiContract::V0_4Component)) {
         return Err(ExtensionError::UnsupportedApiVersion {
             found: manifest.api_version.clone(),
             supported: SUPPORTED_API_VERSIONS_LABEL,
@@ -908,7 +639,7 @@ fn new_host_state(
 }
 
 /// A compiled WebAssembly Component Model extension targeting
-/// `api-version = "0.2.x"` or `"0.3.x"`.
+/// `api-version = "0.4.x"`.
 pub struct ComponentAuthExtension {
     engine: Engine,
     component: Component,
@@ -918,7 +649,7 @@ pub struct ComponentAuthExtension {
 }
 
 impl ComponentAuthExtension {
-    /// Load and validate a `0.2.x`/`0.3.x` Component Model extension from its manifest,
+    /// Load and validate a `0.4.x` Component Model extension from its manifest,
     /// binary component bytes, and user-granted permissions.
     pub fn from_manifest_and_component(
         manifest: Manifest,
@@ -932,10 +663,7 @@ impl ComponentAuthExtension {
                 kind: manifest.kind,
             });
         }
-        if !matches!(
-            manifest.api_contract(),
-            Some(ApiContract::V0_2Component | ApiContract::V0_3Component)
-        ) {
+        if !matches!(manifest.api_contract(), Some(ApiContract::V0_4Component)) {
             return Err(ExtensionError::UnsupportedApiVersion {
                 found: manifest.api_version.clone(),
                 supported: SUPPORTED_API_VERSIONS_LABEL,
@@ -1057,34 +785,21 @@ impl ComponentAuthExtension {
     }
 }
 
-/// Versioned auth host dispatcher — Zed-style linker selection per manifest
-/// `api-version`.
+/// Auth host dispatcher — strictly `api-version = "0.4.x"` Component Model.
 pub enum VersionedAuthExtension {
-    /// Legacy `0.1.x` core-WASM module (`wit/since_v0.1.0`).
-    V0_1Core(AuthExtension),
-    /// Modern `0.2.x` WebAssembly Component (`wit/since_v0.2.0`).
-    V0_2Component(ComponentAuthExtension),
-    /// `0.3.x` WebAssembly Component (`wit/since_v0.3.0`): the same
-    /// `sign-request` world on the superset host interface.
-    V0_3Component(ComponentAuthExtension),
+    /// `0.4.x` WebAssembly Component (`wit/since_v0.4.0`).
+    V0_4Component(ComponentAuthExtension),
 }
 
 impl VersionedAuthExtension {
-    /// Compile and load an `auth`-capable extension using the host contract
-    /// matching its manifest `api-version`.
+    /// Compile and load an `auth`-capable extension using `wit/since_v0.4.0`.
     pub fn from_manifest_and_wasm(
         manifest: Manifest,
         wasm: &[u8],
         granted: &[Permission],
     ) -> Result<Self> {
         match manifest.api_contract() {
-            Some(ApiContract::V0_1Core) => Ok(Self::V0_1Core(
-                AuthExtension::from_manifest_and_wasm(manifest, wasm, granted)?,
-            )),
-            Some(ApiContract::V0_2Component) => Ok(Self::V0_2Component(
-                ComponentAuthExtension::from_manifest_and_component(manifest, wasm, granted)?,
-            )),
-            Some(ApiContract::V0_3Component) => Ok(Self::V0_3Component(
+            Some(ApiContract::V0_4Component) => Ok(Self::V0_4Component(
                 ComponentAuthExtension::from_manifest_and_component(manifest, wasm, granted)?,
             )),
             None => Err(ExtensionError::UnsupportedApiVersion {
@@ -1097,30 +812,25 @@ impl VersionedAuthExtension {
     /// Which contract version this loaded extension uses.
     pub fn contract(&self) -> ApiContract {
         match self {
-            Self::V0_1Core(_) => ApiContract::V0_1Core,
-            Self::V0_2Component(_) => ApiContract::V0_2Component,
-            Self::V0_3Component(_) => ApiContract::V0_3Component,
+            Self::V0_4Component(_) => ApiContract::V0_4Component,
         }
     }
 
     /// The validated manifest this extension was loaded with.
     pub fn manifest(&self) -> &Manifest {
         match self {
-            Self::V0_1Core(ext) => ext.manifest(),
-            Self::V0_2Component(ext) | Self::V0_3Component(ext) => ext.manifest(),
+            Self::V0_4Component(ext) => ext.manifest(),
         }
     }
 
-    /// Point the v0.3 storage host functions at `root` (no-op for
-    /// the legacy core host, which has no storage surface).
+    /// Point the storage host functions at `root`.
     pub fn set_storage_root(&mut self, root: Option<PathBuf>) {
         match self {
-            Self::V0_1Core(_) => {}
-            Self::V0_2Component(ext) | Self::V0_3Component(ext) => ext.storage_root = root,
+            Self::V0_4Component(ext) => ext.storage_root = root,
         }
     }
 
-    /// Execute `sign_request` through the matching host runtime.
+    /// Execute `sign_request` through the v0.4 Component Model host runtime.
     pub fn sign_request(
         &self,
         request: &SignRequest,
@@ -1128,17 +838,13 @@ impl VersionedAuthExtension {
         secret_values: &[&str],
     ) -> Result<SignResponse> {
         match self {
-            Self::V0_1Core(ext) => ext.sign_request(request, variables, secret_values),
-            Self::V0_2Component(ext) | Self::V0_3Component(ext) => {
-                ext.sign_request(request, variables, secret_values)
-            }
+            Self::V0_4Component(ext) => ext.sign_request(request, variables, secret_values),
         }
     }
 }
 
 /// Load and compile an installed `auth`-capable extension from
-/// `extensions_dir/<id>/`, dispatching automatically to the `0.1.x` core-WASM
-/// host or the `0.2.x`/`0.3.x` Component Model host based on `manifest.api-version`.
+/// `extensions_dir/<id>/`, enforcing the canonical `0.4.x` Component Model contract.
 /// Refuses symlinks at the folder, manifest, or any component of `entry`, and
 /// caches compiled artifacts by `(dir, manifest mtime, wasm mtime, granted)`.
 #[allow(clippy::items_after_statements)] // cache types sit with the cache they describe
@@ -1277,7 +983,7 @@ fn redact_response(response: &HttpResponse, secret_values: &[&str]) -> HttpRespo
     }
 }
 
-/// A compiled WebAssembly Component Model `transform` extension (`0.2.x`/`0.3.x`).
+/// A compiled WebAssembly Component Model `transform` extension (`0.4.x`).
 pub struct ComponentTransformExtension {
     engine: Engine,
     component: Component,
@@ -1468,7 +1174,7 @@ impl ComponentTransformExtension {
     }
 }
 
-/// A compiled WebAssembly Component Model `importer` extension (`0.2.x`/`0.3.x`).
+/// A compiled WebAssembly Component Model `importer` extension (`0.4.x`).
 pub struct ComponentImporterExtension {
     engine: Engine,
     component: Component,
@@ -1527,7 +1233,7 @@ impl ComponentImporterExtension {
     }
 }
 
-/// A compiled WebAssembly Component Model `exporter` extension (`0.2.x`/`0.3.x`).
+/// A compiled WebAssembly Component Model `exporter` extension (`0.4.x`).
 pub struct ComponentExporterExtension {
     engine: Engine,
     component: Component,
@@ -1784,7 +1490,7 @@ pub struct UiEvent {
     pub payload: Option<String>,
 }
 
-/// A compiled WebAssembly Component Model `integration` extension (`0.2.x`/`0.3.x`).
+/// A compiled WebAssembly Component Model `integration` extension (`0.4.x`).
 pub struct ComponentIntegrationExtension {
     engine: Engine,
     component: Component,
@@ -1867,7 +1573,7 @@ macro_rules! convert_tree {
     }};
 }
 
-/// A compiled WebAssembly Component Model `ui` extension (`0.2.x`/`0.3.x`).
+/// A compiled WebAssembly Component Model `ui` extension (`0.4.x`).
 pub struct ComponentUiExtension {
     engine: Engine,
     component: Component,
@@ -1963,7 +1669,7 @@ pub struct ProtocolRequest {
     pub credential_names: Vec<String>,
 }
 
-/// A compiled WebAssembly Component Model `protocol` extension (`0.2.x`/`0.3.x`).
+/// A compiled WebAssembly Component Model `protocol` extension (`0.4.x`).
 pub struct ComponentProtocolExtension {
     engine: Engine,
     component: Component,
@@ -2050,7 +1756,7 @@ impl ComponentProtocolExtension {
     }
 }
 
-/// A compiled WebAssembly Component Model `component` extension (`0.2.x`/`0.3.x`).
+/// A compiled WebAssembly Component Model `component` extension (`0.4.x`).
 pub struct ComponentCustomExtension {
     engine: Engine,
     component: Component,
@@ -2129,7 +1835,7 @@ impl ComponentCustomExtension {
 
 /// Isolated per-extension storage root for a component loaded
 /// from `extensions_dir`: the sibling `extension-storage` folder
-/// (the same layout the application uses for the v0.3
+/// (the same layout the application uses for the v0.4
 /// `run-action` world), so a guest's storage is the same store
 /// whichever surface it is reached through.
 pub(crate) fn storage_root_for(extensions_dir: &Path) -> Option<PathBuf> {
@@ -2138,7 +1844,7 @@ pub(crate) fn storage_root_for(extensions_dir: &Path) -> Option<PathBuf> {
         .map(|parent| parent.join("extension-storage"))
 }
 
-/// Load a validated `0.2.x`/`0.3.x` `protocol` component from disk.
+/// Load a validated `0.4.x` `protocol` component from disk.
 pub fn load_protocol_from_dir(
     extensions_dir: &Path,
     id: &str,
@@ -2151,7 +1857,7 @@ pub fn load_protocol_from_dir(
     Ok(Arc::new(extension))
 }
 
-/// Load a validated `0.2.x`/`0.3.x` `component` extension from disk.
+/// Load a validated `0.4.x` `component` extension from disk.
 pub fn load_component_from_dir(
     extensions_dir: &Path,
     id: &str,
@@ -2164,7 +1870,7 @@ pub fn load_component_from_dir(
     Ok(Arc::new(extension))
 }
 
-/// Load a validated `0.2.x`/`0.3.x` `integration` component from disk.
+/// Load a validated `0.4.x` `integration` component from disk.
 pub fn load_integration_from_dir(
     extensions_dir: &Path,
     id: &str,
@@ -2177,7 +1883,7 @@ pub fn load_integration_from_dir(
     Ok(Arc::new(extension))
 }
 
-/// Load a validated `0.2.x`/`0.3.x` `ui` component from disk.
+/// Load a validated `0.4.x` `ui` component from disk.
 pub fn load_ui_from_dir(
     extensions_dir: &Path,
     id: &str,
@@ -2190,7 +1896,7 @@ pub fn load_ui_from_dir(
     Ok(Arc::new(extension))
 }
 
-/// Load a validated `0.2.x`/`0.3.x` `transform` component from disk.
+/// Load a validated `0.4.x` `transform` component from disk.
 pub fn load_transform_from_dir(
     extensions_dir: &Path,
     id: &str,
@@ -2203,7 +1909,7 @@ pub fn load_transform_from_dir(
     Ok(Arc::new(extension))
 }
 
-/// Load a validated `0.2.x`/`0.3.x` `importer` component from disk.
+/// Load a validated `0.4.x` `importer` component from disk.
 pub fn load_importer_from_dir(
     extensions_dir: &Path,
     id: &str,
@@ -2216,7 +1922,7 @@ pub fn load_importer_from_dir(
     Ok(Arc::new(extension))
 }
 
-/// Load a validated `0.2.x`/`0.3.x` `exporter` component from disk.
+/// Load a validated `0.4.x` `exporter` component from disk.
 pub fn load_exporter_from_dir(
     extensions_dir: &Path,
     id: &str,
@@ -2229,7 +1935,7 @@ pub fn load_exporter_from_dir(
     Ok(Arc::new(extension))
 }
 
-/// Load a validated `0.2.x`/`0.3.x` `dynamic-variable` component from disk.
+/// Load a validated `0.4.x` `dynamic-variable` component from disk.
 pub fn load_dynamic_var_from_dir(
     extensions_dir: &Path,
     id: &str,
@@ -2243,7 +1949,7 @@ pub fn load_dynamic_var_from_dir(
     Ok(Arc::new(extension))
 }
 
-/// Load a validated `0.2.x`/`0.3.x` `codegen` component from disk.
+/// Load a validated `0.4.x` `codegen` component from disk.
 pub fn load_codegen_from_dir(
     extensions_dir: &Path,
     id: &str,
@@ -2274,8 +1980,8 @@ fn read_capability_wasm(
 /// Read an installed extension's manifest and entry WASM from
 /// `extensions_dir/<id>/`, refusing symlinks at the folder,
 /// manifest, or any component of `entry`. Shared by the kind
-/// loaders above and the v0.3 `run-action` loader
-/// (`crate::v03_host::load_v03_from_dir`).
+/// loaders above and the v0.4 `run-action` loader
+/// (`crate::v04_host::load_v04_from_dir`).
 pub(crate) fn read_extension_wasm(extensions_dir: &Path, id: &str) -> Result<(Manifest, Vec<u8>)> {
     use std::io::Read as _;
 
@@ -2350,7 +2056,7 @@ mod tests {
 id = "dev.contoh.comp-auth"
 name = "Comp Auth"
 version = "0.1.0"
-api-version = "0.2.0"
+api-version = "0.4.0"
 kind = "auth"
 description = "Component auth test."
 author = "Nyawit Dev"
@@ -2359,18 +2065,29 @@ permissions = ["auth.sign", "variables.read"]
 entry = "auth.wasm"
 "#,
         )
-        .expect("v0.2.0 manifest is valid");
-        assert_eq!(manifest.api_contract(), Some(ApiContract::V0_2Component));
+        .expect("v0.4.0 manifest is valid");
+        assert_eq!(manifest.api_contract(), Some(ApiContract::V0_4Component));
 
-        // Core module rejected by the 0.2.x Component Model host.
+        // Core module rejected by the 0.4.x Component Model host.
         assert!(matches!(
             VersionedAuthExtension::from_manifest_and_wasm(
                 manifest.clone(),
-                crate::builtin::example_auth_wasm(),
+                &CORE_MODULE_MAGIC,
                 &[Permission::AuthSign, Permission::VariablesRead],
             ),
             Err(ExtensionError::InvalidModule(_))
         ));
+
+        // Embedded example-auth binary is now a valid v0.4.0 Component Model guest.
+        assert!(is_wasm_component(crate::builtin::example_auth_wasm()));
+        assert!(
+            VersionedAuthExtension::from_manifest_and_wasm(
+                crate::builtin::example_auth_manifest(),
+                crate::builtin::example_auth_wasm(),
+                &[Permission::AuthSign, Permission::VariablesRead],
+            )
+            .is_ok()
+        );
 
         // Missing grant rejected before compiling.
         assert!(matches!(
@@ -2390,7 +2107,7 @@ entry = "auth.wasm"
 id = "dev.contoh.bundle"
 name = "Bundle"
 version = "1.0.0"
-api-version = "0.2.0"
+api-version = "0.4.0"
 kind = "theme"
 capabilities = ["icons", "snippets", "auth"]
 description = "Zed-style multi-capability extension."
@@ -2415,16 +2132,23 @@ snippets = "snippets/api.json"
     }
 
     #[test]
-    fn dispatcher_loads_v0_1_core_example_auth() {
-        let manifest = crate::builtin::example_auth_manifest();
-        assert_eq!(manifest.api_contract(), Some(ApiContract::V0_1Core));
-        let ext = VersionedAuthExtension::from_manifest_and_wasm(
-            manifest,
-            crate::builtin::example_auth_wasm(),
-            &[Permission::AuthSign, Permission::VariablesRead],
-        )
-        .expect("v0.1 core loads through dispatcher");
-        assert_eq!(ext.contract(), ApiContract::V0_1Core);
+    fn dispatcher_rejects_legacy_v0_1_core_example_auth() {
+        let legacy = r#"
+id = "nyawit.example-auth"
+name = "Example Auth"
+version = "0.1.0"
+api-version = "0.1.0"
+kind = "auth"
+description = "Legacy core auth."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["auth.sign", "variables.read"]
+entry = "example_auth.wasm"
+"#;
+        assert!(matches!(
+            Manifest::from_toml(legacy),
+            Err(ExtensionError::UnsupportedApiVersion { .. })
+        ));
     }
 
     #[test]
@@ -2518,7 +2242,7 @@ snippets = "snippets/api.json"
 id = "dev.contoh.styles"
 name = "Styles"
 version = "0.1.0"
-api-version = "0.2.0"
+api-version = "0.4.0"
 kind = "component"
 description = "Component style overrides."
 author = "Nyawit Dev"

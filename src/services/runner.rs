@@ -1613,15 +1613,32 @@ mod tests {
         .expect("wasm");
 
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        listener.set_nonblocking(true).expect("nonblocking");
         let addr = listener.local_addr().expect("addr");
         let (tx, rx) = std::sync::mpsc::channel();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_srv = std::sync::Arc::clone(&stop);
         let server = std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut buf = [0u8; 4096];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                tx.send(String::from_utf8_lossy(&buf[..n]).into_owned())
-                    .ok();
-                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while !stop_srv.load(std::sync::atomic::Ordering::Relaxed)
+                && std::time::Instant::now() < deadline
+            {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let mut buf = [0u8; 4096];
+                        let n = stream.read(&mut buf).unwrap_or(0);
+                        tx.send(String::from_utf8_lossy(&buf[..n]).into_owned())
+                            .ok();
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
             }
         });
 
@@ -1647,6 +1664,8 @@ mod tests {
             )],
         };
 
+        // Under the canonical v0.4.0 Component Model host, the upgraded
+        // `example_auth.wasm` signs requests cleanly with `X-Nyawit-Signature`.
         let run = run_collection(
             ReqwestTransport::new(reqwest::Client::new()),
             vec![imported.clone()],
@@ -1660,9 +1679,13 @@ mod tests {
             Some(auth.clone()),
         )
         .await;
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
         server.join().expect("server thread");
         assert!(run.outcomes[0].passed, "{:?}", run.outcomes);
-        let raw = rx.recv().expect("received request").to_ascii_lowercase();
+        let raw = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("received signed request")
+            .to_ascii_lowercase();
         assert!(
             raw.contains("x-nyawit-signature:"),
             "unsigned request: {raw}"

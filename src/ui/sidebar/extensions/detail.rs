@@ -136,19 +136,178 @@ pub fn detail_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
     .into()
 }
 
-/// Standalone workspace view rendered in the main area when a user opens a
-/// contributed `[[views]]` panel from an active `ui` extension.
-pub(crate) fn workspace_ui_view<'a>(
+/// Host-owned view for a secondary OS window hosting an extension's
+/// `ViewPlacement::Window` surface.
+pub(crate) fn os_window_view<'a>(
     state: &'a AppState,
     t: &'static Tokens,
+    window_id: iced::window::Id,
 ) -> Element<'a, Message> {
-    let Some((ext_id, view_id, title)) = &state.sidebar.extension_workspace_view else {
+    let Some(win) = state
+        .sidebar
+        .extension_windows
+        .iter()
+        .find(|w| w.window_id == window_id)
+    else {
         return Space::new().into();
     };
     let ext_label = state
         .extension_ui
+        .installed(&win.extension_id)
+        .map_or_else(|| win.extension_id.as_str(), |r| r.name.as_str());
+    let header = row![
+        column![
+            text(win.title.clone())
+                .size(TEXT_LG)
+                .font(UI_FONT_MEDIUM)
+                .color(t.text),
+            text(format!("{ext_label} · view: {}", win.view_id))
+                .size(TEXT_SM)
+                .color(t.text_muted),
+        ]
+        .spacing(2.0),
+        Space::new().width(Length::Fill),
+        btn::button(t, "Refresh", btn::Variant::Secondary, btn::Size::Compact).on_press(
+            Message::Sidebar(SidebarMsg::ExtensionUiOpen {
+                extension_id: win.extension_id.clone(),
+                view_id: win.view_id.clone(),
+            }),
+        ),
+        btn::button(t, "Close", btn::Variant::Ghost, btn::Size::Compact).on_press(Message::App(
+            crate::message::AppMsg::WindowCloseRequested(window_id),
+        )),
+    ]
+    .spacing(SPACE_MD)
+    .align_y(Alignment::Center);
+
+    let body: Element<'a, Message> = match &win.tree {
+        Some(tree) => {
+            let ext_id = win.extension_id.clone();
+            let view_id = win.view_id.clone();
+            let ext_id_in = win.extension_id.clone();
+            let view_id_in = win.view_id.clone();
+            let on_action = move |action_id: String| {
+                Message::Sidebar(SidebarMsg::ExtensionUiEvent {
+                    extension_id: ext_id.clone(),
+                    view_id: view_id.clone(),
+                    action_id,
+                })
+            };
+            let on_input = move |action_id: String, value: String| {
+                Message::Sidebar(SidebarMsg::ExtensionUiInputChanged {
+                    extension_id: ext_id_in.clone(),
+                    view_id: view_id_in.clone(),
+                    action_id,
+                    value,
+                })
+            };
+            crate::ui::sidebar::ext_ui_renderer::render_ui_tree_interactive(
+                t,
+                tree,
+                &on_action,
+                Some(crate::ui::sidebar::ext_ui_renderer::UiInputBinding {
+                    values: &state.sidebar.extension_ui_inputs,
+                    extension_id: &win.extension_id,
+                    view_id: &win.view_id,
+                    on_input: std::rc::Rc::new(on_input),
+                }),
+            )
+        }
+        None => body_text(
+            t,
+            state
+                .sidebar
+                .extension_notice
+                .as_deref()
+                .unwrap_or("Loading extension window…")
+                .to_owned(),
+        )
+        .into(),
+    };
+    container(
+        column![
+            container(header)
+                .width(Length::Fill)
+                .padding([SPACE_MD, SPACE_LG])
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(t.surface)),
+                    border: Border {
+                        color: t.border,
+                        width: HAIRLINE,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+            scroll::visible(t, container(body).width(Length::Fill).padding(SPACE_LG))
+                .height(Length::Fill),
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(t.canvas)),
+        ..Default::default()
+    })
+    .into()
+}
+
+/// Standalone workspace view rendered in the main area when one or more
+/// contributed `[[views]]` tabs are open from active `ui` extensions.
+pub(crate) fn workspace_ui_view<'a>(
+    state: &'a AppState,
+    t: &'static Tokens,
+) -> Element<'a, Message> {
+    let Some(active_tab) = state.sidebar.active_extension_workspace_tab() else {
+        return Space::new().into();
+    };
+    let ext_id = &active_tab.extension_id;
+    let view_id = &active_tab.view_id;
+    let title = &active_tab.title;
+    let active_idx = state.sidebar.active_extension_tab.unwrap_or(0);
+    let ext_label = state
+        .extension_ui
         .installed(ext_id)
         .map_or_else(|| ext_id.as_str(), |r| r.name.as_str());
+
+    let tab_strip: Element<'a, Message> = if state.sidebar.extension_workspace_tabs.len() > 1 {
+        let mut tabs_row = row![].spacing(SPACE_XS).align_y(Alignment::Center);
+        for (idx, tab) in state.sidebar.extension_workspace_tabs.iter().enumerate() {
+            let is_active = idx == active_idx;
+            let select_msg = Message::Sidebar(SidebarMsg::ExtensionWorkspaceTabSelected {
+                extension_id: tab.extension_id.clone(),
+                view_id: tab.view_id.clone(),
+            });
+            let close_msg = Message::Sidebar(SidebarMsg::ExtensionWorkspaceTabClosed {
+                extension_id: tab.extension_id.clone(),
+                view_id: tab.view_id.clone(),
+            });
+            tabs_row = tabs_row.push(
+                row![
+                    btn::button(
+                        t,
+                        tab.title.clone(),
+                        if is_active {
+                            btn::Variant::Secondary
+                        } else {
+                            btn::Variant::Ghost
+                        },
+                        btn::Size::Compact,
+                    )
+                    .on_press(select_msg),
+                    btn::button(t, "×", btn::Variant::Ghost, btn::Size::Compact)
+                        .on_press(close_msg),
+                ]
+                .spacing(2.0)
+                .align_y(Alignment::Center),
+            );
+        }
+        tabs_row.wrap().into()
+    } else {
+        Space::new().height(0.0).into()
+    };
+
     let header = row![
         column![
             text(title.clone())
@@ -161,12 +320,6 @@ pub(crate) fn workspace_ui_view<'a>(
         ]
         .spacing(2.0),
         Space::new().width(Length::Fill),
-        // Fold the whole dock away (host chrome, not the guest's):
-        // the layout leaves a slim reopen bar/rail behind.
-        // This view is the workspace (tab) placement; docked panels
-        // carry their own collapse in the layout rail.
-        btn::button(t, "Collapse", btn::Variant::Ghost, btn::Size::Compact)
-            .on_press_maybe(None::<Message>),
         btn::button(t, "Refresh", btn::Variant::Secondary, btn::Size::Compact).on_press(
             Message::Sidebar(SidebarMsg::ExtensionUiOpen {
                 extension_id: ext_id.clone(),
@@ -179,18 +332,47 @@ pub(crate) fn workspace_ui_view<'a>(
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);
 
-    let content: Element<'a, Message> = match &state.sidebar.extension_ui_panel {
+    let fallback_tree = match &state.sidebar.extension_ui_panel {
         Some((panel_ext, panel_view, tree)) if panel_ext == ext_id && panel_view == view_id => {
+            Some(tree)
+        }
+        _ => None,
+    };
+    let active_tree = active_tab.tree.as_ref().or(fallback_tree);
+    let content: Element<'a, Message> = match active_tree {
+        Some(tree) => {
+            let ext_id_ev = ext_id.clone();
+            let view_id_ev = view_id.clone();
+            let ext_id_in = ext_id.clone();
+            let view_id_in = view_id.clone();
             let on_action = move |action_id: String| {
                 Message::Sidebar(SidebarMsg::ExtensionUiEvent {
-                    extension_id: panel_ext.clone(),
-                    view_id: panel_view.clone(),
+                    extension_id: ext_id_ev.clone(),
+                    view_id: view_id_ev.clone(),
                     action_id,
                 })
             };
-            crate::ui::sidebar::ext_ui_renderer::render_ui_tree(t, tree, &on_action)
+            let on_input = move |action_id: String, value: String| {
+                Message::Sidebar(SidebarMsg::ExtensionUiInputChanged {
+                    extension_id: ext_id_in.clone(),
+                    view_id: view_id_in.clone(),
+                    action_id,
+                    value,
+                })
+            };
+            crate::ui::sidebar::ext_ui_renderer::render_ui_tree_interactive(
+                t,
+                tree,
+                &on_action,
+                Some(crate::ui::sidebar::ext_ui_renderer::UiInputBinding {
+                    values: &state.sidebar.extension_ui_inputs,
+                    extension_id: ext_id,
+                    view_id,
+                    on_input: std::rc::Rc::new(on_input),
+                }),
+            )
         }
-        _ => {
+        None => {
             let notice = state
                 .sidebar
                 .extension_notice
@@ -202,7 +384,7 @@ pub(crate) fn workspace_ui_view<'a>(
 
     scroll::visible(
         t,
-        column![header, hairline(t), content]
+        column![tab_strip, header, hairline(t), content]
             .spacing(SPACE_XL)
             .padding(SPACE_2XL)
             .width(Length::Fill),
@@ -254,6 +436,8 @@ fn docked_panel<'a>(
         Some(tree) => {
             let ext_id = panel.extension_id.clone();
             let view_id = panel.view_id.clone();
+            let ext_id_in = panel.extension_id.clone();
+            let view_id_in = panel.view_id.clone();
             let on_action = move |action_id: String| {
                 Message::Sidebar(SidebarMsg::ExtensionUiEvent {
                     extension_id: ext_id.clone(),
@@ -261,7 +445,25 @@ fn docked_panel<'a>(
                     action_id,
                 })
             };
-            crate::ui::sidebar::ext_ui_renderer::render_ui_tree(t, tree, &on_action)
+            let on_input = move |action_id: String, value: String| {
+                Message::Sidebar(SidebarMsg::ExtensionUiInputChanged {
+                    extension_id: ext_id_in.clone(),
+                    view_id: view_id_in.clone(),
+                    action_id,
+                    value,
+                })
+            };
+            crate::ui::sidebar::ext_ui_renderer::render_ui_tree_interactive(
+                t,
+                tree,
+                &on_action,
+                Some(crate::ui::sidebar::ext_ui_renderer::UiInputBinding {
+                    values: &state.sidebar.extension_ui_inputs,
+                    extension_id: &panel.extension_id,
+                    view_id: &panel.view_id,
+                    on_input: std::rc::Rc::new(on_input),
+                }),
+            )
         }
         None => body_text(t, "Loading extension view…".to_owned()).into(),
     };
@@ -419,6 +621,8 @@ fn push_ui_panel_and_logs<'a>(
     if let Some((panel_ext, view_id, tree)) = &state.sidebar.extension_ui_panel
         && panel_ext == ext_id
     {
+        let ext_id_in = panel_ext.clone();
+        let view_id_in = view_id.clone();
         let on_action = move |action_id: String| {
             Message::Sidebar(SidebarMsg::ExtensionUiEvent {
                 extension_id: panel_ext.clone(),
@@ -426,9 +630,27 @@ fn push_ui_panel_and_logs<'a>(
                 action_id,
             })
         };
-        body = body.push(crate::ui::sidebar::ext_ui_renderer::render_ui_tree(
-            t, tree, &on_action,
-        ));
+        let on_input = move |action_id: String, value: String| {
+            Message::Sidebar(SidebarMsg::ExtensionUiInputChanged {
+                extension_id: ext_id_in.clone(),
+                view_id: view_id_in.clone(),
+                action_id,
+                value,
+            })
+        };
+        body = body.push(
+            crate::ui::sidebar::ext_ui_renderer::render_ui_tree_interactive(
+                t,
+                tree,
+                &on_action,
+                Some(crate::ui::sidebar::ext_ui_renderer::UiInputBinding {
+                    values: &state.sidebar.extension_ui_inputs,
+                    extension_id: panel_ext,
+                    view_id,
+                    on_input: std::rc::Rc::new(on_input),
+                }),
+            ),
+        );
     }
     if let Some(schema) = state.sidebar.extension_settings_schema.get(ext_id)
         && !schema.is_empty()

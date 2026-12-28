@@ -51,6 +51,7 @@ pub struct Context<'a> {
     pub renaming: Option<&'a Rename>,
     pub menu: Option<&'a str>,
     pub drag: Option<Drag<'a>>,
+    pub app_state: Option<&'a crate::app::AppState>,
 }
 
 /// An active drag: the dragged row and the rows nested under it.
@@ -96,7 +97,19 @@ pub fn view(cx: &Context<'_>, index: usize, line: &Line) -> Element<'static, Mes
         return rename_row(cx, row);
     }
     let menu_open = cx.menu == Some(row.id.as_str());
-    let panel = menu_open.then(|| row_menu(cx.t, row));
+    let panel = menu_open.then(|| {
+        let location = match &row.kind {
+            RowKind::Collection { .. } => Some("collection.context"),
+            RowKind::Folder { .. } => Some("folder.context"),
+            RowKind::Request { .. } => Some("request.context"),
+            _ => None,
+        };
+        let contributed = match (cx.app_state, location) {
+            (Some(state), Some(loc)) => crate::app::update::palette::menu_contributions(state, loc),
+            _ => Vec::new(),
+        };
+        row_menu(cx.t, row, &contributed)
+    });
     let selected = cx.selected.as_deref() == Some(row.id.as_str())
         && matches!(
             row.kind,
@@ -654,6 +667,7 @@ mod tests {
             renaming: None,
             menu: None,
             drag: None,
+            app_state: None,
         };
         let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
             crate::ui::theme::UI_FONT,

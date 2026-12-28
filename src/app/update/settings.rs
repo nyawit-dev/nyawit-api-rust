@@ -37,6 +37,7 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
             // theme extension packages stay enabled so all of their variants
             // remain selectable right here in Settings -> Appearance.
             state.extension_ui.active_theme = None;
+            state.extension_ui.theme_prefers_builtin = true;
             crate::ui::theme::Palette::clear_extension_theme();
             for tab in &mut state.tabs.tabs {
                 tab.sync_editor_themes();
@@ -59,6 +60,7 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
                 .cloned()
             {
                 state.extension_ui.active_theme = Some((extension_id.clone(), path));
+                state.extension_ui.theme_prefers_builtin = false;
                 crate::ui::theme::Palette::set_extension_theme(&extension_id, &name, &payload);
                 for tab in &mut state.tabs.tabs {
                     tab.sync_editor_themes();
@@ -83,11 +85,13 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
                     .cloned()
                 {
                     state.extension_ui.active_icons = Some((extension_id.clone(), path));
+                    state.extension_ui.icons_prefers_builtin = false;
                     crate::ui::icons::set_extension_icons(&extension_id, pack);
                 }
             }
             None => {
                 state.extension_ui.active_icons = None;
+                state.extension_ui.icons_prefers_builtin = true;
                 crate::ui::icons::clear_extension_icons();
             }
         },
@@ -112,6 +116,32 @@ pub(super) fn handle(state: &mut AppState, msg: SettingsMsg) -> Task<Message> {
                 crate::ui::components::style_override::clear_component_style();
             }
         },
+        SettingsMsg::ExtensionSnippetPackToggled(extension_id) => {
+            if !state
+                .extension_ui
+                .disabled_snippet_packs
+                .remove(&extension_id)
+            {
+                state
+                    .extension_ui
+                    .disabled_snippet_packs
+                    .insert(extension_id);
+            }
+        }
+        SettingsMsg::ExtensionComponentSlotSelected { slot, extension_id } => {
+            match extension_id {
+                Some(id) => {
+                    state.extension_ui.active_component_slots.insert(slot, id);
+                }
+                None => {
+                    state.extension_ui.active_component_slots.remove(&slot);
+                }
+            }
+            crate::app::update::sidebar::refresh_component_slots(state);
+        }
+        SettingsMsg::ExtensionDefaultAuthSelected(selection) => {
+            state.extension_ui.default_auth_extension = selection;
+        }
         SettingsMsg::LayoutDirectionToggled => {
             state.horizontal_layout = !state.horizontal_layout;
             // Switching orientation only re-arranges the panes

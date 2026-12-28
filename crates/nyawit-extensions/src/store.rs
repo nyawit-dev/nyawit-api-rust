@@ -51,12 +51,9 @@ pub const OFFICIAL_REGISTRY_STORE_ID: &str = "nyawit.official-store";
 /// against.
 pub const OFFICIAL_SIGNING_KEY_ID: &str = "nyawit-dev-2026";
 
-/// TEMPORARY DEV FLAG: when `false`, unsigned entries in the official
-/// catalog are still accepted (with `verified = false` and SHA-256 checksum
-/// checks intact) while new packages await official Ed25519 signing.
-/// Any entry that *does* carry a signature is still verified strictly.
-/// Flip back to `true` before cutting a public release.
-pub const REQUIRE_OFFICIAL_SIGNATURE: bool = false;
+/// Hard-enforce Ed25519 signatures on official-store releases: unsigned,
+/// tampered, wrong-key, or revoked-key entries are rejected before download.
+pub const REQUIRE_OFFICIAL_SIGNATURE: bool = true;
 
 /// The pinned official registry Ed25519 public key (raw 32 bytes;
 /// `apps/nyawit-api/signing-key.pub` in the registry repository,
@@ -1174,7 +1171,7 @@ pub(crate) mod tests {
     pub(crate) fn release(version: &str) -> CatalogVersion {
         CatalogVersion {
             version: Version::parse(version).expect("version"),
-            api_version: "0.1.0".to_owned(),
+            api_version: "0.4.0".to_owned(),
             download_url: format!("https://example.com/ext-{version}.zip"),
             checksum_sha256: CHECKSUM.to_owned(),
             signature: Some(Signature {

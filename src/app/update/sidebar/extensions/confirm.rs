@@ -300,24 +300,20 @@ pub(super) fn confirm(state: &mut AppState) -> iced::Task<Message> {
                         // stops signing at once.
                         state.extension_enabled.insert(record.id.clone(), false);
                         state.extension_grants.remove(&record.id);
-                        // Uninstalling the active theme/icon/component pack
-                        // returns those surfaces to the built-ins.
-                        if matches!(
-                            record.kind,
-                            nyawit_extensions::ExtensionKind::Theme
-                                | nyawit_extensions::ExtensionKind::Icons
-                                | nyawit_extensions::ExtensionKind::Component
-                        ) {
-                            let _ = apply_data_extensions(state, None);
-                        }
-                        if state
+                        // Uninstalling reconciles all surfaces and closes any
+                        // panels/views/OS windows owned by this extension.
+                        let _ = reconcile(state, None);
+                        state
                             .sidebar
-                            .extension_workspace_view
-                            .as_ref()
-                            .is_some_and(|(eid, _, _)| eid == &record.id)
-                        {
-                            state.sidebar.extension_workspace_view = None;
-                        }
+                            .extension_dev_watchers
+                            .retain(|(eid, _)| eid != &record.id);
+                        state
+                            .sidebar
+                            .extension_windows
+                            .retain(|win| win.extension_id != record.id);
+                        state
+                            .sidebar
+                            .close_all_extension_workspace_tabs_for(&record.id);
                         if state
                             .sidebar
                             .extension_ui_panel
@@ -491,29 +487,21 @@ pub(super) fn confirm(state: &mut AppState) -> iced::Task<Message> {
                             ),
                             Ok(version) => {
                                 state.extension_enabled.remove(&id);
-                                let _ = refresh_health(state);
-                                if id == nyawit_extensions::EXAMPLE_AUTH_ID {
-                                    let record = state.extension_ui.installed(&id).cloned();
-                                    let healthy = !state.extension_ui.corrupt.contains_key(&id);
-                                    ext_ui::sync_example_auth_maps(
-                                        &mut state.extension_enabled,
-                                        &mut state.extension_grants,
-                                        record.as_ref(),
-                                        state.extension_ui.installed.safe_mode(),
-                                        healthy,
-                                    );
-                                }
+                                let report = reconcile(state, Some(&id));
                                 let problem = matches!(
                                     kind,
                                     nyawit_extensions::ExtensionKind::Theme
                                         | nyawit_extensions::ExtensionKind::Icons
                                 )
-                                .then(|| apply_data_extensions(state, Some(&id)))
+                                .then_some(report.data_problem)
                                 .flatten();
                                 state.sidebar.extension_tab = ExtTab::Installed;
                                 state.sidebar.extension_selected = Some(id.clone());
-                                cache_extension_metadata(state, &id);
-                                state.sidebar.extension_dev_watcher = Some((
+                                state
+                                    .sidebar
+                                    .extension_dev_watchers
+                                    .retain(|(eid, _)| eid != &id);
+                                state.sidebar.extension_dev_watchers.push((
                                     id.clone(),
                                     nyawit_extensions::DevWatcher::new(source_dir.clone()),
                                 ));
@@ -521,7 +509,7 @@ pub(super) fn confirm(state: &mut AppState) -> iced::Task<Message> {
                                     Some(problem) => {
                                         let _ =
                                             state.extension_ui.set_installed_enabled(&id, false);
-                                        let _ = apply_data_extensions(state, None);
+                                        let _ = reconcile(state, None);
                                         notice(
                                             state,
                                             format!(

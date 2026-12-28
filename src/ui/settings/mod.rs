@@ -7,6 +7,7 @@
 mod about;
 mod appearance;
 mod cookies;
+mod extensions;
 mod general;
 mod git;
 mod mcp;
@@ -39,6 +40,7 @@ const TOGGLE_SIZE: f32 = 18.0;
 pub enum Page {
     General,
     Appearance,
+    Extensions,
     Network,
     Cookies,
     Git,
@@ -48,9 +50,10 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [
+    pub const ALL: [Page; 9] = [
         Page::General,
         Page::Appearance,
+        Page::Extensions,
         Page::Network,
         Page::Cookies,
         Page::Git,
@@ -63,6 +66,7 @@ impl Page {
         match self {
             Page::General => t!("settings.page.general").to_string(),
             Page::Appearance => t!("settings.page.appearance").to_string(),
+            Page::Extensions => "Extensions".to_owned(),
             Page::Network => t!("settings.page.network").to_string(),
             Page::Cookies => t!("settings.page.cookies").to_string(),
             Page::Git => t!("settings.page.git").to_string(),
@@ -72,10 +76,18 @@ impl Page {
         }
     }
 
+    fn icon_element<'a>(self, color: iced::Color) -> Element<'a, Message> {
+        match self {
+            Page::Extensions => icons::extensions_element(ICON_MD, color),
+            other => other.icon().size(ICON_MD).color(color).into(),
+        }
+    }
+
     fn icon(self) -> Text<'static> {
         match self {
             Page::General => icons::settings(),
             Page::Appearance => icons::palette(),
+            Page::Extensions => icons::code(),
             Page::Network => icons::network(),
             Page::Cookies => icons::globe(),
             Page::Git => icons::git_branch(),
@@ -152,7 +164,7 @@ fn nav_item<'a>(t: &'static Tokens, page: Page, on: bool, icon_only: bool) -> El
     let r = &t.on_raised;
     let content = row![
         crate::ui::components::animated_icon_row(
-            container(page.icon().size(ICON_MD).color(if on {
+            container(page.icon_element(if on {
                 t.accent_text
             } else {
                 r.text_muted
@@ -220,6 +232,7 @@ fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, 
     let content = match page {
         Page::General => general::view(state, t),
         Page::Appearance => appearance::view(state, t),
+        Page::Extensions => extensions::view(state, t),
         Page::Network => network::view(state, t),
         Page::Cookies => cookies::view(state, t),
         Page::Git => git::view(state, t),

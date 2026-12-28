@@ -32,7 +32,7 @@ pub const MAX_HTTP_CALLS_PER_INVOCATION: u64 = 16;
 pub const MAX_COLLECTION_CALLS_PER_INVOCATION: u64 = 64;
 /// Wall-clock deadline for a kind-hook invocation (auth, transform, …).
 pub const KIND_HOOK_DEADLINE: Duration = Duration::from_secs(30);
-/// Wall-clock deadline for a v0.3 `run-action` invocation, which may
+/// Wall-clock deadline for a v0.4 `run-action` invocation, which may
 /// legitimately wait on allowlisted HTTP.
 pub const RUN_ACTION_DEADLINE: Duration = Duration::from_secs(60);
 /// Wall-clock deadline for a legacy v0.1 `sign-request` invocation.

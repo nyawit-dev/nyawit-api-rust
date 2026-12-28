@@ -5,10 +5,11 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use nyawit_extensions::{
-    AuthExtension, EXAMPLE_AUTH_ID, ExtensionError, ExtensionKind, MAX_MODULE_BYTES,
-    MAX_RESPONSE_HEADERS, Manifest, Permission, REDACTED, SignRequest, SignResponse, Variables,
-    example_auth_extension, example_auth_manifest, redact_body, redact_collection_json,
-    redact_sign_request, scan_extensions, scrub_secret, valid_extension_id, validate_sign_response,
+    AuthExtension, ComponentAuthExtension, EXAMPLE_AUTH_ID, ExtensionError, ExtensionKind,
+    MAX_MODULE_BYTES, MAX_RESPONSE_HEADERS, Manifest, Permission, REDACTED, SignRequest,
+    SignResponse, Variables, example_auth_extension, example_auth_manifest, redact_body,
+    redact_collection_json, redact_sign_request, scan_extensions, scrub_secret,
+    valid_extension_id, validate_sign_response,
 };
 
 const EXAMPLE_WASM: &[u8] = include_bytes!("../examples/extensions/example-auth/example_auth.wasm");
@@ -19,7 +20,7 @@ fn manifest_toml(extra: &str) -> String {
         "id = \"dev.nyawit.contoh\"\n\
          name = \"Contoh\"\n\
          version = \"1.2.3\"\n\
-         api-version = \"0.1.0\"\n\
+         api-version = \"0.4.0\"\n\
          kind = \"snippets\"\n\
          description = \"Contoh ekstensi.\"\n\
          author = \"Nyawit Dev\"\n\
@@ -126,17 +127,16 @@ fn manifest_rejects_bad_id_api_and_version() {
     assert!(valid_extension_id("dev.nyawit.example-auth"));
 
     for (api, ok) in [
-        ("0.1.0", true),
-        ("0.1.9", true),
-        ("0.2.0", true),
-        ("0.2.5", true),
-        ("0.3.0", true),
-        ("0.3.9", true),
-        ("0.4.0", false),
+        ("0.1.0", false),
+        ("0.2.0", false),
+        ("0.3.0", false),
+        ("0.4.0", true),
+        ("0.4.9", true),
+        ("0.5.0", false),
         ("0.0.1", false),
         ("1.0.0", false),
     ] {
-        let text = manifest_toml("").replace("0.1.0", api);
+        let text = manifest_toml("").replace("0.4.0", api);
         let result = Manifest::from_toml(&text);
         assert_eq!(result.is_ok(), ok, "api_version {api}");
         if !ok {
@@ -263,8 +263,9 @@ fn sign_request() -> SignRequest {
 #[test]
 fn wasm_example_signs_and_reads_non_secret_variable() {
     let manifest = Manifest::from_toml(EXAMPLE_MANIFEST).expect("example manifest");
-    let extension = AuthExtension::from_manifest_and_wasm(manifest, EXAMPLE_WASM, &example_grant())
-        .expect("load guest");
+    let extension =
+        ComponentAuthExtension::from_manifest_and_component(manifest, EXAMPLE_WASM, &example_grant())
+            .expect("load guest");
     let mut variables = Variables::new();
     variables.insert("key_id", "kunci-123");
     variables.mark_secret("token");
@@ -306,8 +307,9 @@ fn secret_and_unpermitted_variables_stay_hidden() {
     // The guest asks for "key_id"; make that variable secret and it must
     // come back empty even though variables.read is declared.
     let manifest = Manifest::from_toml(EXAMPLE_MANIFEST).expect("example manifest");
-    let extension = AuthExtension::from_manifest_and_wasm(manifest, EXAMPLE_WASM, &example_grant())
-        .expect("load guest");
+    let extension =
+        ComponentAuthExtension::from_manifest_and_component(manifest, EXAMPLE_WASM, &example_grant())
+            .expect("load guest");
     let mut variables = Variables::new();
     variables.mark_secret("key_id");
     assert_eq!(variables.get_non_secret("key_id"), None);
@@ -320,8 +322,9 @@ fn secret_and_unpermitted_variables_stay_hidden() {
     // Without variables.read the same non-secret variable is hidden too.
     let manifest = Manifest::from_toml(&EXAMPLE_MANIFEST.replace(", \"variables.read\"", ""))
         .expect("manifest without variables.read");
-    let extension = AuthExtension::from_manifest_and_wasm(manifest, EXAMPLE_WASM, &example_grant())
-        .expect("load guest");
+    let extension =
+        ComponentAuthExtension::from_manifest_and_component(manifest, EXAMPLE_WASM, &example_grant())
+            .expect("load guest");
     let mut variables = Variables::new();
     variables.insert("key_id", "kunci-123");
     let response = extension
@@ -344,14 +347,18 @@ fn auth_sign_permission_is_required_to_load() {
     // covering every declared permission the module does not load.
     let manifest = example_auth_manifest();
     assert!(matches!(
-        AuthExtension::from_manifest_and_wasm(manifest.clone(), EXAMPLE_WASM, &[]),
+        ComponentAuthExtension::from_manifest_and_component(manifest.clone(), EXAMPLE_WASM, &[]),
         Err(ExtensionError::MissingGrant {
             permission: Permission::AuthSign,
             ..
         })
     ));
     assert!(matches!(
-        AuthExtension::from_manifest_and_wasm(manifest, EXAMPLE_WASM, &[Permission::AuthSign]),
+        ComponentAuthExtension::from_manifest_and_component(
+            manifest,
+            EXAMPLE_WASM,
+            &[Permission::AuthSign]
+        ),
         Err(ExtensionError::MissingGrant {
             permission: Permission::VariablesRead,
             ..
@@ -432,13 +439,13 @@ fn wat_guest_can_answer_through_the_abi() {
 fn manifest_follows_the_standard_fields() {
     // api-version is the standard spelling; api_version is an alias.
     let manifest = Manifest::from_toml(&manifest_toml("")).expect("api-version manifest");
-    assert_eq!(manifest.api_version, "0.1.0");
+    assert_eq!(manifest.api_version, "0.4.0");
     let alias = manifest_toml("").replace("api-version", "api_version");
     assert_eq!(
         Manifest::from_toml(&alias)
             .expect("api_version alias")
             .api_version,
-        "0.1.0"
+        "0.4.0"
     );
     // Serialisation writes the standard spelling only.
     let json = serde_json::to_string(&manifest).expect("serialise");
@@ -581,7 +588,7 @@ fn only_auth_manifests_load_and_modules_are_bounded() {
         Manifest::from_toml(&manifest_toml("").replace("kind = \"snippets\"", "kind = \"theme\""))
             .expect("theme manifest");
     assert!(matches!(
-        AuthExtension::from_manifest_and_wasm(theme, EXAMPLE_WASM, &Permission::ALL),
+        ComponentAuthExtension::from_manifest_and_component(theme, EXAMPLE_WASM, &Permission::ALL),
         Err(ExtensionError::WrongKind {
             kind: ExtensionKind::Theme,
             ..
@@ -639,7 +646,12 @@ fn sign_request_is_redacted_before_the_guest_sees_it() {
 fn echoed_redacted_headers_never_overwrite_the_credential() {
     // The example guest echoes existing headers; with an Authorization
     // header present it echoes the placeholder, and the host drops it.
-    let extension = load_guest(EXAMPLE_WASM).expect("load guest");
+    let extension = ComponentAuthExtension::from_manifest_and_component(
+        example_auth_manifest(),
+        EXAMPLE_WASM,
+        &example_grant(),
+    )
+    .expect("load guest");
     let mut request = sign_request();
     request
         .headers

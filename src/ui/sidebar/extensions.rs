@@ -3155,7 +3155,7 @@ fn list_row<'a>(
 mod detail;
 pub use detail::detail_view;
 use detail::{chip, hint};
-pub(crate) use detail::{docked_panels, workspace_ui_view};
+pub(crate) use detail::{docked_panels, os_window_view, workspace_ui_view};
 #[cfg(test)]
 #[path = "extensions_tests.rs"]
 mod tests;

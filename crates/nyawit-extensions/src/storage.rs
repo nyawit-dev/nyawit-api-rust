@@ -1,4 +1,4 @@
-//! Isolated per-extension key-value storage (`v0.3` host API foundation).
+//! Isolated per-extension key-value storage (`v0.4` host API foundation).
 //!
 //! Each extension gets its own JSON file under `<root>/<extension-id>.json`,
 //! with strict key/value size limits, maximum total key count, path traversal

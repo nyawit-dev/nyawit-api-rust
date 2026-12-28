@@ -297,7 +297,7 @@ mod tests {
     fn manifest(kind: &str, version: &str, permissions: &str, entry: Option<&str>) -> String {
         let entry = entry.map_or_else(String::new, |entry| format!("entry = \"{entry}\"\n"));
         format!(
-            "id = \"dev.contoh.paket\"\nname = \"Paket\"\nversion = \"{version}\"\napi-version = \"0.1.0\"\nkind = \"{kind}\"\ndescription = \"Paket contoh.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [{permissions}]\n{entry}"
+            "id = \"dev.contoh.paket\"\nname = \"Paket\"\nversion = \"{version}\"\napi-version = \"0.4.0\"\nkind = \"{kind}\"\ndescription = \"Paket contoh.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [{permissions}]\n{entry}"
         )
     }
 
@@ -429,7 +429,7 @@ mod tests {
         let dir = temp_dir("capability");
         write_ext(
             &dir,
-            "id = \"dev.contoh.paket\"\nname = \"Paket\"\nversion = \"1.0.0\"\napi-version = \"0.2.0\"\nkind = \"theme\"\ndescription = \"Paket contoh.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\ncapabilities = [\"transform\"]\nentry = \"guest.wasm\"\n",
+            "id = \"dev.contoh.paket\"\nname = \"Paket\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Paket contoh.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\ncapabilities = [\"transform\"]\nentry = \"guest.wasm\"\n",
             &[
                 (
                     "theme.json",

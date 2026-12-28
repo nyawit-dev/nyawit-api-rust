@@ -128,6 +128,7 @@ fn blocks<'a>(state: &'a AppState, t: &'static Tokens, viewport: f32) -> Element
             .drag
             .as_ref()
             .and_then(|d| Drag::find(d, lines)),
+        app_state: Some(state),
     };
     // A row being renamed, showing its menu or pressed keeps its widgets
     // even scrolled away: they hold the focused field and the gesture.

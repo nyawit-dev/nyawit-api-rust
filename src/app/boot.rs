@@ -183,7 +183,7 @@ pub(crate) fn take_boot_result() -> Option<LoadedWorkspace> {
 
 /// The tasks that start once the real state is in: update check, git
 /// branch and identity, and the window frame the session asked for.
-pub(crate) fn boot_tasks(state: &AppState) -> Task<Message> {
+pub(crate) fn boot_tasks(state: &mut AppState) -> Task<Message> {
     #[cfg(feature = "self-update")]
     let update_task = Task::perform(
         crate::services::update::check(env!("CARGO_PKG_VERSION")),
@@ -222,7 +222,19 @@ pub(crate) fn boot_tasks(state: &AppState) -> Task<Message> {
         Task::none()
     };
     #[cfg(not(test))]
-    nyawit_extensions::CrashGuard::new(&state.data_dir).mark_healthy();
+    {
+        let guard = nyawit_extensions::CrashGuard::new(&state.data_dir);
+        if guard.begin_launch() && !state.extension_ui.installed.safe_mode() {
+            state.extension_ui.installed.enter_safe_mode();
+            let _ = crate::app::update::reconcile(state, None);
+            state.status_message = Some(
+                "Safe mode auto-enabled after repeated unclean startups. Review Extensions before turning it off."
+                    .to_owned(),
+            );
+        } else {
+            guard.mark_healthy();
+        }
+    }
     Task::batch([
         git_refresh,
         update_check,

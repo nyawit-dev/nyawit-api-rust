@@ -450,6 +450,17 @@ pub(super) fn handle(state: &mut AppState, msg: AppMsg) -> Task<Message> {
             }
         }
         AppMsg::WindowCloseRequested(id) => {
+            // Secondary OS windows hosting extension views close on their own
+            // without prompting or quitting the main application.
+            if let Some(pos) = state
+                .sidebar
+                .extension_windows
+                .iter()
+                .position(|w| w.window_id == id)
+            {
+                state.sidebar.extension_windows.remove(pos);
+                return iced::window::close(id);
+            }
             // Quit is not a save: tabs with unsaved edits ask first, as in
             // Bruno — one tab gets the close prompt, several get the quit
             // prompt (Save all / Discard all), so quitting never needs

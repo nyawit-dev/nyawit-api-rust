@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
-//! Domain-allowlisted outbound HTTP policy (`v0.3` host API foundation).
+//! Domain-allowlisted outbound HTTP policy (`v0.4` host API foundation).
 //!
 //! Extensions with the `network` permission never receive unrestricted
 //! sockets. Every host-mediated request must target HTTPS, omit embedded

@@ -633,6 +633,88 @@ pub struct OpenExtensionPanel {
     pub tree: Option<nyawit_extensions::UiTree>,
 }
 
+/// A contributed extension view opened as a tab in the main workspace area
+/// (`ViewPlacement::Tab`). Multiple tabs may stay open simultaneously.
+#[derive(Debug, Clone)]
+pub struct OpenExtensionTab {
+    pub extension_id: String,
+    pub view_id: String,
+    pub title: String,
+    pub tree: Option<nyawit_extensions::UiTree>,
+}
+
+/// A contributed extension view hosted in its own real OS window
+/// (`ViewPlacement::Window`, gated by `Permission::UiWindow`).
+#[derive(Debug, Clone)]
+pub struct OpenExtensionWindow {
+    pub window_id: iced::window::Id,
+    pub extension_id: String,
+    pub view_id: String,
+    pub title: String,
+    pub tree: Option<nyawit_extensions::UiTree>,
+}
+
+impl SidebarState {
+    pub fn active_extension_workspace_tab(&self) -> Option<&OpenExtensionTab> {
+        let idx = self.active_extension_tab?;
+        self.extension_workspace_tabs.get(idx)
+    }
+
+    pub fn open_extension_workspace_tab(
+        &mut self,
+        extension_id: String,
+        view_id: String,
+        title: String,
+    ) {
+        if let Some(pos) = self
+            .extension_workspace_tabs
+            .iter()
+            .position(|tab| tab.extension_id == extension_id && tab.view_id == view_id)
+        {
+            self.extension_workspace_tabs[pos].title = title;
+            self.active_extension_tab = Some(pos);
+        } else {
+            self.extension_workspace_tabs.push(OpenExtensionTab {
+                extension_id,
+                view_id,
+                title,
+                tree: None,
+            });
+            self.active_extension_tab = Some(self.extension_workspace_tabs.len() - 1);
+        }
+    }
+
+    pub fn close_extension_workspace_tab(&mut self, extension_id: &str, view_id: &str) {
+        if let Some(pos) = self
+            .extension_workspace_tabs
+            .iter()
+            .position(|tab| tab.extension_id == extension_id && tab.view_id == view_id)
+        {
+            self.extension_workspace_tabs.remove(pos);
+            self.active_extension_tab = if self.extension_workspace_tabs.is_empty() {
+                None
+            } else {
+                let current = self.active_extension_tab.unwrap_or(0);
+                Some(current.min(self.extension_workspace_tabs.len() - 1))
+            };
+        }
+    }
+
+    pub fn close_all_extension_workspace_tabs_for(&mut self, extension_id: &str) {
+        self.extension_workspace_tabs
+            .retain(|tab| tab.extension_id != extension_id);
+        self.active_extension_tab = if self.extension_workspace_tabs.is_empty() {
+            None
+        } else {
+            Some(
+                self.active_extension_tab
+                    .unwrap_or(0)
+                    .min(self.extension_workspace_tabs.len() - 1),
+            )
+        };
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SidebarState {
     pub panel: SidebarPanel,
@@ -695,8 +777,11 @@ pub struct SidebarState {
     /// on select so `view()` never hits the disk per frame.
     pub extension_readmes:
         std::collections::BTreeMap<String, Vec<crate::ui::sidebar::extensions::MdBlock>>,
-    /// Active dev extension folder watched for live hot-reload polling.
-    pub extension_dev_watcher: Option<(String, nyawit_extensions::DevWatcher)>,
+    /// Active dev extension folders watched for live hot-reload polling.
+    pub extension_dev_watchers: Vec<(String, nyawit_extensions::DevWatcher)>,
+    /// Live draft text for interactive extension UI `input` nodes:
+    /// `(extension_id, view_id, action_id) -> draft`.
+    pub extension_ui_inputs: std::collections::BTreeMap<(String, String, String), String>,
     /// Dev/local extension folder path draft (Installed tab).
     pub extension_local_path: String,
     /// One-line result of the last Extensions action.
@@ -704,14 +789,20 @@ pub struct SidebarState {
     /// Live declarative UI panel rendered by an active `ui` extension:
     /// `(extension_id, view_id, tree)`.
     pub extension_ui_panel: Option<(String, String, nyawit_extensions::UiTree)>,
-    /// Standalone `ui` extension view open in the main workspace area:
-    /// `(extension_id, view_id, title)`.
-    pub extension_workspace_view: Option<(String, String, String)>,
+    /// Contributed `ui` extension views opened as tabs in the main workspace area.
+    pub extension_workspace_tabs: Vec<OpenExtensionTab>,
+    /// Index of the active tab in `extension_workspace_tabs`, when non-empty.
+    pub active_extension_tab: Option<usize>,
     /// Every contributed view currently docked outside the main
     /// area (`sidebar` right dock, `panel` bottom dock, `dialog`
     /// modal), in open order. Several may be open at once; the
-    /// `tab` placement keeps using `extension_workspace_view`.
+    /// `tab` placement uses `extension_workspace_tabs`.
     pub extension_panels: Vec<OpenExtensionPanel>,
+    /// Secondary OS windows currently hosting `ViewPlacement::Window`
+    /// extension screens (managed via `iced::daemon` multi-window).
+    pub extension_windows: Vec<OpenExtensionWindow>,
+    /// The primary application window id (populated by `boot_daemon`).
+    pub main_window_id: Option<iced::window::Id>,
     /// Live declarative `component` overrides keyed by approved slot name
     /// (`sidebar.footer`, `request.banner`, `response.header`, `status.badge`).
     pub extension_component_slots:
@@ -932,12 +1023,16 @@ impl Default for SidebarState {
             extension_settings_schema: std::collections::BTreeMap::new(),
             extension_views_schema: std::collections::BTreeMap::new(),
             extension_readmes: std::collections::BTreeMap::new(),
-            extension_dev_watcher: None,
+            extension_dev_watchers: Vec::new(),
+            extension_ui_inputs: std::collections::BTreeMap::new(),
             extension_local_path: String::new(),
             extension_notice: None,
             extension_ui_panel: None,
-            extension_workspace_view: None,
+            extension_workspace_tabs: Vec::new(),
+            active_extension_tab: None,
             extension_panels: Vec::new(),
+            extension_windows: Vec::new(),
+            main_window_id: None,
             extension_component_slots: std::collections::BTreeMap::new(),
             coll_editing: None,
             coll_edit_rows: Vec::new(),

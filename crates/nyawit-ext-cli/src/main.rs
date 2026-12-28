@@ -208,7 +208,7 @@ fn scaffold_extension(
     };
     let manifest_toml = format!(
         "id = \"{id}\"\nname = \"{name}\"\nversion = \"0.1.0\"\napi-version = \"{}\"\nkind = \"{}\"\ndescription = \"{name} extension for Nyawit API.\"\nauthor = \"{author}\"\nlicense = \"{license}\"\npermissions = [{perms_toml}]\n{entry_line}",
-        nyawit_extensions::HOST_API_VERSION_V0_2,
+        nyawit_extensions::HOST_API_VERSION,
         kind.as_str(),
     );
     // Validate the generated manifest immediately.

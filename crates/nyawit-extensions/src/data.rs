@@ -664,7 +664,7 @@ mod tests {
         std::fs::create_dir_all(&ext).expect("mkdir");
         std::fs::write(
             ext.join("extension.toml"),
-            "id = \"dev.nyawit.theme-hutan\"\nname = \"Hutan\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+            "id = \"dev.nyawit.theme-hutan\"\nname = \"Hutan\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
         )
         .expect("manifest");
         std::fs::write(ext.join("theme.json"), HUTAN).expect("theme");
@@ -729,7 +729,7 @@ mod tests {
         std::fs::create_dir_all(&ext).expect("mkdir");
         std::fs::write(
             ext.join("extension.toml"),
-            "id = \"dev.contoh.family\"\nname = \"Family\"\nversion = \"1.0.0\"\napi-version = \"0.3.0\"\nkind = \"theme\"\ncapabilities = [\"icons\", \"component\"]\ndescription = \"Multi family.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [\"ui.component\"]\n",
+            "id = \"dev.contoh.family\"\nname = \"Family\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ncapabilities = [\"icons\", \"component\"]\ndescription = \"Multi family.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [\"ui.component\"]\n",
         )
         .expect("manifest");
         std::fs::write(ext.join("theme.json"), theme_bundle).expect("themes");

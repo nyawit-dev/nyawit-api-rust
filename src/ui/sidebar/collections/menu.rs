@@ -21,8 +21,13 @@ const ROW_MENU_WIDTH: f32 = 240.0;
 const NEW_MENU_WIDTH: f32 = 320.0;
 
 /// The actions of one tree row, shown under its "…" button, in
-/// Bruno 4.4.0's own order per row kind.
-pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
+/// Bruno 4.4.0's own order per row kind, followed by any contributed
+/// extension `[[menus]]` entries matching that row's location.
+pub fn row_menu(
+    t: &'static Tokens,
+    row: &Row,
+    contributed: &[crate::app::update::palette::MenuContribution],
+) -> Element<'static, Message> {
     let side = Message::Sidebar;
     let id = row.id.clone();
     let mut entries: Vec<Entry<'static, Message>> = Vec::new();
@@ -322,6 +327,22 @@ pub fn row_menu(t: &'static Tokens, row: &Row) -> Element<'static, Message> {
             );
         }
         RowKind::Empty { .. } => {}
+    }
+    if !contributed.is_empty() {
+        entries.push(Entry::Separator);
+        for item in contributed {
+            entries.push(
+                Item::new(
+                    item.title.clone(),
+                    side(SidebarMsg::ExtensionCommandTriggered {
+                        extension_id: item.extension_id.clone(),
+                        command_id: item.command_id.clone(),
+                        title: item.title.clone(),
+                    }),
+                )
+                .into(),
+            );
+        }
     }
     menu::scrollable_panel(t, entries, ROW_MENU_WIDTH)
 }

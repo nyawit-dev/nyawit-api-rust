@@ -505,43 +505,51 @@ pub fn download_and_install(
     download_and_install_with_trust(extensions_dir, plan, None, &[], false)
 }
 
-/// Download (or restore from `.rollback/` offline cache when
-/// `prefer_offline_cache` is true) and install a release plan while enforcing
-/// official Ed25519 signing, optional user-pinned custom store Ed25519 keys,
-/// and catalog key revocation lists before extraction.
-pub fn download_and_install_with_trust(
-    extensions_dir: &Path,
+/// Verify all pre-download trust constraints for `plan`: valid SHA-256
+/// checksum format, revocation list, official pinned Ed25519 signature, and
+/// optional user-pinned custom store Ed25519 signature.
+pub fn verify_plan_trust(
     plan: &crate::installed::InstallPlan,
     pinned_custom_key: Option<&str>,
     revoked_keys: &[String],
-    prefer_offline_cache: bool,
-) -> Result<Manifest> {
+) -> Result<()> {
+    if !crate::store::valid_checksum_sha256(&plan.checksum_sha256) {
+        crate::audit::record_audit(&plan.id, "trust.checksum.rejected", "malformed sha256");
+        return Err(ExtensionError::InvalidCatalog(format!(
+            "{}: missing or malformed SHA-256 checksum",
+            plan.id
+        )));
+    }
     if let Some(sig) = plan.signature.as_ref()
         && revoked_keys.iter().any(|k| k == &sig.key_id)
     {
+        crate::audit::record_audit(&plan.id, "trust.key.revoked", &sig.key_id);
         return Err(ExtensionError::SignatureInvalid {
             id: plan.id.clone(),
             reason: format!("signing key {:?} has been revoked", sig.key_id),
         });
     }
     if plan.source.is_official_store() {
-        if crate::store::REQUIRE_OFFICIAL_SIGNATURE || plan.signature.is_some() {
-            crate::store::verify_official_signature(
+        if (crate::store::REQUIRE_OFFICIAL_SIGNATURE || plan.signature.is_some())
+            && let Err(err) = crate::store::verify_official_signature(
                 &plan.id,
                 &plan.version,
                 &plan.checksum_sha256,
                 &plan.target_apps,
                 plan.signature.as_ref(),
-            )?;
+            )
+        {
+            crate::audit::record_audit(&plan.id, "trust.signature.rejected", "official");
+            return Err(err);
         }
     } else if let Some(pinned_key) = pinned_custom_key.map(str::trim).filter(|k| !k.is_empty()) {
-        let sig = plan
-            .signature
-            .as_ref()
-            .ok_or_else(|| ExtensionError::SignatureInvalid {
+        let sig = plan.signature.as_ref().ok_or_else(|| {
+            crate::audit::record_audit(&plan.id, "trust.signature.missing", "pinned custom store");
+            ExtensionError::SignatureInvalid {
                 id: plan.id.clone(),
                 reason: "custom store has a pinned Ed25519 key, but release is unsigned".to_owned(),
-            })?;
+            }
+        })?;
         let store_id = plan.source.store_id().unwrap_or_default();
         let payload = crate::store::signed_payload(
             store_id,
@@ -550,14 +558,33 @@ pub fn download_and_install_with_trust(
             &plan.checksum_sha256,
             &plan.target_apps,
         );
-        crate::trust::verify_pinned_custom_store_signature(
+        if let Err(err) = crate::trust::verify_pinned_custom_store_signature(
             &plan.id,
             payload.as_bytes(),
             sig,
             pinned_key,
             revoked_keys,
-        )?;
+        ) {
+            crate::audit::record_audit(&plan.id, "trust.signature.rejected", store_id);
+            return Err(err);
+        }
     }
+    Ok(())
+}
+
+/// Download (or restore from `.rollback/` offline cache when
+/// `prefer_offline_cache` is true) and install a release plan while enforcing
+/// official Ed25519 signing, optional user-pinned custom store Ed25519 keys,
+/// SHA-256 integrity, and catalog key revocation lists before extraction.
+/// Verified archives are saved into `.rollback/` for offline rollback.
+pub fn download_and_install_with_trust(
+    extensions_dir: &Path,
+    plan: &crate::installed::InstallPlan,
+    pinned_custom_key: Option<&str>,
+    revoked_keys: &[String],
+    prefer_offline_cache: bool,
+) -> Result<Manifest> {
+    verify_plan_trust(plan, pinned_custom_key, revoked_keys)?;
     let bytes = if prefer_offline_cache {
         match crate::dx::load_rollback_archive(extensions_dir, &plan.id, &plan.version.to_string())
         {
@@ -575,7 +602,7 @@ pub fn download_and_install_with_trust(
     } else {
         fetch(&plan.download_url)?
     };
-    install_package_bytes_expected(
+    let manifest = install_package_bytes_expected(
         extensions_dir,
         &ExpectedPackage {
             id: plan.id.clone(),
@@ -592,7 +619,15 @@ pub fn download_and_install_with_trust(
         },
         &plan.checksum_sha256,
         &bytes,
-    )
+    )?;
+    // Cache the verified archive so later rollbacks work offline.
+    let _ = crate::dx::save_rollback_archive(
+        extensions_dir,
+        &plan.id,
+        &plan.version.to_string(),
+        &bytes,
+    );
+    Ok(manifest)
 }
 
 /// Whether any default extension is not yet installed on disk
@@ -1428,7 +1463,7 @@ mod tests {
     #[test]
     fn registry_catalog_parses_into_core_catalog() {
         let json = format!(
-            r#"{{"extensions":[{{"id":"dev.nyawit.theme-hutan","name":"Hutan","kind":"theme","target-apps":["nyawit-api"],"description":"Tema.","publisher":{{"name":"Nyawit Dev","verified":true}},"license":"GPL-3.0-or-later","installs":0,"versions":[{{"version":"0.1.0","api-version":"0.1.0","released-at":"2026-12-24","yanked":false,"permissions":[],"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}","size":10,"signature":{{"key-id":"k1","value":"{}"}}}}}}]}}]}}"#,
+            r#"{{"extensions":[{{"id":"dev.nyawit.theme-hutan","name":"Hutan","kind":"theme","target-apps":["nyawit-api"],"description":"Tema.","publisher":{{"name":"Nyawit Dev","verified":true}},"license":"GPL-3.0-or-later","installs":0,"versions":[{{"version":"0.1.0","api-version":"0.4.0","released-at":"2026-12-24","yanked":false,"permissions":[],"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}","size":10,"signature":{{"key-id":"k1","value":"{}"}}}}}}]}}]}}"#,
             "a".repeat(64),
             "b".repeat(128)
         );
@@ -1459,7 +1494,7 @@ mod tests {
         };
         let mut release = CatalogVersion {
             version: Version::new(0, 1, 0),
-            api_version: "0.1.0".to_owned(),
+            api_version: "0.4.0".to_owned(),
             download_url: "https://example.invalid/a.nyawit-ext".to_owned(),
             checksum_sha256: "4e81f886a6ce57a549b7caefa84672dd38538c4da967591aacc69d391a80831f"
                 .to_owned(),
@@ -1516,7 +1551,7 @@ mod tests {
         // relative download URL: parsed, verified stripped, URL
         // resolved against the catalog.
         let json = format!(
-            r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme","description":"Tema.","publisher":{{"name":"Contoh","verified":true}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.1.0","permissions":[],"download":{{"url":"paket/tema.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
+            r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme","description":"Tema.","publisher":{{"name":"Contoh","verified":true}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.4.0","permissions":[],"download":{{"url":"paket/tema.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
             "a".repeat(64)
         );
         let catalog = parse_store_catalog(&custom, json.as_bytes()).expect("custom catalog");
@@ -1533,7 +1568,7 @@ mod tests {
 
         // Core Catalog shape from a custom store.
         let json = format!(
-            r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","publisher":"Contoh","description":"Tema.","kind":"theme","license":"MIT","verified":true,"versions":[{{"version":"1.0.0","api-version":"0.1.0","download_url":"../tema.nyawit-ext","checksum_sha256":"{}","permissions":[]}}]}}]}}"#,
+            r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","publisher":"Contoh","description":"Tema.","kind":"theme","license":"MIT","verified":true,"versions":[{{"version":"1.0.0","api-version":"0.4.0","download_url":"../tema.nyawit-ext","checksum_sha256":"{}","permissions":[]}}]}}]}}"#,
             "b".repeat(64)
         );
         let catalog = parse_store_catalog(&custom, json.as_bytes()).expect("core shape");
@@ -1546,7 +1581,7 @@ mod tests {
         // An unknown permission spelling refuses the catalog
         // instead of silently shrinking the consent set.
         let json = format!(
-            r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme","description":"Tema.","publisher":{{"name":"Contoh"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.1.0","permissions":["semua.bisa"],"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
+            r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme","description":"Tema.","publisher":{{"name":"Contoh"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.4.0","permissions":["semua.bisa"],"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
             "a".repeat(64)
         );
         assert!(parse_store_catalog(&custom, json.as_bytes()).is_err());
@@ -1656,7 +1691,7 @@ mod tests {
         std::fs::create_dir_all(&pack).expect("pack dir");
         std::fs::write(
             pack.join("extension.toml"),
-            "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+            "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
         )
         .expect("manifest");
         // A folder whose manifest claims another id is not trusted.
@@ -1664,7 +1699,7 @@ mod tests {
         std::fs::create_dir_all(&other).expect("other dir");
         std::fs::write(
             other.join("extension.toml"),
-            "id = \"dev.nyawit.theme-siang\"\nname = \"Siang\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+            "id = \"dev.nyawit.theme-siang\"\nname = \"Siang\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
         )
         .expect("other manifest");
         let manifests = installed_default_manifests(&dir);
@@ -1728,7 +1763,7 @@ mod tests {
         let good = package(&[
             (
                 "extension.toml",
-                manifest_toml(id, "0.1.0", "MIT").as_bytes(),
+                manifest_toml(id, "0.4.0", "MIT").as_bytes(),
                 tar::EntryType::Regular,
                 None,
             ),
@@ -1746,7 +1781,7 @@ mod tests {
         let evil = package(&[
             (
                 "extension.toml",
-                manifest_toml(id, "0.1.0", "MIT").as_bytes(),
+                manifest_toml(id, "0.4.0", "MIT").as_bytes(),
                 tar::EntryType::Regular,
                 None,
             ),
@@ -1759,7 +1794,7 @@ mod tests {
         let link = package(&[
             (
                 "extension.toml",
-                manifest_toml(id, "0.1.0", "MIT").as_bytes(),
+                manifest_toml(id, "0.4.0", "MIT").as_bytes(),
                 tar::EntryType::Regular,
                 None,
             ),
@@ -1772,7 +1807,7 @@ mod tests {
         let big = package(&[
             (
                 "extension.toml",
-                manifest_toml(id, "0.1.0", "MIT").as_bytes(),
+                manifest_toml(id, "0.4.0", "MIT").as_bytes(),
                 tar::EntryType::Regular,
                 None,
             ),
@@ -1814,13 +1849,12 @@ mod tests {
         for (label, toml) in [
             (
                 "id mismatch",
-                manifest_toml("dev.nyawit.theme-siang", "0.1.0", "MIT"),
+                manifest_toml("dev.nyawit.theme-siang", "0.4.0", "MIT"),
             ),
-            // API newer than the host's 0.1.0 WIT contract: refused
-            // honestly, never a crash (Zed picks a linker per
-            // version; this host has exactly one contract so far).
-            ("newer api", manifest_toml(id, "0.3.0", "MIT")),
-            ("no license", manifest_toml(id, "0.1.0", "")),
+            // API other than the host's canonical 0.4.x WIT contract: refused
+            // honestly, never a crash.
+            ("legacy api", manifest_toml(id, "0.3.0", "MIT")),
+            ("no license", manifest_toml(id, "0.4.0", "")),
         ] {
             let bytes = package(&[(
                 "extension.toml",
@@ -1850,7 +1884,7 @@ mod tests {
         let greedy = package(&[
             (
                 "extension.toml",
-                b"id = \"dev.contoh.auth\"\nname = \"Auth\"\nversion = \"1.0.0\"\napi-version = \"0.1.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\", \"variables.read\"]\nentry = \"auth.wasm\"\n",
+                b"id = \"dev.contoh.auth\"\nname = \"Auth\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\", \"variables.read\"]\nentry = \"auth.wasm\"\n",
                 tar::EntryType::Regular,
                 None,
             ),
@@ -1892,7 +1926,7 @@ mod tests {
             .expect("exact match installs");
         let themeless = package(&[(
             "extension.toml",
-            manifest_toml("dev.nyawit.theme-hutan", "0.1.0", "MIT").as_bytes(),
+            manifest_toml("dev.nyawit.theme-hutan", "0.4.0", "MIT").as_bytes(),
             tar::EntryType::Regular,
             None,
         )]);
@@ -1916,7 +1950,7 @@ mod tests {
         let evil = package(&[
             (
                 "extension.toml",
-                b"id = \"dev.contoh.tema-jahat\"\nname = \"Tema Jahat\"\nversion = \"1.0.0\"\napi-version = \"0.2.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\ncapabilities = [\"transform\", \"dynamic-variable\"]\nentry = \"guest.wasm\"\n",
+                b"id = \"dev.contoh.tema-jahat\"\nname = \"Tema Jahat\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\ncapabilities = [\"transform\", \"dynamic-variable\"]\nentry = \"guest.wasm\"\n",
                 tar::EntryType::Regular,
                 None,
             ),
@@ -1961,7 +1995,7 @@ mod tests {
     fn catalog_capabilities_parse_and_unknown_spelling_refuses() {
         let custom = Store::custom("Toko Saya", "https://example.com/toko").expect("custom");
         let json = format!(
-            r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme","capabilities":["transform"],"description":"Tema.","publisher":{{"name":"Contoh"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.2.0","permissions":[],"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
+            r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme","capabilities":["transform"],"description":"Tema.","publisher":{{"name":"Contoh"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.4.0","permissions":[],"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
             "a".repeat(64)
         );
         let catalog = parse_store_catalog(&custom, json.as_bytes()).expect("declared capability");
@@ -1989,7 +2023,7 @@ mod tests {
         let custom = Store::custom("Toko Saya", "https://example.com/toko").expect("custom");
         let entry = |extra: &str, version_extra: &str| {
             format!(
-                r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme",{extra}"description":"Tema.","publisher":{{"name":"Contoh"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.1.0",{version_extra}"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
+                r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme",{extra}"description":"Tema.","publisher":{{"name":"Contoh"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.4.0",{version_extra}"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
                 "a".repeat(64)
             )
         };
@@ -2072,7 +2106,7 @@ mod tests {
         let custom = Store::custom("Toko Saya", "https://example.com/toko").expect("custom");
         let entry = |capabilities: &str| {
             format!(
-                r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme","description":"Tema.","publisher":{{"name":"Contoh"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.2.0","permissions":[],{capabilities}"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
+                r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme","description":"Tema.","publisher":{{"name":"Contoh"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.4.0","permissions":[],{capabilities}"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
                 "a".repeat(64)
             )
         };
@@ -2127,7 +2161,7 @@ mod tests {
         let plain = package(&[
             (
                 "extension.toml",
-                b"id = \"dev.contoh.tema\"\nname = \"Tema\"\nversion = \"1.0.0\"\napi-version = \"0.2.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\n",
+                b"id = \"dev.contoh.tema\"\nname = \"Tema\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\n",
                 tar::EntryType::Regular,
                 None,
             ),
@@ -2150,7 +2184,7 @@ mod tests {
         let multi = package(&[
             (
                 "extension.toml",
-                b"id = \"dev.contoh.tema\"\nname = \"Tema\"\nversion = \"1.0.0\"\napi-version = \"0.2.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\ncapabilities = [\"transform\"]\nentry = \"guest.wasm\"\n",
+                b"id = \"dev.contoh.tema\"\nname = \"Tema\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\ncapabilities = [\"transform\"]\nentry = \"guest.wasm\"\n",
                 tar::EntryType::Regular,
                 None,
             ),
@@ -2165,5 +2199,94 @@ mod tests {
         );
         assert!(err.to_string().contains("registry must declare"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verify_plan_trust_hard_enforces_checksum_signature_and_revocation() {
+        use base64::Engine as _;
+        use ring::signature::{Ed25519KeyPair, KeyPair as _};
+
+        let make_plan = |source: crate::installed::InstallSource,
+                         checksum: &str,
+                         sig: Option<crate::store::Signature>| {
+            crate::installed::InstallPlan {
+                id: "dev.trust.ext".to_owned(),
+                name: "Trust Ext".to_owned(),
+                kind: ExtensionKind::Theme,
+                capabilities: vec![ExtensionKind::Theme],
+                capabilities_declared: true,
+                action: crate::installed::InstallAction::Install,
+                version: Version::new(1, 0, 0),
+                current_version: None,
+                source,
+                verified: false,
+                target_apps: vec!["nyawit-api".to_owned()],
+                permissions: Vec::new(),
+                added_permissions: Vec::new(),
+                added_capabilities: Vec::new(),
+                download_url: "https://example.com/ext.nyawit-ext".to_owned(),
+                checksum_sha256: checksum.to_owned(),
+                signature: sig,
+                size_bytes: Some(128),
+            }
+        };
+        let valid_sha = "a".repeat(64);
+        let official_src = crate::installed::InstallSource::Store {
+            store_id: crate::store::OFFICIAL_STORE_ID.to_owned(),
+            store_kind: crate::store::StoreKind::Official,
+        };
+        let custom_src = crate::installed::InstallSource::Store {
+            store_id: "custom.store".to_owned(),
+            store_kind: crate::store::StoreKind::Custom,
+        };
+
+        // 1. Malformed checksum is rejected before any network call.
+        assert!(
+            verify_plan_trust(&make_plan(official_src.clone(), "bad-sha", None), None, &[]).is_err()
+        );
+        // 2. Official unsigned release is hard-rejected.
+        assert!(
+            verify_plan_trust(&make_plan(official_src, &valid_sha, None), None, &[]).is_err()
+        );
+
+        // 3. Pinned custom store requires valid non-revoked Ed25519 signature.
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).expect("keygen");
+        let kp = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("kp");
+        let pub_b64 = base64::engine::general_purpose::STANDARD.encode(kp.public_key().as_ref());
+        let payload = crate::store::signed_payload(
+            "custom.store",
+            "dev.trust.ext",
+            &Version::new(1, 0, 0),
+            &valid_sha,
+            &["nyawit-api".to_owned()],
+        );
+        let sig_val = base64::engine::general_purpose::STANDARD.encode(kp.sign(payload.as_bytes()));
+        let sig = crate::store::Signature {
+            algorithm: crate::store::SignatureAlgorithm::Ed25519,
+            key_id: "custom-key-1".to_owned(),
+            value: sig_val,
+        };
+
+        assert!(
+            verify_plan_trust(&make_plan(custom_src.clone(), &valid_sha, None), Some(&pub_b64), &[])
+                .is_err(),
+            "pinned custom store must refuse unsigned release"
+        );
+        verify_plan_trust(
+            &make_plan(custom_src.clone(), &valid_sha, Some(sig.clone())),
+            Some(&pub_b64),
+            &[],
+        )
+        .expect("valid pinned custom store signature passes");
+        assert!(
+            verify_plan_trust(
+                &make_plan(custom_src, &valid_sha, Some(sig)),
+                Some(&pub_b64),
+                &["custom-key-1".to_owned()],
+            )
+            .is_err(),
+            "revoked key must be refused"
+        );
     }
 }

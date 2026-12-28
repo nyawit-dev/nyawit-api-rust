@@ -128,6 +128,11 @@ impl DevWatcher {
         Self { dir, snapshot }
     }
 
+    /// Directory being watched.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// Returns `true` if any file was added, removed, resized, or modified
     /// since the last check (and updates the stored snapshot).
     pub fn poll_changed(&mut self) -> bool {

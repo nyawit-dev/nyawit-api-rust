@@ -16,10 +16,11 @@ pub(in crate::app) use collection_menu::apply_collection_files_for_level;
 pub(in crate::app) use collection_menu::refresh_collection_files;
 pub(in crate::app) use environments::ensure_editor_open;
 pub(in crate::app) use environments::save as save_environment;
-pub(crate) use extensions::apply_data_extensions;
 pub(crate) use extensions::auto_update_task as extensions_auto_update_task;
 pub(crate) use extensions::cleanup_task as extensions_cleanup_task;
 pub(crate) use extensions::defaults_task as extensions_defaults_task;
+pub(crate) use extensions::reconcile;
+pub(crate) use extensions::refresh_component_slots;
 pub(in crate::app) use tree::finish_rename;
 pub(super) use tree::{NEW_COLLECTION, new_collection};
 
@@ -83,11 +84,15 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::ExtensionUiOpen { .. }
         | SidebarMsg::ExtensionWorkspaceViewOpen { .. }
         | SidebarMsg::ExtensionWorkspaceViewClosed
+        | SidebarMsg::ExtensionWorkspaceTabSelected { .. }
+        | SidebarMsg::ExtensionWorkspaceTabClosed { .. }
         | SidebarMsg::ExtensionPanelClosed { .. }
         | SidebarMsg::ExtensionUiEvent { .. }
         | SidebarMsg::ExtensionUiLoaded(_)
         | SidebarMsg::ExtensionReportBug(_)
         | SidebarMsg::ExtensionCommandTriggered { .. }
+        | SidebarMsg::ExtensionUiActionsReady { .. }
+        | SidebarMsg::ExtensionUiInputChanged { .. }
         | SidebarMsg::ExtensionNoticeSet(_)
         | SidebarMsg::ExtensionAutoUpdateCatalogReady(_)
         | SidebarMsg::ExtensionMaintenanceReady(_) => return extensions::handle(state, msg),

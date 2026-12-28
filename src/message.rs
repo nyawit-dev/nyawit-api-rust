@@ -483,8 +483,18 @@ pub enum SidebarMsg {
         view_id: String,
         title: String,
     },
-    /// Close the standalone workspace UI extension panel.
+    /// Close the active standalone workspace UI extension tab.
     ExtensionWorkspaceViewClosed,
+    /// Focus an already-open extension workspace tab.
+    ExtensionWorkspaceTabSelected {
+        extension_id: String,
+        view_id: String,
+    },
+    /// Close one specific extension workspace tab.
+    ExtensionWorkspaceTabClosed {
+        extension_id: String,
+        view_id: String,
+    },
     /// Close one docked extension panel (`sidebar`/`panel`/`dialog`
     /// placement) by its extension and view id.
     ExtensionPanelClosed {
@@ -507,7 +517,20 @@ pub enum SidebarMsg {
         command_id: String,
         title: String,
     },
-    /// Set a one-line notice in the Extensions panel (e.g. from async v0.3 actions).
+    /// Execute validated declarative `UiAction`s returned by a v0.4 guest.
+    ExtensionUiActionsReady {
+        extension_id: String,
+        title: String,
+        actions: Vec<nyawit_extensions::UiAction>,
+    },
+    /// Update the live draft text of an interactive extension UI `input` node.
+    ExtensionUiInputChanged {
+        extension_id: String,
+        view_id: String,
+        action_id: String,
+        value: String,
+    },
+    /// Set a one-line notice in the Extensions panel (e.g. from async v0.4 actions).
     ExtensionNoticeSet(String),
     /// The catalog fetched for an automatic update check (or the
     /// failure, which stays silent outside the panel: offline is
@@ -2187,6 +2210,17 @@ pub enum SettingsMsg {
     /// Select a component style token pack (`components.json`) contributed by an
     /// enabled `component` extension (`None` = built-in metrics).
     ExtensionComponentStyleSelected(Option<(String, String)>),
+    /// Toggle whether an enabled extension's snippet pack is active in the script editor.
+    ExtensionSnippetPackToggled(String),
+    /// Choose which enabled `component` extension fills an overridable chrome slot
+    /// (`None` = Auto/first enabled, `Some("none")` = hidden, `Some(id)` = exact id).
+    ExtensionComponentSlotSelected {
+        slot: String,
+        extension_id: Option<String>,
+    },
+    /// Choose the global default `auth` extension policy (`None` = all active,
+    /// `Some("none")` = off by default, `Some(id)` = only that extension).
+    ExtensionDefaultAuthSelected(Option<String>),
     LayoutDirectionToggled,
     /// Postman's "always open request in new tab": a sidebar click
     /// opens a second tab instead of focusing the open one.

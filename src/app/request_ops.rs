@@ -339,7 +339,7 @@ fn apply_oauth_refresh(
 /// have signed never goes out unsigned because signing broke.
 enum LoadedAuth {
     Disk(std::sync::Arc<nyawit_extensions::VersionedAuthExtension>),
-    Embedded(std::sync::Arc<nyawit_extensions::AuthExtension>),
+    Embedded(std::sync::Arc<nyawit_extensions::ComponentAuthExtension>),
 }
 
 impl LoadedAuth {

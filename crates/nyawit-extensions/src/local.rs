@@ -279,7 +279,7 @@ mod tests {
         std::fs::write(
             dir.join("extension.toml"),
             format!(
-                "id = \"{id}\"\nname = \"Lokal Uji\"\nversion = \"{version}\"\napi-version = \"0.1.0\"\nkind = \"theme\"\ndescription = \"Tema lokal.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = []\n"
+                "id = \"{id}\"\nname = \"Lokal Uji\"\nversion = \"{version}\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Tema lokal.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = []\n"
             ),
         )
         .expect("manifest");
@@ -372,7 +372,7 @@ mod tests {
         std::fs::create_dir_all(&no_entry).expect("dir");
         std::fs::write(
             no_entry.join("extension.toml"),
-            "id = \"dev.contoh.auth\"\nname = \"Auth\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\"]\nentry = \"auth.wasm\"\n",
+            "id = \"dev.contoh.auth\"\nname = \"Auth\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\"]\nentry = \"auth.wasm\"\n",
         )
         .expect("manifest");
         assert!(inspect_local_extension(&no_entry).is_err());

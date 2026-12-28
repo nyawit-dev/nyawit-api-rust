@@ -4,8 +4,8 @@
 //! every other default extension are downloaded from the
 //! `nyawit-extensions` registry repository (see [`crate::registry`]).
 
+use crate::component_host::ComponentAuthExtension;
 use crate::error::Result;
-use crate::host::AuthExtension;
 use crate::manifest::Manifest;
 use crate::permission::Permission;
 
@@ -26,26 +26,26 @@ pub fn example_auth_manifest() -> Manifest {
     manifest
 }
 
-/// The example auth guest module, ready for
-/// [`crate::AuthExtension::from_manifest_and_wasm`] once the user has
+/// The example auth guest component (`api-version = "0.4.0"`), ready for
+/// [`ComponentAuthExtension::from_manifest_and_component`] once the user has
 /// granted the manifest's permissions.
 pub fn example_auth_wasm() -> &'static [u8] {
     EXAMPLE_AUTH_WASM
 }
 
-/// The compiled example auth guest, cached across sends: compiling
-/// the module (and building its Wasmtime engine) once per request
-/// was pure overhead on the send path. The cache is keyed by the
-/// granted permission set it was loaded under — a call whose grant
-/// differs reloads through
-/// [`AuthExtension::from_manifest_and_wasm`], so a grant that no
-/// longer covers the manifest fails exactly as an uncached load
-/// would, and a failed load never poisons the cache. Each call
-/// still runs the guest in a fresh store/instance (see
-/// [`AuthExtension::sign_request`]); only compilation is shared.
-pub fn example_auth_extension(granted: &[Permission]) -> Result<std::sync::Arc<AuthExtension>> {
-    static CACHE: std::sync::Mutex<Option<(Vec<Permission>, std::sync::Arc<AuthExtension>)>> =
-        std::sync::Mutex::new(None);
+/// The compiled example auth guest component (`0.4.x`), cached across sends:
+/// compiling the component (and building its Wasmtime engine) once per request
+/// was pure overhead on the send path. The cache is keyed by the granted
+/// permission set it was loaded under — a call whose grant differs reloads
+/// through [`ComponentAuthExtension::from_manifest_and_component`], so a grant
+/// that no longer covers the manifest fails exactly as an uncached load would,
+/// and a failed load never poisons the cache.
+pub fn example_auth_extension(
+    granted: &[Permission],
+) -> Result<std::sync::Arc<ComponentAuthExtension>> {
+    static CACHE: std::sync::Mutex<
+        Option<(Vec<Permission>, std::sync::Arc<ComponentAuthExtension>)>,
+    > = std::sync::Mutex::new(None);
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -54,7 +54,7 @@ pub fn example_auth_extension(granted: &[Permission]) -> Result<std::sync::Arc<A
     {
         return Ok(std::sync::Arc::clone(extension));
     }
-    let extension = std::sync::Arc::new(AuthExtension::from_manifest_and_wasm(
+    let extension = std::sync::Arc::new(ComponentAuthExtension::from_manifest_and_component(
         example_auth_manifest(),
         EXAMPLE_AUTH_WASM,
         granted,

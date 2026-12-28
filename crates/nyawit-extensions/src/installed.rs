@@ -2023,12 +2023,12 @@ mod tests {
         // A manifest on disk declaring a further capability the
         // user never approved is outside the grant.
         let manifest = Manifest::from_toml(
-            "id = \"dev.contoh.auth\"\nname = \"Auth\"\nversion = \"2.1.0\"\napi-version = \"0.2.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\", \"variables.read\"]\ncapabilities = [\"transform\", \"dynamic-variable\"]\nentry = \"auth.wasm\"\n",
+            "id = \"dev.contoh.auth\"\nname = \"Auth\"\nversion = \"2.1.0\"\napi-version = \"0.4.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\", \"variables.read\"]\ncapabilities = [\"transform\", \"dynamic-variable\"]\nentry = \"auth.wasm\"\n",
         )
         .expect("manifest parses");
         assert!(!record.manifest_within_grant(&manifest));
         let manifest = Manifest::from_toml(
-            "id = \"dev.contoh.auth\"\nname = \"Auth\"\nversion = \"2.1.0\"\napi-version = \"0.2.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\", \"variables.read\"]\ncapabilities = [\"transform\"]\nentry = \"auth.wasm\"\n",
+            "id = \"dev.contoh.auth\"\nname = \"Auth\"\nversion = \"2.1.0\"\napi-version = \"0.4.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\", \"variables.read\"]\ncapabilities = [\"transform\"]\nentry = \"auth.wasm\"\n",
         )
         .expect("manifest parses");
         assert!(record.manifest_within_grant(&manifest));
@@ -2097,7 +2097,7 @@ mod tests {
         // the other: no new approval needed, source becomes
         // Local, enabled choice and rollback bookkeeping kept.
         let manifest = Manifest::from_toml(
-            "id = \"dev.contoh.auth\"\nname = \"Contoh Auth Dev\"\nversion = \"2.1.0\"\napi-version = \"0.1.0\"\nkind = \"auth\"\ndescription = \"Dev.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\"]\nentry = \"auth.wasm\"\n",
+            "id = \"dev.contoh.auth\"\nname = \"Contoh Auth Dev\"\nversion = \"2.1.0\"\napi-version = \"0.4.0\"\nkind = \"auth\"\ndescription = \"Dev.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\"]\nentry = \"auth.wasm\"\n",
         )
         .expect("local manifest");
         let plan = registry
@@ -2132,7 +2132,7 @@ mod tests {
 
         // A fresh local id installs enabled, labelled Local.
         let fresh = Manifest::from_toml(
-            "id = \"dev.contoh.tema\"\nname = \"Tema\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = []\n",
+            "id = \"dev.contoh.tema\"\nname = \"Tema\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = []\n",
         )
         .expect("fresh manifest");
         let plan = registry

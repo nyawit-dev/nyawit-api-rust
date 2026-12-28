@@ -1,7 +1,7 @@
 id = "nyawit.example-auth"
 name = "Example Auth"
 version = "0.1.0"
-api-version = "0.1.0"
+api-version = "0.4.0"
 kind = "auth"
 description = "Contoh ekstensi auth: menambah header X-Nyawit-Signature dari method dan URL ter-redaksi."
 author = "Nyawit Dev"

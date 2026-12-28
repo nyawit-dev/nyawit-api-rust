@@ -119,6 +119,106 @@ thread_local! {
         const { std::cell::RefCell::new(ExtCommandCache { key: None, commands: Vec::new(), views: Vec::new() }) };
 }
 
+/// One resolved `[[menus]]` contribution ready for any app menu surface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MenuContribution {
+    pub extension_id: String,
+    pub extension_name: String,
+    pub command_id: String,
+    pub title: String,
+    pub location: String,
+    pub priority: i32,
+}
+
+/// Evaluate a simple declarative `when` clause against the current app state.
+/// Supports conjunctions (`&&` or `,`), negation (`!flag`), and the host flags
+/// `workspace_open`, `request_open`, `safe_mode_off`, and `true`/`false`.
+pub(crate) fn when_clause_matches(when: Option<&str>, state: &AppState) -> bool {
+    let Some(raw) = when.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    let workspace_open = !state.collections.is_empty()
+        || !state.workspace_dir.as_os_str().is_empty();
+    let request_open = !state.tabs.tabs.is_empty();
+    let safe_mode_off = !state.extension_ui.installed.safe_mode();
+    raw.split(['&', ','])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .all(|clause| {
+            let (negated, name) = match clause.strip_prefix('!') {
+                Some(rest) => (true, rest.trim()),
+                None => (false, clause),
+            };
+            let value = match name {
+                "workspace_open" => workspace_open,
+                "request_open" => request_open,
+                "safe_mode_off" => safe_mode_off,
+                "true" => true,
+                "false" => false,
+                _ => false,
+            };
+            if negated { !value } else { value }
+        })
+}
+
+/// Collect, filter (`when`, grant, health, quarantine), and priority-sort all
+/// `[[menus]]` contributions targeting `location` (e.g. `"sidebar.extensions"`,
+/// `"request.context"`, `"command.palette"`).
+pub(crate) fn menu_contributions(state: &AppState, location: &str) -> Vec<MenuContribution> {
+    let ext_dir = state.data_dir.join("extensions");
+    let mut items = Vec::new();
+    for record in state.extension_ui.installed.extensions() {
+        if !state.extension_ui.installed.effective_enabled(&record.id)
+            || state.extension_ui.corrupt.contains_key(&record.id)
+            || nyawit_extensions::is_extension_quarantined(&record.id)
+        {
+            continue;
+        }
+        let Ok(manifest) =
+            nyawit_extensions::Manifest::from_path(&ext_dir.join(&record.id).join("extension.toml"))
+        else {
+            continue;
+        };
+        if !record.manifest_within_grant(&manifest) {
+            continue;
+        }
+        for menu in &manifest.menus {
+            if !menu.location.eq_ignore_ascii_case(location) {
+                continue;
+            }
+            if !when_clause_matches(menu.when.as_deref(), state) {
+                continue;
+            }
+            let cmd = manifest.commands.iter().find(|c| c.id == menu.command);
+            if let Some(cmd) = cmd
+                && !when_clause_matches(cmd.when.as_deref(), state)
+            {
+                continue;
+            }
+            let title = menu
+                .title
+                .clone()
+                .or_else(|| cmd.map(|c| c.title.clone()))
+                .unwrap_or_else(|| menu.command.clone());
+            items.push(MenuContribution {
+                extension_id: record.id.clone(),
+                extension_name: record.name.clone(),
+                command_id: menu.command.clone(),
+                title,
+                location: menu.location.clone(),
+                priority: menu.priority.unwrap_or(0),
+            });
+        }
+    }
+    items.sort_by(|a, b| {
+        b.priority
+            .cmp(&a.priority)
+            .then_with(|| a.title.cmp(&b.title))
+            .then_with(|| a.command_id.cmp(&b.command_id))
+    });
+    items
+}
+
 fn ext_commands(state: &AppState) -> (Vec<search::OwnedExtCommand>, Vec<search::OwnedExtView>) {
     let ext_dir = state.data_dir.join("extensions");
     let mut key: ExtCommandKey = vec![(
@@ -128,9 +228,11 @@ fn ext_commands(state: &AppState) -> (Vec<search::OwnedExtCommand>, Vec<search::
         false,
         None,
     )];
-    let mut enabled: Vec<(String, String)> = Vec::new();
+    let mut enabled: Vec<&nyawit_extensions::InstalledExtension> = Vec::new();
     for record in state.extension_ui.installed.extensions() {
-        let on = state.extension_ui.installed.effective_enabled(&record.id);
+        let on = state.extension_ui.installed.effective_enabled(&record.id)
+            && !state.extension_ui.corrupt.contains_key(&record.id)
+            && !nyawit_extensions::is_extension_quarantined(&record.id);
         let stamp = on.then(|| {
             std::fs::metadata(ext_dir.join(&record.id).join("extension.toml"))
                 .ok()
@@ -155,16 +257,19 @@ fn ext_commands(state: &AppState) -> (Vec<search::OwnedExtCommand>, Vec<search::
             stamp.flatten(),
         ));
         if on {
-            enabled.push((record.id.clone(), record.name.clone()));
+            enabled.push(record);
         }
     }
     EXT_COMMANDS.with(|cache| {
         cache.borrow_mut().get_or_build(key, || {
             let mut commands = Vec::new();
             let mut views = Vec::new();
-            for (id, name) in &enabled {
+            for record in &enabled {
+                let id = &record.id;
+                let name = &record.name;
                 if let Ok(manifest) =
                     nyawit_extensions::Manifest::from_path(&ext_dir.join(id).join("extension.toml"))
+                    && record.manifest_within_grant(&manifest)
                 {
                     for view in manifest.views {
                         views.push(search::OwnedExtView {
@@ -176,13 +281,15 @@ fn ext_commands(state: &AppState) -> (Vec<search::OwnedExtCommand>, Vec<search::
                         });
                     }
                     for cmd in manifest.commands {
-                        commands.push(search::OwnedExtCommand {
-                            extension_id: id.clone(),
-                            extension_name: name.clone(),
-                            command_id: cmd.id,
-                            title: cmd.title,
-                            category: cmd.category,
-                        });
+                        if when_clause_matches(cmd.when.as_deref(), state) {
+                            commands.push(search::OwnedExtCommand {
+                                extension_id: id.clone(),
+                                extension_name: name.clone(),
+                                command_id: cmd.id,
+                                title: cmd.title,
+                                category: cmd.category,
+                            });
+                        }
                     }
                 }
             }
@@ -521,6 +628,94 @@ mod tests {
         assert_eq!(first.0.len(), second.0.len());
         let _ = cache.get_or_build(key(false), || build(&builds));
         assert_eq!(builds.get(), 2, "toggling the extension rebuilds");
+    }
+
+    #[test]
+    fn when_clause_matches_host_flags_and_negation() {
+        let (mut state, _dir) = state_with_requests(1);
+        state.extension_ui.installed.exit_safe_mode();
+        assert!(when_clause_matches(None, &state));
+        assert!(when_clause_matches(Some(""), &state));
+        assert!(when_clause_matches(Some("workspace_open"), &state));
+        assert!(when_clause_matches(Some("request_open && safe_mode_off"), &state));
+        assert!(!when_clause_matches(Some("!workspace_open"), &state));
+        assert!(!when_clause_matches(Some("unknown_flag"), &state));
+
+        state.extension_ui.installed.enter_safe_mode();
+        assert!(!when_clause_matches(Some("safe_mode_off"), &state));
+        assert!(when_clause_matches(Some("!safe_mode_off"), &state));
+    }
+
+    #[test]
+    fn menu_contributions_filters_by_when_grant_and_sorts_by_priority() {
+        let (mut state, _dir) = state_with_requests(1);
+        let id = "dev.test.menus";
+        let ext_dir = state.data_dir.join("extensions").join(id);
+        std::fs::create_dir_all(&ext_dir).expect("ext dir");
+        let manifest_toml = r#"
+id = "dev.test.menus"
+name = "Menu Demo"
+version = "1.0.0"
+api-version = "0.4.0"
+kind = "ui"
+description = "Menu test"
+author = "Test"
+license = "MIT"
+permissions = ["ui.panel"]
+entry = "ui.wasm"
+
+[[commands]]
+id = "cmd.low"
+title = "Low"
+
+[[commands]]
+id = "cmd.high"
+title = "High"
+when = "safe_mode_off"
+
+[[menus]]
+command = "cmd.low"
+location = "request.context"
+priority = 1
+
+[[menus]]
+command = "cmd.high"
+location = "request.context"
+title = "High Menu"
+priority = 10
+
+[[menus]]
+command = "cmd.low"
+location = "sidebar.extensions"
+"#;
+        std::fs::write(ext_dir.join("extension.toml"), manifest_toml).expect("manifest");
+        state
+            .extension_ui
+            .installed
+            .register(nyawit_extensions::InstalledExtension {
+                id: id.to_owned(),
+                name: "Menu Demo".to_owned(),
+                kind: nyawit_extensions::ExtensionKind::Ui,
+                version: nyawit_extensions::Version::new(1, 0, 0),
+                source: nyawit_extensions::InstallSource::Local,
+                enabled: true,
+                granted_permissions: vec![nyawit_extensions::Permission::UiPanel],
+                granted_capabilities: Vec::new(),
+                pinned_version: None,
+                previous_version: None,
+                checksum_sha256: None,
+                installed_at_unix: None,
+            })
+            .expect("register");
+
+        let items = menu_contributions(&state, "request.context");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].command_id, "cmd.high");
+        assert_eq!(items[0].title, "High Menu");
+        assert_eq!(items[1].command_id, "cmd.low");
+
+        state.extension_ui.installed.enter_safe_mode();
+        assert!(menu_contributions(&state, "request.context").is_empty());
     }
 
     /// `cargo test --release bench_palette -- --ignored --nocapture`

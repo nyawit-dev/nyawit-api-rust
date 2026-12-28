@@ -1,4 +1,4 @@
-//! End-to-end WebAssembly Component Model test for `wit/since_v0.2.0/nyawit.wit`.
+//! End-to-end WebAssembly Component Model test for `wit/since_v0.4.0/nyawit.wit`.
 //!
 //! Builds a **real** binary WebAssembly Component (`\0asm\x0d\x00\x01\0`) with
 //! zero WASI imports using `wat` + `wit-parser` + `wit-component`, then runs
@@ -32,8 +32,8 @@ fn build_component(core_wat: &str) -> Vec<u8> {
 fn build_component_for_world(core_wat: &str, world_name: &str) -> Vec<u8> {
     let mut core_wasm = wat::parse_str(core_wat).expect("valid core WAT");
     let mut resolve = wit_parser::Resolve::default();
-    let wit_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("wit/since_v0.2.0");
-    let (pkg, _) = resolve.push_dir(&wit_dir).expect("parse wit/since_v0.2.0");
+    let wit_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("wit/since_v0.4.0");
+    let (pkg, _) = resolve.push_dir(&wit_dir).expect("parse wit/since_v0.4.0");
     let world = resolve
         .select_world(&[pkg], Some(world_name))
         .expect("select world");
@@ -55,7 +55,7 @@ fn build_component_for_world(core_wat: &str, world_name: &str) -> Vec<u8> {
     component
 }
 
-/// A real canonical-ABI guest targeting `nyawit:extensions@0.2.0`:
+/// A real canonical-ABI guest targeting `nyawit:extensions@0.4.0`:
 /// - Calls `host.log(info, "signing")`
 /// - Calls `host.get-variable("key_id")`
 /// - Returns headers:
@@ -66,9 +66,9 @@ fn build_component_for_world(core_wat: &str, world_name: &str) -> Vec<u8> {
 ///   - `X-Comp-Key`: the `key_id` value when `get-variable` returned `some`
 fn auth_component_wat() -> &'static str {
     r#"(module
-        (import "nyawit:extensions/host@0.2.0" "log"
+        (import "nyawit:extensions/host@0.4.0" "log"
             (func $log (param i32 i32 i32)))
-        (import "nyawit:extensions/host@0.2.0" "get-variable"
+        (import "nyawit:extensions/host@0.4.0" "get-variable"
             (func $get_var (param i32 i32 i32)))
 
         (memory (export "memory") 2)
@@ -167,7 +167,7 @@ fn component_manifest(perms: &str) -> Manifest {
 id = "dev.nyawit.comp-auth"
 name = "Component Auth"
 version = "0.2.0"
-api-version = "0.2.0"
+api-version = "0.4.0"
 kind = "auth"
 description = "Real Component Model signing guest."
 author = "Nyawit Dev"
@@ -187,7 +187,7 @@ fn component_model_v0_2_end_to_end_signs_redacts_and_gates_variables() {
 
     let ext = VersionedAuthExtension::from_manifest_and_wasm(manifest, &component_bytes, &granted)
         .expect("loads real component through versioned dispatcher");
-    assert_eq!(ext.contract(), ApiContract::V0_2Component);
+    assert_eq!(ext.contract(), ApiContract::V0_4Component);
 
     let mut vars = Variables::new();
     vars.insert("key_id", "pub-key-42");
@@ -247,7 +247,7 @@ fn component_model_v0_2_end_to_end_signs_redacts_and_gates_variables() {
 /// appends the requested variable name.
 fn dynvar_component_wat() -> &'static str {
     r#"(module
-        (import "nyawit:extensions/host@0.2.0" "get-variable"
+        (import "nyawit:extensions/host@0.4.0" "get-variable"
             (func $get_var (param i32 i32 i32)))
         (memory (export "memory") 2)
         (global $bump (mut i32) (i32.const 4096))
@@ -315,7 +315,7 @@ fn dynamic_variable_component_v0_2_end_to_end() {
 id = "dev.nyawit.dynvar"
 name = "DynVar"
 version = "0.2.0"
-api-version = "0.2.0"
+api-version = "0.4.0"
 kind = "dynamic-variable"
 description = "Dynamic variable component."
 author = "Nyawit Dev"
@@ -414,7 +414,7 @@ fn codegen_component_v0_2_end_to_end_redacts_secrets() {
 id = "dev.nyawit.codegen-mini"
 name = "Mini Codegen"
 version = "0.2.0"
-api-version = "0.2.0"
+api-version = "0.4.0"
 kind = "codegen"
 description = "Minimal codegen component."
 author = "Nyawit Dev"
@@ -546,7 +546,7 @@ fn transform_and_validate_component_v0_2_end_to_end() {
 id = "dev.nyawit.transform-mini"
 name = "Mini Transform"
 version = "0.2.0"
-api-version = "0.2.0"
+api-version = "0.4.0"
 kind = "transform"
 description = "Transform and validate component."
 author = "Nyawit Dev"
@@ -677,7 +677,7 @@ fn importer_and_exporter_component_v0_2_end_to_end() {
 id = "dev.nyawit.importer-mini"
 name = "Mini Importer"
 version = "0.2.0"
-api-version = "0.2.0"
+api-version = "0.4.0"
 kind = "importer"
 description = "Minimal importer component."
 author = "Nyawit Dev"
@@ -706,7 +706,7 @@ entry = "importer.wasm"
 id = "dev.nyawit.exporter-mini"
 name = "Mini Exporter"
 version = "0.2.0"
-api-version = "0.2.0"
+api-version = "0.4.0"
 kind = "exporter"
 description = "Minimal exporter component."
 author = "Nyawit Dev"
@@ -732,7 +732,7 @@ entry = "exporter.wasm"
 
 fn integration_component_wat() -> &'static str {
     r#"(module
-        (import "nyawit:extensions/host@0.2.0" "log"
+        (import "nyawit:extensions/host@0.4.0" "log"
             (func $log (param i32 i32 i32)))
         (memory (export "memory") 2)
         (global $bump (mut i32) (i32.const 4096))
@@ -863,7 +863,7 @@ fn integration_and_ui_component_v0_2_end_to_end() {
 id = "dev.nyawit.integration-mini"
 name = "Mini Integration"
 version = "0.2.0"
-api-version = "0.2.0"
+api-version = "0.4.0"
 kind = "integration"
 description = "Minimal integration component."
 author = "Nyawit Dev"
@@ -899,7 +899,7 @@ entry = "integration.wasm"
 id = "dev.nyawit.ui-mini"
 name = "Mini UI"
 version = "0.2.0"
-api-version = "0.2.0"
+api-version = "0.4.0"
 kind = "ui"
 description = "Minimal declarative UI component."
 author = "Nyawit Dev"
@@ -1065,7 +1065,7 @@ fn protocol_and_component_v0_2_end_to_end() {
 id = "dev.nyawit.proto-mini"
 name = "Mini Protocol"
 version = "0.2.0"
-api-version = "0.2.0"
+api-version = "0.4.0"
 kind = "protocol"
 description = "Minimal custom protocol component."
 author = "Nyawit Dev"
@@ -1103,7 +1103,7 @@ entry = "proto.wasm"
 id = "dev.nyawit.comp-mini"
 name = "Mini Component"
 version = "0.2.0"
-api-version = "0.2.0"
+api-version = "0.4.0"
 kind = "component"
 description = "Minimal custom UI component variant."
 author = "Nyawit Dev"
@@ -1139,8 +1139,8 @@ entry = "comp.wasm"
 fn build_component_for_world_v03(core_wat: &str, world_name: &str) -> Vec<u8> {
     let mut core_wasm = wat::parse_str(core_wat).expect("valid core WAT");
     let mut resolve = wit_parser::Resolve::default();
-    let wit_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("wit/since_v0.3.0");
-    let (pkg, _) = resolve.push_dir(&wit_dir).expect("parse wit/since_v0.3.0");
+    let wit_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("wit/since_v0.4.0");
+    let (pkg, _) = resolve.push_dir(&wit_dir).expect("parse wit/since_v0.4.0");
     let world = resolve
         .select_world(&[pkg], Some(world_name))
         .expect("select v0.3 world");
@@ -1173,7 +1173,7 @@ fn component_model_v0_3_auth_and_exporter_end_to_end() {
 id = "dev.nyawit.comp-auth-v03"
 name = "Component Auth v0.3"
 version = "0.3.0"
-api-version = "0.3.0"
+api-version = "0.4.0"
 kind = "auth"
 description = "Real Component Model v0.3 signing guest."
 author = "Nyawit Dev"
@@ -1183,14 +1183,14 @@ entry = "auth.wasm"
 "#,
     )
     .expect("v0.3.0 manifest is accepted");
-    assert_eq!(manifest.api_contract(), Some(ApiContract::V0_3Component));
+    assert_eq!(manifest.api_contract(), Some(ApiContract::V0_4Component));
     let ext = VersionedAuthExtension::from_manifest_and_wasm(
         manifest,
         &component_bytes,
         &[Permission::AuthSign, Permission::VariablesRead],
     )
     .expect("loads v0.3 component through versioned dispatcher");
-    assert_eq!(ext.contract(), ApiContract::V0_3Component);
+    assert_eq!(ext.contract(), ApiContract::V0_4Component);
     let mut vars = Variables::new();
     vars.insert("key_id", "pub-key-42");
     let req = SignRequest {
@@ -1213,18 +1213,11 @@ entry = "auth.wasm"
 
     // Exporter on both contracts: the guest echoes its input, so
     // the output proves exactly what crossed to the guest.
-    for (api, bytes) in [
-        (
-            "0.2.0",
-            build_component_for_world(exporter_component_wat(), "exporter-extension"),
-        ),
-        (
-            "0.3.0",
-            build_component_for_world_v03(exporter_component_wat(), "exporter-extension"),
-        ),
-    ] {
-        let manifest = Manifest::from_toml(&format!(
-            r#"
+    // Only WIT v0.4.0 is supported on this host.
+    let api = "0.4.0";
+    let bytes = build_component_for_world_v03(exporter_component_wat(), "exporter-extension");
+    let manifest = Manifest::from_toml(&format!(
+        r#"
 id = "dev.nyawit.exporter-mini"
 name = "Mini Exporter"
 version = "0.2.0"
@@ -1236,29 +1229,259 @@ license = "MIT"
 permissions = ["collections.read"]
 entry = "exporter.wasm"
 "#
+    ))
+    .expect("valid exporter manifest");
+    let exporter = ComponentExporterExtension::from_manifest_and_component(
+        manifest,
+        &bytes,
+        &[Permission::CollectionsRead],
+    )
+    .expect("loads exporter");
+    let collection = r#"{"name":"Demo","auth":{"type":"bearer","token":"supersecret"},"headers":[{"key":"Authorization","value":"Bearer supersecret"},{"key":"Accept","value":"application/json"}],"variables":[{"key":"api_token","value":"env-secret","secret":true},{"key":"base","value":"https://api.example.com"}],"description":"uses supersecret and env-secret here"}"#;
+    let out = exporter
+        .export_collection(collection, &["supersecret", "env-secret"])
+        .expect("export succeeds");
+    let out = String::from_utf8(out).expect("echoed JSON");
+    assert!(!out.contains("supersecret"), "api {api}: {out}");
+    assert!(!out.contains("env-secret"), "api {api}: {out}");
+    assert!(out.contains(REDACTED), "api {api}: {out}");
+    assert!(out.contains("application/json"), "api {api}: {out}");
+    // Not collection JSON at all: refused, never handed raw.
+    assert!(
+        exporter
+            .export_collection("not json supersecret", &["supersecret"])
+            .is_err(),
+        "api {api}: invalid JSON must fail closed"
+    );
+}
+
+#[test]
+fn legacy_wit_api_versions_are_rejected() {
+    for rejected_api in ["0.1.0", "0.2.0", "0.3.0"] {
+        let err = Manifest::from_toml(&format!(
+            r#"
+id = "dev.nyawit.exporter-mini"
+name = "Mini Exporter"
+version = "0.2.0"
+api-version = "{rejected_api}"
+kind = "exporter"
+description = "Minimal exporter component."
+author = "Nyawit Dev"
+license = "MIT"
+permissions = ["collections.read"]
+entry = "exporter.wasm"
+"#
         ))
-        .expect("valid exporter manifest");
-        let exporter = ComponentExporterExtension::from_manifest_and_component(
-            manifest,
-            &bytes,
-            &[Permission::CollectionsRead],
-        )
-        .expect("loads exporter");
-        let collection = r#"{"name":"Demo","auth":{"type":"bearer","token":"supersecret"},"headers":[{"key":"Authorization","value":"Bearer supersecret"},{"key":"Accept","value":"application/json"}],"variables":[{"key":"api_token","value":"env-secret","secret":true},{"key":"base","value":"https://api.example.com"}],"description":"uses supersecret and env-secret here"}"#;
-        let out = exporter
-            .export_collection(collection, &["supersecret", "env-secret"])
-            .expect("export succeeds");
-        let out = String::from_utf8(out).expect("echoed JSON");
-        assert!(!out.contains("supersecret"), "api {api}: {out}");
-        assert!(!out.contains("env-secret"), "api {api}: {out}");
-        assert!(out.contains(REDACTED), "api {api}: {out}");
-        assert!(out.contains("application/json"), "api {api}: {out}");
-        // Not collection JSON at all: refused, never handed raw.
+        .expect_err("legacy api-version must be rejected");
         assert!(
-            exporter
-                .export_collection("not json supersecret", &["supersecret"])
-                .is_err(),
-            "api {api}: invalid JSON must fail closed"
+            matches!(
+                err,
+                nyawit_extensions::ExtensionError::UnsupportedApiVersion { .. }
+            ),
+            "unexpected error for {rejected_api}: {err:?}"
         );
     }
+}
+
+#[allow(clippy::too_many_lines)]
+fn v04_component_wat() -> &'static str {
+    r#"(module
+        (memory (export "memory") 2)
+        (global $bump (mut i32) (i32.const 4096))
+
+        (data (i32.const 16) "hello-v04")
+        (data (i32.const 32) "main-view")
+        (data (i32.const 48) "tab")
+        (data (i32.const 64) "theme")
+        (data (i32.const 80) "compact")
+        (data (i32.const 96) "copied-v04")
+        (data (i32.const 112) "text")
+        (data (i32.const 128) "V0.4 Live Surface")
+        (data (i32.const 160) "event-handled")
+
+        (func (export "cabi_realloc")
+            (param $old i32) (param $old_sz i32) (param $align i32) (param $new_sz i32)
+            (result i32)
+            (local $aligned i32)
+            (local $ptr i32)
+            (local.set $aligned
+                (i32.and
+                    (i32.add (global.get $bump) (i32.sub (local.get $align) (i32.const 1)))
+                    (i32.xor (i32.sub (local.get $align) (i32.const 1)) (i32.const -1))))
+            (local.set $ptr (local.get $aligned))
+            (global.set $bump (i32.add (local.get $aligned) (local.get $new_sz)))
+            (local.get $ptr))
+
+        ;; run-action(action, payload, host-context) -> result<list<ui-action>, string>
+        ;; Returns 4 validated actions: notify, open-view, set-setting, copy-text.
+        (func (export "run-action")
+            (param $a_ptr i32) (param $a_len i32)
+            (param $p_ptr i32) (param $p_len i32)
+            (param $s_ptr i32) (param $s_len i32)
+            (param $w_has i32) (param $w_ptr i32) (param $w_len i32)
+            (param $r_has i32) (param $r_ptr i32) (param $r_len i32)
+            (param $safe i32)
+            (result i32)
+            (local $list i32)
+            (local $ret i32)
+            (local.set $list (i32.const 2048))
+            ;; [0] notify("hello-v04")
+            (i32.store (i32.add (local.get $list) (i32.const 0)) (i32.const 0))
+            (i32.store (i32.add (local.get $list) (i32.const 4)) (i32.const 16))
+            (i32.store (i32.add (local.get $list) (i32.const 8)) (i32.const 9))
+            ;; [1] open-view(("main-view", "tab"))
+            (i32.store (i32.add (local.get $list) (i32.const 20)) (i32.const 1))
+            (i32.store (i32.add (local.get $list) (i32.const 24)) (i32.const 32))
+            (i32.store (i32.add (local.get $list) (i32.const 28)) (i32.const 9))
+            (i32.store (i32.add (local.get $list) (i32.const 32)) (i32.const 48))
+            (i32.store (i32.add (local.get $list) (i32.const 36)) (i32.const 3))
+            ;; [2] set-setting(("theme", "compact"))
+            (i32.store (i32.add (local.get $list) (i32.const 40)) (i32.const 4))
+            (i32.store (i32.add (local.get $list) (i32.const 44)) (i32.const 64))
+            (i32.store (i32.add (local.get $list) (i32.const 48)) (i32.const 5))
+            (i32.store (i32.add (local.get $list) (i32.const 52)) (i32.const 80))
+            (i32.store (i32.add (local.get $list) (i32.const 56)) (i32.const 7))
+            ;; [3] copy-text("copied-v04")
+            (i32.store (i32.add (local.get $list) (i32.const 60)) (i32.const 6))
+            (i32.store (i32.add (local.get $list) (i32.const 64)) (i32.const 96))
+            (i32.store (i32.add (local.get $list) (i32.const 68)) (i32.const 10))
+            ;; result::ok(list)
+            (local.set $ret (i32.const 2560))
+            (i32.store8 (local.get $ret) (i32.const 0))
+            (i32.store (i32.add (local.get $ret) (i32.const 4)) (local.get $list))
+            (i32.store (i32.add (local.get $ret) (i32.const 8)) (i32.const 4))
+            (local.get $ret))
+
+        ;; render-surface(view-id, host-context) -> result<ui-tree, string>
+        (func (export "render-surface")
+            (param $v_ptr i32) (param $v_len i32)
+            (param $s_ptr i32) (param $s_len i32)
+            (param $w_has i32) (param $w_ptr i32) (param $w_len i32)
+            (param $r_has i32) (param $r_ptr i32) (param $r_len i32)
+            (param $safe i32)
+            (result i32)
+            (local $node i32)
+            (local $ret i32)
+            (local.set $node (i32.const 2304))
+            ;; kind = "text"
+            (i32.store (i32.add (local.get $node) (i32.const 0)) (i32.const 112))
+            (i32.store (i32.add (local.get $node) (i32.const 4)) (i32.const 4))
+            ;; text = some("V0.4 Live Surface")
+            (i32.store8 (i32.add (local.get $node) (i32.const 8)) (i32.const 1))
+            (i32.store (i32.add (local.get $node) (i32.const 12)) (i32.const 128))
+            (i32.store (i32.add (local.get $node) (i32.const 16)) (i32.const 17))
+            ;; action-id = none
+            (i32.store8 (i32.add (local.get $node) (i32.const 20)) (i32.const 0))
+            ;; direction = row (0)
+            (i32.store8 (i32.add (local.get $node) (i32.const 32)) (i32.const 0))
+            ;; children = []
+            (i32.store (i32.add (local.get $node) (i32.const 36)) (i32.const 0))
+            (i32.store (i32.add (local.get $node) (i32.const 40)) (i32.const 0))
+            ;; result::ok(ui-tree { root: 0, nodes: [node] })
+            (local.set $ret (i32.const 2600))
+            (i32.store8 (local.get $ret) (i32.const 0))
+            (i32.store (i32.add (local.get $ret) (i32.const 4)) (i32.const 0))
+            (i32.store (i32.add (local.get $ret) (i32.const 8)) (local.get $node))
+            (i32.store (i32.add (local.get $ret) (i32.const 12)) (i32.const 1))
+            (local.get $ret))
+
+        ;; handle-ui-event(ui-event, host-context) -> result<list<ui-action>, string>
+        (func (export "handle-ui-event")
+            (param $ev_v_ptr i32) (param $ev_v_len i32)
+            (param $ev_a_ptr i32) (param $ev_a_len i32)
+            (param $ev_p_has i32) (param $ev_p_ptr i32) (param $ev_p_len i32)
+            (param $s_ptr i32) (param $s_len i32)
+            (param $w_has i32) (param $w_ptr i32) (param $w_len i32)
+            (param $r_has i32) (param $r_ptr i32) (param $r_len i32)
+            (param $safe i32)
+            (result i32)
+            (local $list i32)
+            (local $ret i32)
+            (local.set $list (i32.const 2400))
+            (i32.store (i32.add (local.get $list) (i32.const 0)) (i32.const 0))
+            (i32.store (i32.add (local.get $list) (i32.const 4)) (i32.const 160))
+            (i32.store (i32.add (local.get $list) (i32.const 8)) (i32.const 13))
+            (local.set $ret (i32.const 2640))
+            (i32.store8 (local.get $ret) (i32.const 0))
+            (i32.store (i32.add (local.get $ret) (i32.const 4)) (local.get $list))
+            (i32.store (i32.add (local.get $ret) (i32.const 8)) (i32.const 1))
+            (local.get $ret))
+    )"#
+}
+
+#[test]
+fn v04_extension_world_end_to_end() {
+    let bytes = build_component_for_world(v04_component_wat(), "v04-extension");
+    let ext =
+        nyawit_extensions::V04Extension::from_component_bytes(&bytes).expect("loads v04 component");
+    let make_ctx = || {
+        let mut ctx = nyawit_extensions::V04HostContext::new("dev.nyawit.v04-mini".to_owned(), vec![]);
+        ctx.surface_context = nyawit_extensions::V04SurfaceContext {
+            surface: "command".to_owned(),
+            active_workspace: Some("/ws".to_owned()),
+            active_request_id: Some("req-1".to_owned()),
+            safe_mode: false,
+        };
+        ctx
+    };
+
+    let actions = ext
+        .run_action("demo.run", "{}", make_ctx())
+        .expect("run_action succeeds");
+    assert_eq!(
+        actions,
+        vec![
+            nyawit_extensions::UiAction::Notify("hello-v04".to_owned()),
+            nyawit_extensions::UiAction::OpenView {
+                view_id: "main-view".to_owned(),
+                location: "tab".to_owned(),
+            },
+            nyawit_extensions::UiAction::SetSetting {
+                key: "theme".to_owned(),
+                value: "compact".to_owned(),
+            },
+            nyawit_extensions::UiAction::CopyText("copied-v04".to_owned()),
+        ]
+    );
+
+    let tree = ext
+        .render_surface("main-view", make_ctx())
+        .expect("render_surface succeeds");
+    assert_eq!(tree.nodes.len(), 1);
+    assert_eq!(tree.nodes[0].kind, "text");
+    assert_eq!(tree.nodes[0].text.as_deref(), Some("V0.4 Live Surface"));
+
+    let ev_actions = ext
+        .handle_ui_event(
+            &UiEvent {
+                view_id: "main-view".to_owned(),
+                action_id: "apply".to_owned(),
+                payload: Some("value".to_owned()),
+            },
+            make_ctx(),
+        )
+        .expect("handle_ui_event succeeds");
+    assert_eq!(
+        ev_actions,
+        vec![nyawit_extensions::UiAction::Notify(
+            "event-handled".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn example_auth_wasm_matches_v04_component_source() {
+    let wat_src = include_str!("../examples/extensions/example-auth/example_auth_v04.wat");
+    let built = build_component(wat_src);
+    let wasm_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("examples/extensions/example-auth/example_auth.wasm");
+    if std::env::var_os("NYAWIT_REGEN_EXAMPLE_AUTH").is_some() {
+        std::fs::write(&wasm_path, &built).expect("write example_auth.wasm");
+    }
+    let disk = std::fs::read(&wasm_path).expect("read example_auth.wasm");
+    assert!(is_wasm_component(&disk), "example_auth.wasm must be a v0.4.0 component");
+    assert_eq!(
+        disk, built,
+        "example_auth.wasm is out of sync with example_auth_v04.wat; rerun with NYAWIT_REGEN_EXAMPLE_AUTH=1"
+    );
 }

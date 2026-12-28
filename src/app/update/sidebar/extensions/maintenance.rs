@@ -208,19 +208,7 @@ pub(super) fn maintenance_ready(
                         .extension_ui
                         .notified_updates
                         .retain(|(notified_id, _)| notified_id != &id);
-                    let _ = refresh_health(state);
-                    if id == nyawit_extensions::EXAMPLE_AUTH_ID {
-                        let record = state.extension_ui.installed(&id).cloned();
-                        let healthy = !state.extension_ui.corrupt.contains_key(&id);
-                        ext_ui::sync_example_auth_maps(
-                            &mut state.extension_enabled,
-                            &mut state.extension_grants,
-                            record.as_ref(),
-                            state.extension_ui.installed.safe_mode(),
-                            healthy,
-                        );
-                    }
-                    let _ = apply_data_extensions(state, Some(&id));
+                    let _ = reconcile(state, Some(&id));
                     let text = format!("Extension {name} {verb}.");
                     notice(state, text.clone());
                     notify_outside(state, text);
@@ -237,7 +225,7 @@ pub(super) fn maintenance_ready(
                 state.extension_ui.maintenance_in_flight.remove(&id);
                 state.extension_ui.maintenance_plans.remove(&id);
             }
-            let _ = refresh_health(state);
+            let _ = reconcile(state, None);
             notice(state, error.clone());
             notify_outside(state, error);
         }

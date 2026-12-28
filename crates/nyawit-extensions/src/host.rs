@@ -66,7 +66,7 @@
 //! fuel budget ([`DEFAULT_FUEL`] unless overridden) and a memory cap, so a
 //! guest cannot hang or exhaust the application.
 //!
-//! `wit/since_v0.1.0/nyawit.wit` documents the same contract in WIT form for
+//! `wit/since_v0.4.0/nyawit.wit` documents the same contract in WIT form for
 //! a future component-model host.
 
 use std::collections::BTreeMap;
@@ -688,7 +688,7 @@ pub fn redact_body(text: &str, secret_values: &[&str]) -> String {
     redact_token_patterns(&out)
 }
 
-/// The collection JSON as an `exporter` (or v0.3 scoped-collection)
+/// The collection JSON as an `exporter` (or v0.4 scoped-collection)
 /// guest is allowed to see it: the same redaction rule `transform`
 /// and `codegen` guests already get, applied to the whole document
 /// instead of one request.
@@ -1902,11 +1902,15 @@ mod disk_loader_tests {
             include_str!("../examples/extensions/example-auth/extension.toml"),
         )
         .expect("manifest");
-        std::fs::write(
-            dir.join("example_auth.wasm"),
-            crate::builtin::example_auth_wasm(),
+        let core_guest = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (func (export "alloc") (param i32) (result i32) (i32.const 0))
+                (func (export "sign_request") (param i32 i32) (result i64) (i64.const 0))
+            )"#,
         )
-        .expect("wasm");
+        .expect("valid core wat");
+        std::fs::write(dir.join("example_auth.wasm"), core_guest).expect("wasm");
 
         let granted = [Permission::AuthSign, Permission::VariablesRead];
         let ext = load_auth_extension_from_dir(&root, id, &granted).expect("loads from disk");

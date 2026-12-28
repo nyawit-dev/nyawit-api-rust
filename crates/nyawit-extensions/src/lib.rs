@@ -11,7 +11,7 @@
 //! (`env.get_variable`, non-secret variables only).
 //!
 //! The guest contract is documented in [`host`] and in WIT form at
-//! `wit/since_v0.1.0/nyawit.wit`. A complete guest lives in
+//! `wit/since_v0.4.0/nyawit.wit`. A complete guest lives in
 //! `examples/extensions/example-auth`.
 //!
 //! The marketplace core lives in [`store`] (official/custom stores,
@@ -42,7 +42,7 @@ pub mod snippets;
 pub mod storage;
 pub mod store;
 pub mod trust;
-pub mod v03_host;
+pub mod v04_host;
 pub mod version;
 
 pub use audit::{
@@ -106,9 +106,8 @@ pub use local::{
 pub use manifest::{
     Activation, ApiContract, ContributedCommand, ContributedMenu, ContributedSetting,
     ContributedSettingsPage, ContributedView, ExtensionKind, HOST_API_VERSION,
-    HOST_API_VERSION_V0_1, HOST_API_VERSION_V0_2, HOST_API_VERSION_V0_3, Manifest,
-    SUPPORTED_API_VERSIONS, SUPPORTED_API_VERSIONS_LABEL, ViewPlacement, api_version_compatible,
-    parse_version, valid_extension_id, valid_license,
+    HOST_API_VERSION_V0_4, Manifest, SUPPORTED_API_VERSIONS, SUPPORTED_API_VERSIONS_LABEL,
+    ViewPlacement, api_version_compatible, parse_version, valid_extension_id, valid_license,
 };
 pub use permission::{Permission, UnknownPermission};
 pub use registry::{
@@ -117,7 +116,7 @@ pub use registry::{
     download_and_install, download_and_install_with_trust, fetch_official_catalog,
     fetch_store_catalog, install_catalog_release, install_default_extensions,
     install_missing_default_extensions, install_package_bytes, installed_default_manifests,
-    parse_registry_catalog, parse_store_catalog,
+    parse_registry_catalog, parse_store_catalog, verify_plan_trust,
 };
 pub use scan::{DiscoveredExtension, MANIFEST_FILE_NAME, ScanError, ScanReport, scan_extensions};
 pub use snippets::{SNIPPETS_DASAR_ID, Snippet, load_snippets, parse_snippets};
@@ -135,5 +134,9 @@ pub use trust::{
     CATALOG_SCHEMA_VERSION, CatalogTrustMetadata, ReleaseChannel, custom_store_auto_update_allowed,
     select_latest_for_channel, verify_pinned_custom_store_signature,
 };
-pub use v03_host::{OutboundHttpHandler, V03Extension, V03HostContext, load_v03_from_dir};
+pub use v04_host::{
+    MAX_UI_ACTION_TEXT_BYTES, MAX_UI_ACTIONS, MAX_V04_ACTION_BYTES, MAX_V04_PAYLOAD_BYTES,
+    OutboundHttpHandler, UiAction, V04Extension, V04HostContext, V04SurfaceContext,
+    load_v04_from_dir, validate_ui_actions,
+};
 pub use version::Version;

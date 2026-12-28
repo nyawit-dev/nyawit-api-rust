@@ -177,7 +177,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         icon_groups = icon_groups.push(
             column![
                 text(ext_name).size(TEXT_SM).color(t.on_raised.text_muted),
-                row(buttons).spacing(SPACE_XS),
+                row(buttons).spacing(SPACE_XS).wrap(),
             ]
             .spacing(SPACE_XS),
         );
@@ -290,7 +290,7 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             style_groups = style_groups.push(
                 column![
                     text(ext_name).size(TEXT_SM).color(t.on_raised.text_muted),
-                    row(buttons).spacing(SPACE_XS),
+                    row(buttons).spacing(SPACE_XS).wrap(),
                 ]
                 .spacing(SPACE_XS),
             );

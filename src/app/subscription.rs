@@ -258,7 +258,7 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
         iced::time::every(std::time::Duration::from_secs(60 * 60))
             .map(|_| Message::Sidebar(crate::message::SidebarMsg::ExtensionAutoUpdateTick)),
     );
-    if state.sidebar.extension_dev_watcher.is_some() {
+    if !state.sidebar.extension_dev_watchers.is_empty() {
         all.push(
             iced::time::every(std::time::Duration::from_secs(2))
                 .map(|_| Message::Sidebar(crate::message::SidebarMsg::ExtensionLocalPollTick)),

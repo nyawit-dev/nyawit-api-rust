@@ -151,13 +151,13 @@ mod tests {
         // A manifest for another kind/id does not vouch for it.
         std::fs::write(
             pack.join("extension.toml"),
-            "id = \"dev.contoh.snippet\"\nname = \"Snippet\"\nversion = \"1.0.0\"\napi-version = \"0.1.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\n",
+            "id = \"dev.contoh.snippet\"\nname = \"Snippet\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\n",
         )
         .expect("theme manifest");
         assert!(load_snippets(&dir, "dev.contoh.snippet").is_err());
         std::fs::write(
             pack.join("extension.toml"),
-            "id = \"dev.contoh.snippet\"\nname = \"Snippet\"\nversion = \"1.0.0\"\napi-version = \"0.1.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\n",
+            "id = \"dev.contoh.snippet\"\nname = \"Snippet\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\n",
         )
         .expect("snippets manifest");
         assert_eq!(

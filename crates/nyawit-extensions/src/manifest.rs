@@ -6,7 +6,7 @@
 //! id = "nyawit.example-auth"
 //! name = "Example Auth"
 //! version = "0.1.0"
-//! api-version = "0.1.0"
+//! api-version = "0.4.0"
 //! kind = "auth"
 //! description = "Tanda tangan request contoh."
 //! author = "Nyawit Dev"
@@ -25,55 +25,34 @@ use serde::{Deserialize, Serialize};
 use crate::error::{ExtensionError, Result};
 use crate::permission::Permission;
 
-/// Legacy core-WASM contract (`wit/since_v0.1.0`).
-pub const HOST_API_VERSION_V0_1: &str = "0.1.0";
+/// Canonical WebAssembly Component Model contract (`wit/since_v0.4.0`):
+/// includes all kind worlds plus structured `host-context`, host-executed
+/// declarative `ui-action` lists, isolated storage, allowlisted HTTP, and
+/// scoped collections. Legacy `0.1.x`–`0.3.x` contracts have been removed.
+pub const HOST_API_VERSION_V0_4: &str = "0.4.0";
 
-/// WebAssembly Component Model contract (`wit/since_v0.2.0`).
-pub const HOST_API_VERSION_V0_2: &str = "0.2.0";
+/// All extension API versions this host dispatches (strictly `0.4.x` only).
+pub const SUPPORTED_API_VERSIONS: [&str; 1] = [HOST_API_VERSION_V0_4];
 
-/// WebAssembly Component Model contract with the v0.3 host surface
-/// (`wit/since_v0.3.0`): the v0.2 kind worlds plus isolated storage,
-/// allowlisted HTTP and scoped collections on the `run-action` world.
-pub const HOST_API_VERSION_V0_3: &str = "0.3.0";
-
-/// All extension API versions this host dispatches (Zed-style multi-version
-/// linker selection).
-pub const SUPPORTED_API_VERSIONS: [&str; 3] = [
-    HOST_API_VERSION_V0_1,
-    HOST_API_VERSION_V0_2,
-    HOST_API_VERSION_V0_3,
-];
-
-/// Human-readable supported-range label for error messages: patch
-/// releases of each listed minor are accepted (see
+/// Human-readable supported-range label for error messages (see
 /// [`api_version_compatible`]).
-pub const SUPPORTED_API_VERSIONS_LABEL: &str = "0.1.x, 0.2.x and 0.3.x";
+pub const SUPPORTED_API_VERSIONS_LABEL: &str = "0.4.x";
 
-/// The latest extension API version this host implements. Manifests declare the
-/// version they were written against in `api-version`; see
-/// [`api_version_compatible`] for the acceptance rule.
-pub const HOST_API_VERSION: &str = HOST_API_VERSION_V0_3;
+/// The single extension API version this host implements.
+pub const HOST_API_VERSION: &str = HOST_API_VERSION_V0_4;
 
 /// Which host contract/linker matches an extension's `api-version`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ApiContract {
-    /// Legacy core-WASM ABI (`wit/since_v0.1.0`, `src/host.rs`).
-    V0_1Core,
-    /// WebAssembly Component Model ABI (`wit/since_v0.2.0`, `src/component_host.rs`).
-    V0_2Component,
-    /// WebAssembly Component Model ABI with the v0.3 host surface
-    /// (`wit/since_v0.3.0`, `src/component_host.rs` kind worlds and
-    /// `src/v03_host.rs` `run-action` world).
-    V0_3Component,
+    /// WebAssembly Component Model ABI v0.4 (`wit/since_v0.4.0`).
+    V0_4Component,
 }
 
 impl ApiContract {
     /// Resolve the host contract for a parsed `(major, minor, patch)` API version.
     pub fn from_version(api: (u64, u64, u64)) -> Option<Self> {
         match (api.0, api.1) {
-            (0, 1) => Some(ApiContract::V0_1Core),
-            (0, 2) => Some(ApiContract::V0_2Component),
-            (0, 3) => Some(ApiContract::V0_3Component),
+            (0, 4) => Some(ApiContract::V0_4Component),
             _ => None,
         }
     }
@@ -176,7 +155,7 @@ impl ExtensionKind {
     /// auth guest can never ask for `collections.write`.
     ///
     /// `integration` is the synchronisation kind, and its commands run
-    /// on the v0.3 `run-action` world, whose whole point is the
+    /// on the v0.4 `run-action` world, whose whole point is the
     /// round trip: fetch from an outside service (`network`), read
     /// the scoped collection (`collections.read`), write the merged
     /// result back (`collections.write`). All three together are
@@ -927,10 +906,8 @@ pub fn parse_version(field: &'static str, value: &str) -> Result<(u64, u64, u64)
 
 /// Whether an extension written against `api` can run on this host.
 ///
-/// Mirrors Zed's multi-version WIT host: `0.1.x` (legacy core-WASM),
-/// `0.2.x` and `0.3.x` (WebAssembly Component Model) are supported
-/// simultaneously. A future minor (`0.4.x`) is refused until its
-/// contract and linker actually exist in this host.
+/// Only the canonical WIT v0.4.x contract (`0.4.x`) is supported;
+/// legacy `0.1.x`–`0.3.x` and future minors are refused.
 pub fn api_version_compatible(api: (u64, u64, u64)) -> bool {
     ApiContract::from_version(api).is_some()
 }

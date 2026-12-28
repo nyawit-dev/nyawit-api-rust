@@ -1208,26 +1208,59 @@ pub fn run() -> iced::Result {
         },
         ..iced::window::Settings::default()
     };
-    iced::application(boot::init, update::update, view)
-        .title("Nyawit API")
-        .font(include_bytes!("../../assets/fonts/lucide.ttf").as_slice())
-        .font(include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice())
-        .font(include_bytes!("../../assets/fonts/NotoSans-Regular.ttf").as_slice())
-        .font(include_bytes!("../../assets/fonts/NotoSans-Medium.ttf").as_slice())
-        .default_font(crate::ui::theme::UI_FONT)
-        .window(window)
-        .subscription(subscription::subscription)
-        .theme(app_theme)
-        .scale_factor(|state: &AppState| state.ui_scale as f32)
-        .exit_on_close_request(false)
-        .run()
+    iced::daemon(
+        move || {
+            let (main_id, open_main) = iced::window::open(window.clone());
+            let (mut state, init_task) = boot::init();
+            state.sidebar.main_window_id = Some(main_id);
+            (
+                state,
+                iced::Task::batch([
+                    open_main.map(|_| Message::App(crate::message::AppMsg::Noop)),
+                    init_task,
+                ]),
+            )
+        },
+        update::update,
+        view_window,
+    )
+    .title(window_title)
+    .font(include_bytes!("../../assets/fonts/lucide.ttf").as_slice())
+    .font(include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice())
+    .font(include_bytes!("../../assets/fonts/NotoSans-Regular.ttf").as_slice())
+    .font(include_bytes!("../../assets/fonts/NotoSans-Medium.ttf").as_slice())
+    .default_font(crate::ui::theme::UI_FONT)
+    .subscription(subscription::subscription)
+    .theme(app_theme)
+    .scale_factor(|state: &AppState, _window_id: iced::window::Id| state.ui_scale as f32)
+    .run()
 }
 
-fn app_theme(state: &AppState) -> iced::Theme {
+fn window_title(state: &AppState, window_id: iced::window::Id) -> String {
+    if let Some(win) = state
+        .sidebar
+        .extension_windows
+        .iter()
+        .find(|w| w.window_id == window_id)
+    {
+        return win.title.clone();
+    }
+    "Nyawit API".to_owned()
+}
+
+fn app_theme(state: &AppState, _window_id: iced::window::Id) -> iced::Theme {
     crate::ui::theme::Palette::iced_theme_for(state.theme_idx)
 }
 
-fn view(state: &AppState) -> Element<'_, Message> {
+fn view_window(state: &AppState, window_id: iced::window::Id) -> Element<'_, Message> {
+    if state
+        .sidebar
+        .extension_windows
+        .iter()
+        .any(|w| w.window_id == window_id)
+    {
+        return crate::ui::sidebar::extensions::os_window_view(state, state.tokens(), window_id);
+    }
     crate::ui::layout::view(state)
 }
 

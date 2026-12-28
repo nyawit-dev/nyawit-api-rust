@@ -333,10 +333,9 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
     // in the saved language; sessions from before the locale normalize
     // to English, as they were shown.
     crate::i18n::set_locale(&crate::state::session::normalize_locale(&sess.locale));
-    // Enabled theme/icon extensions paint from the first frame,
-    // like the built-in theme index above; with none enabled
-    // this also clears any override a previous workspace left.
-    let _ = crate::app::update::apply_data_extensions(state, None);
+    // Reconcile health, signer grants, data packs (theme/icon/component/
+    // snippet/chrome slots), and manifest metadata on restore.
+    let _ = crate::app::update::reconcile(state, None);
 }
 
 fn parse_sidebar_panel(s: &str) -> crate::message::SidebarPanel {

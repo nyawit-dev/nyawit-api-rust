@@ -60,6 +60,15 @@ pub(crate) fn render_component_slot<'a, M: Clone + 'a>(
     render_ui_tree(t, tree, on_action)
 }
 
+/// Interactive draft-text binding passed when rendering a live extension view
+/// whose `input` widgets may emit host-tracked updates before clicking Apply.
+pub(crate) struct UiInputBinding<'a, M> {
+    pub values: &'a std::collections::BTreeMap<(String, String, String), String>,
+    pub extension_id: &'a str,
+    pub view_id: &'a str,
+    pub on_input: std::rc::Rc<dyn Fn(String, String) -> M + 'a>,
+}
+
 /// Render a declarative [`UiTree`] using the active theme `Tokens`.
 /// Interactive nodes emit `on_action(action_id)` (or `action_id:value`).
 pub(crate) fn render_ui_tree<'a, M: Clone + 'a>(
@@ -67,10 +76,21 @@ pub(crate) fn render_ui_tree<'a, M: Clone + 'a>(
     tree: &'a UiTree,
     on_action: &dyn Fn(String) -> M,
 ) -> Element<'a, M> {
+    render_ui_tree_interactive(t, tree, on_action, None)
+}
+
+/// Render a declarative [`UiTree`] with interactive `input` widgets backed by
+/// host-owned draft state.
+pub(crate) fn render_ui_tree_interactive<'a, M: Clone + 'a>(
+    t: &'static Tokens,
+    tree: &'a UiTree,
+    on_action: &dyn Fn(String) -> M,
+    input_binding: Option<UiInputBinding<'a, M>>,
+) -> Element<'a, M> {
     if let Err(error) = validate_ui_tree(tree) {
         return error_card(t, format!("Invalid extension UI tree: {error}"));
     }
-    render_node(t, tree, tree.root, on_action)
+    render_node(t, tree, tree.root, on_action, input_binding.as_ref())
 }
 
 fn error_card<'a, M: 'a>(t: &'static Tokens, message: String) -> Element<'a, M> {
@@ -121,6 +141,7 @@ fn render_node<'a, M: Clone + 'a>(
     tree: &'a UiTree,
     idx: u32,
     on_action: &dyn Fn(String) -> M,
+    input_binding: Option<&UiInputBinding<'a, M>>,
 ) -> Element<'a, M> {
     let node: &UiNode = &tree.nodes[idx as usize];
     let overrides = style_override::active();
@@ -129,7 +150,7 @@ fn render_node<'a, M: Clone + 'a>(
             let children: Vec<Element<'a, M>> = node
                 .children
                 .iter()
-                .map(|&child| render_node(t, tree, child, on_action))
+                .map(|&child| render_node(t, tree, child, on_action, input_binding))
                 .collect();
             match node.direction {
                 UiDirection::Row => row(children).spacing(SPACE_XS).into(),
@@ -140,7 +161,7 @@ fn render_node<'a, M: Clone + 'a>(
             let children: Vec<Element<'a, M>> = node
                 .children
                 .iter()
-                .map(|&child| render_node(t, tree, child, on_action))
+                .map(|&child| render_node(t, tree, child, on_action, input_binding))
                 .collect();
             let inner: Element<'a, M> = if children.is_empty() {
                 text(node.text.as_deref().unwrap_or_default().to_owned())
@@ -211,14 +232,32 @@ fn render_node<'a, M: Clone + 'a>(
         }
         "input" => {
             let raw = node.text.as_deref().unwrap_or_default();
-            let (placeholder, value) = split_pair(raw);
-            let input = text_input(placeholder, value.unwrap_or_default())
+            let (placeholder, initial_value) = split_pair(raw);
+            let current_value = match (input_binding, node.action_id.as_deref()) {
+                (Some(binding), Some(action_id)) => binding
+                    .values
+                    .get(&(
+                        binding.extension_id.to_owned(),
+                        binding.view_id.to_owned(),
+                        action_id.to_owned(),
+                    ))
+                    .map(String::as_str)
+                    .or(initial_value)
+                    .unwrap_or_default(),
+                _ => initial_value.unwrap_or_default(),
+            };
+            let mut input = text_input(placeholder, current_value)
                 .size(TEXT_SM)
                 .padding([4, 8])
                 .style(move |_, status| field::field(t, status));
+            if let (Some(binding), Some(action_id)) = (input_binding, node.action_id.as_deref()) {
+                let on_input = std::rc::Rc::clone(&binding.on_input);
+                let aid = action_id.to_owned();
+                input = input.on_input(move |val| on_input(aid.clone(), val));
+            }
             match &node.action_id {
                 Some(action_id) => {
-                    let payload = format!("{action_id}:{}", value.unwrap_or_default());
+                    let payload = format!("{action_id}:{current_value}");
                     row![
                         input,
                         btn::button(t, "Apply", btn::Variant::Secondary, btn::Size::Compact)
@@ -343,7 +382,7 @@ fn render_node<'a, M: Clone + 'a>(
                 .collect();
             row(items).spacing(SPACE_XS).wrap().into()
         }
-        "table" => render_table(t, tree, node, on_action),
+        "table" => render_table(t, tree, node, on_action, input_binding),
         "progress" => {
             let value = node.text.as_deref().map_or(0.0, parse_progress);
             let bar_bg = t.raised;
@@ -364,7 +403,7 @@ fn render_node<'a, M: Clone + 'a>(
             let raw = node.text.as_deref().unwrap_or_default();
             let (label, hint) = split_pair(raw);
             let target: Element<'a, M> = if let Some(&first_child) = node.children.first() {
-                render_node(t, tree, first_child, on_action)
+                render_node(t, tree, first_child, on_action, input_binding)
             } else {
                 text(label.to_owned()).size(TEXT_SM).color(t.text).into()
             };
@@ -389,6 +428,7 @@ fn render_table<'a, M: Clone + 'a>(
     tree: &'a UiTree,
     node: &UiNode,
     on_action: &dyn Fn(String) -> M,
+    input_binding: Option<&UiInputBinding<'a, M>>,
 ) -> Element<'a, M> {
     let mut rows: Vec<Element<'a, M>> = Vec::new();
     if !node.children.is_empty() {
@@ -396,7 +436,7 @@ fn render_table<'a, M: Clone + 'a>(
             if i > 0 {
                 rows.push(hairline(t));
             }
-            rows.push(render_node(t, tree, child, on_action));
+            rows.push(render_node(t, tree, child, on_action, input_binding));
         }
     } else if let Some(raw) = node.text.as_deref() {
         for (row_idx, line_str) in raw.lines().take(MAX_TABLE_ROWS).enumerate() {

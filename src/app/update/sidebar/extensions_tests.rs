@@ -1,10 +1,17 @@
 use super::*;
 
-fn app() -> (AppState, crate::test_support::TempDir) {
+fn app() -> (
+    AppState,
+    crate::test_support::TempDir,
+    std::sync::MutexGuard<'static, ()>,
+) {
+    let guard = crate::ui::theme::contrast_tests::EXTENSION_THEME_TEST_MUTEX
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = crate::test_support::TempDir::new("extensions");
     let mut state = crate::app::boot::load(dir.path().to_path_buf());
     state.extension_ui.catalogs.put(ext_ui::fixture_catalog());
-    (state, dir)
+    (state, dir, guard)
 }
 
 const IMPORTER: &str = "acme.importer-postman-plus";
@@ -12,7 +19,7 @@ const JWT: &str = "komunitas.auth-jwt-helper";
 
 #[test]
 fn a_pending_confirmation_is_exclusive_and_never_leaks_across_selections() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     let _ = handle(
         &mut state,
         SidebarMsg::ExtensionVersionChosen(
@@ -85,7 +92,7 @@ fn a_pending_confirmation_is_exclusive_and_never_leaks_across_selections() {
 
 #[test]
 fn switching_the_example_auth_on_asks_before_it_grants() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     let id = nyawit_extensions::EXAMPLE_AUTH_ID;
     let sample = ext_ui::builtin(id).expect("sample in catalog");
 
@@ -159,7 +166,7 @@ fn switching_the_example_auth_on_asks_before_it_grants() {
 
 #[test]
 fn uninstall_and_store_removal_re_ask_when_their_facts_move() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     let _ = handle(
         &mut state,
         SidebarMsg::ExtensionInstallAsked(IMPORTER.into()),
@@ -245,7 +252,7 @@ fn uninstall_and_store_removal_re_ask_when_their_facts_move() {
 
 #[test]
 fn installed_switches_toggle_and_example_auth_syncs_the_signer() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     // Place the real example-auth payload on disk so payload
     // health checks pass (mirroring a downloaded default).
     let auth_dir = state
@@ -269,7 +276,7 @@ fn installed_switches_toggle_and_example_auth_syncs_the_signer() {
     // the example-auth signer is on from the start.
     let manifests = vec![
         nyawit_extensions::Manifest::from_toml(
-            "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+            "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
         )
         .expect("snippet manifest"),
         nyawit_extensions::example_auth_manifest(),
@@ -376,7 +383,7 @@ fn installed_switches_toggle_and_example_auth_syncs_the_signer() {
         .expect("uninstall snippet pack");
     state.extension_enabled.insert(snippets.to_owned(), false);
     let manifest = nyawit_extensions::Manifest::from_toml(
-        "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+        "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
     )
     .expect("snippet manifest");
     defaults_ready(&mut state, Ok(Box::new((None, vec![manifest]))));
@@ -385,14 +392,14 @@ fn installed_switches_toggle_and_example_auth_syncs_the_signer() {
 
 #[test]
 fn safe_mode_registers_no_defaults_and_enables_nothing() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     state.extension_ui.installed.enter_safe_mode();
     // A defaults payload arriving while safe mode is on (the
     // download started before, or was raced) must not register
     // or enable any default extension.
     let manifests = vec![
         nyawit_extensions::Manifest::from_toml(
-            "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+            "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
         )
         .expect("snippet manifest"),
         nyawit_extensions::example_auth_manifest(),
@@ -447,7 +454,7 @@ fn install_data_pack(
     std::fs::write(
         dir.join("extension.toml"),
         format!(
-            "id = \"{id}\"\nname = \"{name}\"\nversion = \"0.1.0\"\napi-version = \"0.1.0\"\nkind = \"{kind}\"\ndescription = \"Paket.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n"
+            "id = \"{id}\"\nname = \"{name}\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"{kind}\"\ndescription = \"Paket.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n"
         ),
     )
     .expect("manifest");
@@ -479,10 +486,7 @@ fn install_data_pack(
 
 #[test]
 fn theme_and_icon_defaults_apply_and_toggle() {
-    let _guard = crate::ui::theme::contrast_tests::EXTENSION_THEME_TEST_MUTEX
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     install_data_pack(
         &mut state,
         nyawit_extensions::THEME_HUTAN_ID,
@@ -530,25 +534,55 @@ fn theme_and_icon_defaults_apply_and_toggle() {
         Some(nyawit_extensions::ICONS_DASAR_ID)
     );
 
-    // The theme switch is a radio: flipping the inactive Siang pack
-    // selects it without disabling Hutan.
+    // Enable != Select (VS Code style): toggling Siang off disables Siang
+    // while Hutan stays enabled and active; re-enabling Siang keeps Hutan
+    // active until the user selects Siang in Settings -> Appearance.
     let _ = handle(
         &mut state,
         SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_SIANG_ID.into()),
+    );
+    assert!(
+        !state
+            .extension_ui
+            .installed(nyawit_extensions::THEME_SIANG_ID)
+            .expect("siang record")
+            .enabled
+    );
+    assert_eq!(
+        crate::ui::theme::Palette::extension_theme_id().as_deref(),
+        Some(nyawit_extensions::THEME_HUTAN_ID)
+    );
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_SIANG_ID.into()),
+    );
+    assert!(
+        state
+            .extension_ui
+            .installed(nyawit_extensions::THEME_SIANG_ID)
+            .expect("siang re-enabled")
+            .enabled
+    );
+    assert_eq!(
+        crate::ui::theme::Palette::extension_theme_id().as_deref(),
+        Some(nyawit_extensions::THEME_HUTAN_ID),
+        "enabling a second theme extension must not hijack the active theme"
+    );
+
+    // Selecting Siang in Settings -> Appearance switches to it while Hutan
+    // stays enabled.
+    let _ = crate::app::update::settings::handle(
+        &mut state,
+        crate::message::SettingsMsg::ExtensionThemeSelected {
+            extension_id: nyawit_extensions::THEME_SIANG_ID.into(),
+            path: "theme.json".into(),
+        },
     );
     assert_eq!(
         crate::ui::theme::Palette::extension_theme_id().as_deref(),
         Some(nyawit_extensions::THEME_SIANG_ID)
     );
     assert!(!state.tokens().dark);
-    assert!(
-        state
-            .extension_ui
-            .installed(nyawit_extensions::THEME_HUTAN_ID)
-            .expect("hutan record")
-            .enabled,
-        "enabling Siang must not disable Hutan"
-    );
 
     // Switching Siang off falls back to Hutan (still enabled); switching Hutan
     // off returns to the built-in theme. The icon pack toggles the same way.
@@ -598,7 +632,7 @@ fn theme_and_icon_defaults_apply_and_toggle() {
 }
 #[test]
 fn a_busy_extension_refuses_a_second_mutating_action() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     install_fixture(
         &mut state,
         IMPORTER,
@@ -647,7 +681,7 @@ fn a_busy_extension_refuses_a_second_mutating_action() {
 
 #[test]
 fn a_pending_repair_never_starts_under_an_open_confirmation() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     install_fixture(
         &mut state,
         IMPORTER,
@@ -679,7 +713,7 @@ fn a_pending_repair_never_starts_under_an_open_confirmation() {
 
 #[test]
 fn a_catalog_fetched_for_a_removed_store_is_not_cached() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     // The store was removed while its catalog fetched; the
     // late result must not resurrect its catalog in the
     // cache (a store re-added under the same id would be
@@ -698,7 +732,7 @@ fn a_catalog_fetched_for_a_removed_store_is_not_cached() {
 
 #[test]
 fn a_corrupt_theme_stays_off_its_surface_until_repaired() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     install_data_pack(
         &mut state,
         nyawit_extensions::THEME_HUTAN_ID,
@@ -749,7 +783,7 @@ fn install_fixture(state: &mut AppState, id: &str, version: nyawit_extensions::V
 
 #[test]
 fn repair_is_one_click_and_keeps_version_pin_and_switch() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     install_fixture(
         &mut state,
         IMPORTER,
@@ -815,7 +849,7 @@ fn repair_is_one_click_and_keeps_version_pin_and_switch() {
 
 #[test]
 fn repair_with_new_permissions_asks_before_granting() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     install_fixture(
         &mut state,
         IMPORTER,
@@ -897,7 +931,7 @@ fn repair_with_new_permissions_asks_before_granting() {
 
 #[test]
 fn auto_update_applies_unpinned_and_notifies_pinned_once() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     let theme = "dev.nyawit.theme-sawit-senja";
     install_fixture(&mut state, theme, nyawit_extensions::Version::new(1, 0, 0));
     install_fixture(
@@ -963,7 +997,7 @@ fn auto_update_applies_unpinned_and_notifies_pinned_once() {
 
 #[test]
 fn auto_update_in_safe_mode_notifies_and_applies_nothing() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     let theme = "dev.nyawit.theme-sawit-senja";
     install_fixture(&mut state, theme, nyawit_extensions::Version::new(1, 0, 0));
     state.extension_ui.installed.enter_safe_mode();
@@ -988,7 +1022,7 @@ fn auto_update_in_safe_mode_notifies_and_applies_nothing() {
 
 #[test]
 fn auto_update_tick_respects_the_interval() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     state.extension_ui.auto_update_last_check_unix = Some(now_unix());
     let _ = handle(&mut state, SidebarMsg::ExtensionAutoUpdateTick);
     assert!(
@@ -1014,7 +1048,7 @@ fn auto_update_tick_respects_the_interval() {
 
 #[test]
 fn local_folder_install_asks_first_then_overrides_same_id() {
-    let (mut state, dir) = app();
+    let (mut state, dir, _theme_guard) = app();
     // A store copy of the importer is installed first.
     let _ = handle(
         &mut state,
@@ -1041,7 +1075,7 @@ fn local_folder_install_asks_first_then_overrides_same_id() {
     std::fs::write(
         source.join("extension.toml"),
         format!(
-            "id = \"{IMPORTER}\"\nname = \"Importer Dev\"\nversion = \"2.1.0\"\napi-version = \"0.1.0\"\nkind = \"importer\"\ndescription = \"Dev.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = [\"collections.write\"]\nentry = \"importer.wasm\"\n"
+            "id = \"{IMPORTER}\"\nname = \"Importer Dev\"\nversion = \"2.1.0\"\napi-version = \"0.4.0\"\nkind = \"importer\"\ndescription = \"Dev.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = [\"collections.write\"]\nentry = \"importer.wasm\"\n"
         ),
     )
     .expect("manifest");
@@ -1113,7 +1147,7 @@ fn local_folder_install_asks_first_then_overrides_same_id() {
 
 #[test]
 fn failed_store_fetch_keeps_the_cached_catalog_offline() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     assert!(state.extension_ui.market_entry(IMPORTER).is_some());
     let _ = handle(
         &mut state,
@@ -1155,7 +1189,7 @@ fn failed_store_fetch_keeps_the_cached_catalog_offline() {
 
 #[test]
 fn workspace_ui_view_opens_renders_and_closes() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     state.sidebar.extension_selected = Some("dev.nyawit.ui-dashboard".into());
     let _ = handle(
         &mut state,
@@ -1166,41 +1200,67 @@ fn workspace_ui_view_opens_renders_and_closes() {
         },
     );
     assert!(state.sidebar.extension_selected.is_none());
-    assert_eq!(
-        state.sidebar.extension_workspace_view,
-        Some((
-            "dev.nyawit.ui-dashboard".into(),
-            "dashboard".into(),
-            "API Health Dashboard".into(),
-        ))
-    );
-    state.sidebar.extension_ui_panel = Some((
-        "dev.nyawit.ui-dashboard".into(),
-        "dashboard".into(),
-        nyawit_extensions::UiTree {
-            root: 0,
-            nodes: vec![nyawit_extensions::UiNode {
-                kind: "heading".into(),
-                text: Some("Dashboard".into()),
-                action_id: None,
-                direction: nyawit_extensions::UiDirection::Row,
-                children: vec![],
-            }],
+    let active = state
+        .sidebar
+        .active_extension_workspace_tab()
+        .expect("active tab");
+    assert_eq!(active.extension_id, "dev.nyawit.ui-dashboard");
+    assert_eq!(active.view_id, "dashboard");
+    assert_eq!(active.title, "API Health Dashboard");
+
+    // Opening a second view opens a second tab; reopening the first focuses it.
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionWorkspaceViewOpen {
+            extension_id: "dev.nyawit.ui-metrics".into(),
+            view_id: "metrics".into(),
+            title: "Metrics".into(),
         },
-    ));
+    );
+    assert_eq!(state.sidebar.extension_workspace_tabs.len(), 2);
+    assert_eq!(state.sidebar.active_extension_tab, Some(1));
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionWorkspaceTabSelected {
+            extension_id: "dev.nyawit.ui-dashboard".into(),
+            view_id: "dashboard".into(),
+        },
+    );
+    assert_eq!(state.sidebar.active_extension_tab, Some(0));
+
+    state.sidebar.extension_workspace_tabs[0].tree = Some(nyawit_extensions::UiTree {
+        root: 0,
+        nodes: vec![nyawit_extensions::UiNode {
+            kind: "heading".into(),
+            text: Some("Dashboard".into()),
+            action_id: None,
+            direction: nyawit_extensions::UiDirection::Row,
+            children: vec![],
+        }],
+    });
     let t = crate::ui::theme::Tokens::for_theme(0);
     {
         let _view = crate::ui::sidebar::extensions::workspace_ui_view(&state, t);
     }
 
+    // Closing the active tab falls back to the remaining tab; closing that empties the list.
     let _ = handle(&mut state, SidebarMsg::ExtensionWorkspaceViewClosed);
-    assert!(state.sidebar.extension_workspace_view.is_none());
+    assert_eq!(state.sidebar.extension_workspace_tabs.len(), 1);
+    assert_eq!(
+        state
+            .sidebar
+            .active_extension_workspace_tab()
+            .map(|t| t.view_id.as_str()),
+        Some("metrics")
+    );
+    let _ = handle(&mut state, SidebarMsg::ExtensionWorkspaceViewClosed);
+    assert!(state.sidebar.active_extension_workspace_tab().is_none());
     assert!(state.sidebar.extension_ui_panel.is_none());
 }
 
 #[test]
 fn contributed_views_dock_by_location_without_duplicates() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     state.sidebar.extension_views_schema.insert(
         "dev.nyawit.panel-demo".into(),
         vec![
@@ -1238,7 +1298,7 @@ fn contributed_views_dock_by_location_without_duplicates() {
             },
         );
     }
-    assert!(state.sidebar.extension_workspace_view.is_none());
+    assert!(state.sidebar.active_extension_workspace_tab().is_none());
     assert_eq!(state.sidebar.extension_panels.len(), 2);
     assert_eq!(
         state.sidebar.extension_panels[0].placement,
@@ -1297,7 +1357,7 @@ fn contributed_views_dock_by_location_without_duplicates() {
 
 #[test]
 fn opening_marketplace_tab_refreshes_cached_catalog() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     state.extension_ui.catalog_status = ext_ui::CatalogStatus::Cached;
     let _ = handle(
         &mut state,
@@ -1311,7 +1371,7 @@ fn opening_marketplace_tab_refreshes_cached_catalog() {
 
 #[test]
 fn opening_the_extensions_panel_refreshes_the_catalog_on_any_tab() {
-    let (mut state, _dir) = app();
+    let (mut state, _dir, _theme_guard) = app();
     state.sidebar.extension_tab = ExtTab::Installed;
     state.extension_ui.catalog_status = ext_ui::CatalogStatus::Cached;
     let _ = crate::app::update::update(
@@ -1324,5 +1384,161 @@ fn opening_the_extensions_panel_refreshes_the_catalog_on_any_tab() {
         state.extension_ui.catalog_status,
         ext_ui::CatalogStatus::Loading,
         "opening the panel refreshes instead of showing the cache as current"
+    );
+}
+
+#[test]
+fn v04_ui_actions_and_input_drafts_dispatch_end_to_end() {
+    let (mut state, _dir, _theme_guard) = app();
+    let ext_id = "dev.test.v04";
+    let ext_dir = state.data_dir.join("extensions").join(ext_id);
+    std::fs::create_dir_all(&ext_dir).expect("ext dir");
+    std::fs::write(
+        ext_dir.join("extension.toml"),
+        r#"
+id = "dev.test.v04"
+name = "V04 Demo"
+version = "1.0.0"
+api-version = "0.4.0"
+kind = "ui"
+description = "V04 action dispatch test"
+author = "Test"
+license = "MIT"
+permissions = ["ui.panel"]
+entry = "ui.wasm"
+
+[[settings]]
+key = "density"
+title = "Density"
+type = "string"
+default = "normal"
+
+[[views]]
+id = "main"
+title = "Main View"
+location = "tab"
+"#,
+    )
+    .expect("manifest");
+    state
+        .extension_ui
+        .installed
+        .register(nyawit_extensions::InstalledExtension {
+            id: ext_id.to_owned(),
+            name: "V04 Demo".to_owned(),
+            kind: nyawit_extensions::ExtensionKind::Ui,
+            version: nyawit_extensions::Version::new(1, 0, 0),
+            source: nyawit_extensions::InstallSource::Local,
+            enabled: true,
+            granted_permissions: vec![nyawit_extensions::Permission::UiPanel],
+            granted_capabilities: Vec::new(),
+            pinned_version: None,
+            previous_version: None,
+            checksum_sha256: None,
+            installed_at_unix: None,
+        })
+        .expect("register");
+
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionUiActionsReady {
+            extension_id: ext_id.to_owned(),
+            title: "Run".to_owned(),
+            actions: vec![
+                nyawit_extensions::UiAction::Notify("saved".to_owned()),
+                nyawit_extensions::UiAction::SetSetting {
+                    key: "density".to_owned(),
+                    value: "compact".to_owned(),
+                },
+                nyawit_extensions::UiAction::SetSetting {
+                    key: "undeclared".to_owned(),
+                    value: "evil".to_owned(),
+                },
+                nyawit_extensions::UiAction::OpenView {
+                    view_id: "main".to_owned(),
+                    location: "tab".to_owned(),
+                },
+            ],
+        },
+    );
+    assert_eq!(
+        state
+            .extension_ui
+            .settings_values
+            .get(ext_id)
+            .and_then(|m| m.get("density"))
+            .map(String::as_str),
+        Some("compact")
+    );
+    assert!(
+        state
+            .extension_ui
+            .settings_values
+            .get(ext_id)
+            .and_then(|m| m.get("undeclared"))
+            .is_none(),
+        "undeclared settings must be ignored"
+    );
+    let active = state
+        .sidebar
+        .active_extension_workspace_tab()
+        .expect("main tab open");
+    assert_eq!(active.extension_id, ext_id);
+    assert_eq!(active.view_id, "main");
+    assert_eq!(active.title, "Main View");
+    assert!(
+        state
+            .sidebar
+            .extension_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("saved") && n.contains("updated setting density"))
+    );
+
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionUiActionsReady {
+            extension_id: ext_id.to_owned(),
+            title: "Close".to_owned(),
+            actions: vec![nyawit_extensions::UiAction::CloseView("main".to_owned())],
+        },
+    );
+    assert!(state.sidebar.active_extension_workspace_tab().is_none());
+
+    // Invalid javascript: URL must reject the whole batch cleanly.
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionUiActionsReady {
+            extension_id: ext_id.to_owned(),
+            title: "Bad".to_owned(),
+            actions: vec![nyawit_extensions::UiAction::OpenUrl(
+                "javascript:alert(1)".to_owned(),
+            )],
+        },
+    );
+    assert!(
+        state
+            .sidebar
+            .extension_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("rejected invalid UI actions"))
+    );
+
+    // Interactive input draft updates cleanly.
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionUiInputChanged {
+            extension_id: ext_id.to_owned(),
+            view_id: "main".to_owned(),
+            action_id: "filter".to_owned(),
+            value: "hello".to_owned(),
+        },
+    );
+    assert_eq!(
+        state
+            .sidebar
+            .extension_ui_inputs
+            .get(&(ext_id.to_owned(), "main".to_owned(), "filter".to_owned()))
+            .map(String::as_str),
+        Some("hello")
     );
 }
