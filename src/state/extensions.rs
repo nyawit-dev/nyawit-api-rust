@@ -78,7 +78,8 @@ impl ExtensionOpTracker {
 
     /// Cancel and clear state for all views belonging to `extension_id`.
     pub fn clear_extension(&mut self, extension_id: &str) {
-        self.latest_by_view.retain(|(eid, _), _| eid != extension_id);
+        self.latest_by_view
+            .retain(|(eid, _), _| eid != extension_id);
         self.loading.retain(|(eid, _)| eid != extension_id);
         self.errors.retain(|(eid, _), _| eid != extension_id);
     }
@@ -99,7 +100,10 @@ mod tests {
         assert!(tracker.is_current(op2, &key));
 
         assert!(!tracker.finish_ok(op1, &key), "stale ok ignored");
-        assert!(!tracker.finish_err(op1, &key, "old err".into()), "stale err ignored");
+        assert!(
+            !tracker.finish_err(op1, &key, "old err".into()),
+            "stale err ignored"
+        );
         assert!(tracker.is_loading("dev.a", "main"));
 
         assert!(tracker.finish_err(op2, &key, "boom".into()));
@@ -114,6 +118,9 @@ mod tests {
 
         let op4 = tracker.begin(key.clone());
         tracker.clear_extension("dev.a");
-        assert!(!tracker.finish_ok(op4, &key), "cleared view ignores late result");
+        assert!(
+            !tracker.finish_ok(op4, &key),
+            "cleared view ignores late result"
+        );
     }
 }

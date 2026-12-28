@@ -1415,7 +1415,8 @@ fn v04_extension_world_end_to_end() {
     let ext =
         nyawit_extensions::V04Extension::from_component_bytes(&bytes).expect("loads v04 component");
     let make_ctx = || {
-        let mut ctx = nyawit_extensions::V04HostContext::new("dev.nyawit.v04-mini".to_owned(), vec![]);
+        let mut ctx =
+            nyawit_extensions::V04HostContext::new("dev.nyawit.v04-mini".to_owned(), vec![]);
         ctx.surface_context = nyawit_extensions::V04SurfaceContext {
             surface: "command".to_owned(),
             active_workspace: Some("/ws".to_owned()),
@@ -1487,7 +1488,10 @@ fn example_auth_wasm_matches_v04_component_source() {
         std::fs::write(&wasm_path, &built).expect("write example_auth.wasm");
     }
     let disk = std::fs::read(&wasm_path).expect("read example_auth.wasm");
-    assert!(is_wasm_component(&disk), "example_auth.wasm must be a v0.4.0 component");
+    assert!(
+        is_wasm_component(&disk),
+        "example_auth.wasm must be a v0.4.0 component"
+    );
     assert_eq!(
         disk, built,
         "example_auth.wasm is out of sync with example_auth_v04.wat; rerun with NYAWIT_REGEN_EXAMPLE_AUTH=1"

@@ -21,9 +21,11 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
 
     if state.extension_ui.installed.safe_mode() {
         page = page.push(
-            text("Safe mode is on — all extensions are paused until you turn it off in Extensions.")
-                .size(TEXT_SM)
-                .color(t.status.warning),
+            text(
+                "Safe mode is on — all extensions are paused until you turn it off in Extensions.",
+            )
+            .size(TEXT_SM)
+            .color(t.status.warning),
         );
     }
 
@@ -51,9 +53,9 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             },
             btn::Size::Compact,
         )
-        .on_press(Message::Settings(SettingsMsg::ExtensionDefaultAuthSelected(
-            None,
-        )))
+        .on_press(Message::Settings(
+            SettingsMsg::ExtensionDefaultAuthSelected(None),
+        ))
         .into(),
         btn::button(
             t,
@@ -65,9 +67,9 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             },
             btn::Size::Compact,
         )
-        .on_press(Message::Settings(SettingsMsg::ExtensionDefaultAuthSelected(
-            Some("none".to_owned()),
-        )))
+        .on_press(Message::Settings(
+            SettingsMsg::ExtensionDefaultAuthSelected(Some("none".to_owned())),
+        ))
         .into(),
     ];
     for (id, name) in &auth_providers {
@@ -83,9 +85,9 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
                 },
                 btn::Size::Compact,
             )
-            .on_press(Message::Settings(SettingsMsg::ExtensionDefaultAuthSelected(
-                Some(id.clone()),
-            )))
+            .on_press(Message::Settings(
+                SettingsMsg::ExtensionDefaultAuthSelected(Some(id.clone())),
+            ))
             .into(),
         );
     }
@@ -101,29 +103,26 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
         ));
 
     // 2. Snippet Packs
-    let snippet_content: Element<'a, Message> = if state
-        .extension_ui
-        .available_snippet_packs
-        .is_empty()
-    {
-        hint(t, "No enabled snippet packs found.").into()
-    } else {
-        let mut rows = column![].spacing(SPACE_MD);
-        for (id, name, js_count) in &state.extension_ui.available_snippet_packs {
-            let active = !state.extension_ui.disabled_snippet_packs.contains(id);
-            rows = rows.push(setting_row(
-                t,
-                name.clone(),
-                format!("{id} · {js_count} script snippet(s)"),
-                switch(
+    let snippet_content: Element<'a, Message> =
+        if state.extension_ui.available_snippet_packs.is_empty() {
+            hint(t, "No enabled snippet packs found.").into()
+        } else {
+            let mut rows = column![].spacing(SPACE_MD);
+            for (id, name, js_count) in &state.extension_ui.available_snippet_packs {
+                let active = !state.extension_ui.disabled_snippet_packs.contains(id);
+                rows = rows.push(setting_row(
                     t,
-                    active,
-                    Message::Settings(SettingsMsg::ExtensionSnippetPackToggled(id.clone())),
-                ),
-            ));
-        }
-        rows.into()
-    };
+                    name.clone(),
+                    format!("{id} · {js_count} script snippet(s)"),
+                    switch(
+                        t,
+                        active,
+                        Message::Settings(SettingsMsg::ExtensionSnippetPackToggled(id.clone())),
+                    ),
+                ));
+            }
+            rows.into()
+        };
     page = page
         .push(Space::new().height(SPACE_2XL))
         .push(rule(t))

@@ -1,6 +1,9 @@
 //! Store catalog fetching, caching, and offline fallback handlers.
 
-use super::{AppState, Message, SidebarMsg, display_name, notice, notify_outside, refresh_health, repair_asked};
+use super::{
+    AppState, Message, SidebarMsg, display_name, notice, notify_outside, refresh_health,
+    repair_asked,
+};
 
 /// Fetch every enabled store's catalog when the panel opens: first load, a
 /// restored cache to refresh, or a retry after a failure.

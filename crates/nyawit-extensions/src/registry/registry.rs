@@ -2242,12 +2242,11 @@ mod tests {
 
         // 1. Malformed checksum is rejected before any network call.
         assert!(
-            verify_plan_trust(&make_plan(official_src.clone(), "bad-sha", None), None, &[]).is_err()
+            verify_plan_trust(&make_plan(official_src.clone(), "bad-sha", None), None, &[])
+                .is_err()
         );
         // 2. Official unsigned release is hard-rejected.
-        assert!(
-            verify_plan_trust(&make_plan(official_src, &valid_sha, None), None, &[]).is_err()
-        );
+        assert!(verify_plan_trust(&make_plan(official_src, &valid_sha, None), None, &[]).is_err());
 
         // 3. Pinned custom store requires valid non-revoked Ed25519 signature.
         let rng = ring::rand::SystemRandom::new();
@@ -2269,8 +2268,12 @@ mod tests {
         };
 
         assert!(
-            verify_plan_trust(&make_plan(custom_src.clone(), &valid_sha, None), Some(&pub_b64), &[])
-                .is_err(),
+            verify_plan_trust(
+                &make_plan(custom_src.clone(), &valid_sha, None),
+                Some(&pub_b64),
+                &[]
+            )
+            .is_err(),
             "pinned custom store must refuse unsigned release"
         );
         verify_plan_trust(

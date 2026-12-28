@@ -31,8 +31,8 @@ mod runtime;
 #[path = "runtime/settings.rs"]
 mod settings;
 
-use catalog::{catalog_ready, fetch_store_catalogs_task, store_catalogs_ready};
 pub(crate) use catalog::fetch_catalog_task;
+use catalog::{catalog_ready, fetch_store_catalogs_task, store_catalogs_ready};
 use confirm::{ask_local_install, confirm, pick_local_folder};
 pub(crate) use data::{apply_data_extensions, refresh_component_slots};
 pub(crate) use install::{auto_update_task, cleanup_task, defaults_task};
@@ -42,8 +42,8 @@ use maintenance::{
 };
 pub(crate) use runtime::reconcile;
 use runtime::{
-    active_candidates, build_v04_context, cache_extension_metadata, corrupt_reason,
-    refresh_health, try_run_v04_command,
+    active_candidates, build_v04_context, cache_extension_metadata, corrupt_reason, refresh_health,
+    try_run_v04_command,
 };
 
 fn now_unix() -> u64 {
@@ -179,7 +179,11 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                 .unwrap_or(nyawit_extensions::ViewPlacement::Tab);
             // Enforce placement-specific permissions when an installed record exists.
             if let Some(record) = state.extension_ui.installed(&extension_id) {
-                if !state.extension_ui.installed.effective_enabled(&extension_id) {
+                if !state
+                    .extension_ui
+                    .installed
+                    .effective_enabled(&extension_id)
+                {
                     notice(
                         state,
                         format!("Extension {extension_id} is disabled or in safe mode."),
@@ -218,7 +222,11 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                     nyawit_extensions::record_audit(
                         &extension_id,
                         "view.open.denied",
-                        &format!("{view_id} ({}) missing {}", placement.as_str(), required_perm.as_str()),
+                        &format!(
+                            "{view_id} ({}) missing {}",
+                            placement.as_str(),
+                            required_perm.as_str()
+                        ),
                     );
                     notice(
                         state,
@@ -262,16 +270,15 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                         min_size: Some(iced::Size::new(360.0, 260.0)),
                         ..Default::default()
                     });
-                    state
-                        .sidebar
-                        .extension_windows
-                        .push(crate::state::sidebar::OpenExtensionWindow {
+                    state.sidebar.extension_windows.push(
+                        crate::state::sidebar::OpenExtensionWindow {
                             window_id: win_id,
                             extension_id: extension_id.clone(),
                             view_id: view_id.clone(),
                             title,
                             tree: None,
-                        });
+                        },
+                    );
                     task.map(|_| Message::App(crate::message::AppMsg::Noop))
                 };
                 let ui_task = handle(
@@ -571,7 +578,11 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                     }
                 }
                 Err(err) => {
-                    if !state.sidebar.extension_ops.finish_err(op, &key, err.clone()) {
+                    if !state
+                        .sidebar
+                        .extension_ops
+                        .finish_err(op, &key, err.clone())
+                    {
                         return iced::Task::none();
                     }
                     nyawit_extensions::record_extension_failure(&extension_id, &err);
@@ -686,14 +697,17 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                             .sidebar
                             .extension_ops
                             .clear_view(&extension_id, &view_id);
-                        state.sidebar.extension_panels.retain(|p| {
-                            !(p.extension_id == extension_id && p.view_id == view_id)
-                        });
+                        state
+                            .sidebar
+                            .extension_panels
+                            .retain(|p| !(p.extension_id == extension_id && p.view_id == view_id));
                         if state
                             .sidebar
                             .extension_settings_view
                             .as_ref()
-                            .is_some_and(|sv| sv.extension_id == extension_id && sv.view_id == view_id)
+                            .is_some_and(|sv| {
+                                sv.extension_id == extension_id && sv.view_id == view_id
+                            })
                         {
                             state.sidebar.extension_settings_view = None;
                         }
@@ -977,9 +991,7 @@ fn toggle_extension(state: &mut AppState, id: &str) -> iced::Task<Message> {
                     {
                         state.sidebar.extension_settings_view = None;
                     }
-                    state
-                        .sidebar
-                        .close_all_extension_workspace_tabs_for(id);
+                    state.sidebar.close_all_extension_workspace_tabs_for(id);
                     if state
                         .sidebar
                         .extension_ui_panel

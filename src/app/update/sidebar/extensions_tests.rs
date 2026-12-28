@@ -1676,7 +1676,11 @@ view = "prefs"
         Some("real error")
     );
     // Grant ui.settings and open inline in Settings -> Extensions.
-    let mut updated = state.extension_ui.installed(ext_id).expect("record").clone();
+    let mut updated = state
+        .extension_ui
+        .installed(ext_id)
+        .expect("record")
+        .clone();
     updated
         .granted_permissions
         .push(nyawit_extensions::Permission::UiSettings);

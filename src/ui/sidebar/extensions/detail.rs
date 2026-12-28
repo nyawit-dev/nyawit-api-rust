@@ -160,11 +160,12 @@ pub(crate) fn render_surface_body<'a>(
                 .align_y(Alignment::Center),
                 body_text(t, err.to_owned()),
                 row![
-                    btn::button(t, "Reload", btn::Variant::Secondary, btn::Size::Compact)
-                        .on_press(Message::Sidebar(SidebarMsg::ExtensionUiOpen {
+                    btn::button(t, "Reload", btn::Variant::Secondary, btn::Size::Compact).on_press(
+                        Message::Sidebar(SidebarMsg::ExtensionUiOpen {
                             extension_id: ext_id.to_owned(),
                             view_id: view_id.to_owned(),
-                        })),
+                        })
+                    ),
                     btn::button(t, "Disable", btn::Variant::Ghost, btn::Size::Compact).on_press(
                         Message::Sidebar(SidebarMsg::ExtensionToggled(ext_id.to_owned())),
                     ),
@@ -276,13 +277,8 @@ pub(crate) fn os_window_view<'a>(
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);
 
-    let body: Element<'a, Message> = render_surface_body(
-        state,
-        t,
-        &win.extension_id,
-        &win.view_id,
-        win.tree.as_ref(),
-    );
+    let body: Element<'a, Message> =
+        render_surface_body(state, t, &win.extension_id, &win.view_id, win.tree.as_ref());
     container(
         column![
             container(header)
@@ -398,8 +394,7 @@ pub(crate) fn workspace_ui_view<'a>(
         _ => None,
     };
     let active_tree = active_tab.tree.as_ref().or(fallback_tree);
-    let content: Element<'a, Message> =
-        render_surface_body(state, t, ext_id, view_id, active_tree);
+    let content: Element<'a, Message> = render_surface_body(state, t, ext_id, view_id, active_tree);
 
     scroll::visible(
         t,

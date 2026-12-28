@@ -311,10 +311,7 @@ pub(super) fn confirm(state: &mut AppState) -> iced::Task<Message> {
                             .sidebar
                             .extension_windows
                             .retain(|win| win.extension_id != record.id);
-                        state
-                            .sidebar
-                            .extension_ops
-                            .clear_extension(&record.id);
+                        state.sidebar.extension_ops.clear_extension(&record.id);
                         if state
                             .sidebar
                             .extension_settings_view

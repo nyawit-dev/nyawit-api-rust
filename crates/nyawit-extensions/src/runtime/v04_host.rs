@@ -212,11 +212,7 @@ impl v04_bindings::nyawit::extensions::host::Host for V04State {
         self.ctx.variables.get_non_secret(&name).map(str::to_owned)
     }
 
-    fn log(
-        &mut self,
-        level: v04_bindings::nyawit::extensions::host::LogLevel,
-        message: String,
-    ) {
+    fn log(&mut self, level: v04_bindings::nyawit::extensions::host::LogLevel, message: String) {
         use v04_bindings::nyawit::extensions::host::LogLevel;
         if self
             .budget
@@ -317,7 +313,10 @@ impl v04_bindings::nyawit::extensions::host::Host for V04State {
         })
     }
 
-    fn collection_get_json(&mut self, collection_id: String) -> std::result::Result<String, String> {
+    fn collection_get_json(
+        &mut self,
+        collection_id: String,
+    ) -> std::result::Result<String, String> {
         self.budget
             .charge(HostCallKind::Collection, collection_id.len())?;
         if !self.ctx.has(Permission::CollectionsRead) {
@@ -502,11 +501,7 @@ impl V04Extension {
         Ok(tree)
     }
 
-    pub fn handle_ui_event(
-        &self,
-        event: &UiEvent,
-        ctx: V04HostContext,
-    ) -> Result<Vec<UiAction>> {
+    pub fn handle_ui_event(&self, event: &UiEvent, ctx: V04HostContext) -> Result<Vec<UiAction>> {
         let wit_ctx = to_wit_context(&ctx.surface_context);
         let wit_event = v04_bindings::nyawit::extensions::host::UiEvent {
             view_id: event.view_id.clone(),
@@ -553,9 +548,7 @@ pub fn load_v04_from_dir(
     Ok(Arc::new(V04Extension::from_component_bytes(&bytes)?))
 }
 
-fn to_wit_context(
-    ctx: &V04SurfaceContext,
-) -> v04_bindings::nyawit::extensions::host::HostContext {
+fn to_wit_context(ctx: &V04SurfaceContext) -> v04_bindings::nyawit::extensions::host::HostContext {
     v04_bindings::nyawit::extensions::host::HostContext {
         surface: ctx.surface.clone(),
         active_workspace: ctx.active_workspace.clone(),

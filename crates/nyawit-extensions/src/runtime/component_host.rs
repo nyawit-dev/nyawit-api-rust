@@ -33,8 +33,8 @@ use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 
 use crate::error::{ExtensionError, Result};
 use crate::host::{
-    DEFAULT_FUEL, MAX_MODULE_BYTES, REDACTED, SignRequest, SignResponse, Variables,
-    redact_body, redact_collection_json, redact_sign_request, validate_sign_response,
+    DEFAULT_FUEL, MAX_MODULE_BYTES, REDACTED, SignRequest, SignResponse, Variables, redact_body,
+    redact_collection_json, redact_sign_request, validate_sign_response,
 };
 use crate::host_budget::{DeadlineWatchdog, HostCallBudget, HostCallKind, KIND_HOOK_DEADLINE};
 use crate::manifest::{ApiContract, ExtensionKind, Manifest, SUPPORTED_API_VERSIONS_LABEL};

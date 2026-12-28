@@ -137,8 +137,8 @@ pub(crate) fn when_clause_matches(when: Option<&str>, state: &AppState) -> bool 
     let Some(raw) = when.map(str::trim).filter(|s| !s.is_empty()) else {
         return true;
     };
-    let workspace_open = !state.collections.is_empty()
-        || !state.workspace_dir.as_os_str().is_empty();
+    let workspace_open =
+        !state.collections.is_empty() || !state.workspace_dir.as_os_str().is_empty();
     let request_open = !state.tabs.tabs.is_empty();
     let safe_mode_off = !state.extension_ui.installed.safe_mode();
     raw.split(['&', ','])
@@ -174,9 +174,9 @@ pub(crate) fn menu_contributions(state: &AppState, location: &str) -> Vec<MenuCo
         {
             continue;
         }
-        let Ok(manifest) =
-            nyawit_extensions::Manifest::from_path(&ext_dir.join(&record.id).join("extension.toml"))
-        else {
+        let Ok(manifest) = nyawit_extensions::Manifest::from_path(
+            &ext_dir.join(&record.id).join("extension.toml"),
+        ) else {
             continue;
         };
         if !record.manifest_within_grant(&manifest) {
@@ -637,7 +637,10 @@ mod tests {
         assert!(when_clause_matches(None, &state));
         assert!(when_clause_matches(Some(""), &state));
         assert!(when_clause_matches(Some("workspace_open"), &state));
-        assert!(when_clause_matches(Some("request_open && safe_mode_off"), &state));
+        assert!(when_clause_matches(
+            Some("request_open && safe_mode_off"),
+            &state
+        ));
         assert!(!when_clause_matches(Some("!workspace_open"), &state));
         assert!(!when_clause_matches(Some("unknown_flag"), &state));
 

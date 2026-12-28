@@ -8,8 +8,8 @@ use nyawit_extensions::{
     AuthExtension, ComponentAuthExtension, EXAMPLE_AUTH_ID, ExtensionError, ExtensionKind,
     MAX_MODULE_BYTES, MAX_RESPONSE_HEADERS, Manifest, Permission, REDACTED, SignRequest,
     SignResponse, Variables, example_auth_extension, example_auth_manifest, redact_body,
-    redact_collection_json, redact_sign_request, scan_extensions, scrub_secret,
-    valid_extension_id, validate_sign_response,
+    redact_collection_json, redact_sign_request, scan_extensions, scrub_secret, valid_extension_id,
+    validate_sign_response,
 };
 
 const EXAMPLE_WASM: &[u8] = include_bytes!("../examples/extensions/example-auth/example_auth.wasm");
@@ -263,9 +263,12 @@ fn sign_request() -> SignRequest {
 #[test]
 fn wasm_example_signs_and_reads_non_secret_variable() {
     let manifest = Manifest::from_toml(EXAMPLE_MANIFEST).expect("example manifest");
-    let extension =
-        ComponentAuthExtension::from_manifest_and_component(manifest, EXAMPLE_WASM, &example_grant())
-            .expect("load guest");
+    let extension = ComponentAuthExtension::from_manifest_and_component(
+        manifest,
+        EXAMPLE_WASM,
+        &example_grant(),
+    )
+    .expect("load guest");
     let mut variables = Variables::new();
     variables.insert("key_id", "kunci-123");
     variables.mark_secret("token");
@@ -307,9 +310,12 @@ fn secret_and_unpermitted_variables_stay_hidden() {
     // The guest asks for "key_id"; make that variable secret and it must
     // come back empty even though variables.read is declared.
     let manifest = Manifest::from_toml(EXAMPLE_MANIFEST).expect("example manifest");
-    let extension =
-        ComponentAuthExtension::from_manifest_and_component(manifest, EXAMPLE_WASM, &example_grant())
-            .expect("load guest");
+    let extension = ComponentAuthExtension::from_manifest_and_component(
+        manifest,
+        EXAMPLE_WASM,
+        &example_grant(),
+    )
+    .expect("load guest");
     let mut variables = Variables::new();
     variables.mark_secret("key_id");
     assert_eq!(variables.get_non_secret("key_id"), None);
@@ -322,9 +328,12 @@ fn secret_and_unpermitted_variables_stay_hidden() {
     // Without variables.read the same non-secret variable is hidden too.
     let manifest = Manifest::from_toml(&EXAMPLE_MANIFEST.replace(", \"variables.read\"", ""))
         .expect("manifest without variables.read");
-    let extension =
-        ComponentAuthExtension::from_manifest_and_component(manifest, EXAMPLE_WASM, &example_grant())
-            .expect("load guest");
+    let extension = ComponentAuthExtension::from_manifest_and_component(
+        manifest,
+        EXAMPLE_WASM,
+        &example_grant(),
+    )
+    .expect("load guest");
     let mut variables = Variables::new();
     variables.insert("key_id", "kunci-123");
     let response = extension

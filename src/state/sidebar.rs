@@ -777,8 +777,7 @@ pub struct SidebarState {
     pub extension_settings_pages_schema:
         std::collections::BTreeMap<String, Vec<nyawit_extensions::ContributedSettingsPage>>,
     /// Cached `[activation]` events declared by installed extensions.
-    pub extension_activation_events:
-        std::collections::BTreeMap<String, Vec<String>>,
+    pub extension_activation_events: std::collections::BTreeMap<String, Vec<String>>,
     /// Stale-op guard, loading flags, and error state for async extension UI views.
     pub extension_ops: crate::state::extensions::ExtensionOpTracker,
     /// Currently expanded inline Settings extension view (`ViewPlacement::Settings`).

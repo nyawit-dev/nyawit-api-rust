@@ -164,12 +164,8 @@ fn nav_item<'a>(t: &'static Tokens, page: Page, on: bool, icon_only: bool) -> El
     let r = &t.on_raised;
     let content = row![
         crate::ui::components::animated_icon_row(
-            container(page.icon_element(if on {
-                t.accent_text
-            } else {
-                r.text_muted
-            }))
-            .center_x(ICON_LG),
+            container(page.icon_element(if on { t.accent_text } else { r.text_muted }))
+                .center_x(ICON_LG),
             160.0,
         ),
         text(if icon_only {
