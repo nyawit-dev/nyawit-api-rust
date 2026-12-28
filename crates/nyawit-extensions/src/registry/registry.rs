@@ -737,6 +737,8 @@ fn fetch_limited(url: &str, max_bytes: u64) -> Result<Vec<u8>> {
     };
     let mut response = agent
         .get(url)
+        .header("Cache-Control", "no-cache")
+        .header("Pragma", "no-cache")
         .call()
         .map_err(|e| ExtensionError::InvalidCatalog(format!("download {url}: {e}")))?;
     let mut bytes = Vec::new();

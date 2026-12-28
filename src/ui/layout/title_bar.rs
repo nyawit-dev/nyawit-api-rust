@@ -80,7 +80,7 @@ fn search(t: &Tokens) -> Element<'_, Message> {
     let field = button(
         row![
             crate::ui::components::animated_icon_row(
-                container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
+                container(icons::search_element(TEXT_MD + 1.0, t.text_muted)).center(ICON_LG),
                 160.0,
             ),
             text(t!("layout.search_command").to_string()).size(TEXT_SM),

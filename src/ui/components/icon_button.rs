@@ -38,6 +38,23 @@ pub fn icon_button<'a, M: 'a>(t: &'a Tokens, icon: Text<'a>, size: IconSize) -> 
     icon_button_toggled(t, icon, size, false)
 }
 
+/// A ghost icon button accepting an arbitrary `Element` (e.g. SVG extension icons).
+pub fn icon_button_element<'a, M: 'a>(
+    t: &'a Tokens,
+    icon: iced::Element<'a, M>,
+    size: IconSize,
+) -> Button<'a, M> {
+    iced::widget::button(
+        container(icon)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .width(size.side())
+    .height(size.side())
+    .padding(0)
+    .style(move |_, status| style(t, status, false))
+}
+
 /// An icon button that can show an "on" state (an open menu, a toggle).
 pub fn icon_button_toggled<'a, M: 'a>(
     t: &'a Tokens,

@@ -59,22 +59,17 @@ pub fn extension_icons_id() -> Option<String> {
         .map(|(id, _)| id.clone())
 }
 
-/// One icon from the active pack by name (`folder`, `send`, …),
-/// stroked in `color` at `size` px. `None` when no pack is on or
-/// the pack does not carry that name — the caller falls back to
-/// its glyph. Handles are cached by path, so a redraw never
-/// re-uploads the same SVG.
-pub fn extension_icon<'a, M: 'a>(name: &str, size: f32, color: Color) -> Option<Element<'a, M>> {
+/// Render a single validated SVG path string (cached by `(view_box, path)`).
+fn render_svg_path<'a, M: 'a>(
+    view_box: &str,
+    path: &str,
+    size: f32,
+    color: Color,
+) -> Element<'a, M> {
     static HANDLES: std::sync::LazyLock<
         std::sync::Mutex<std::collections::HashMap<String, iced::widget::svg::Handle>>,
     > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-    let pack = EXTENSION_ICONS
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .as_ref()
-        .map(|(_, pack)| std::sync::Arc::clone(pack))?;
-    let icon = pack.icon(name)?;
-    let key = format!("{}\n{}", pack.view_box, icon.path);
+    let key = format!("{view_box}\n{path}");
     let handle = {
         let mut handles = HANDLES
             .lock()
@@ -82,26 +77,48 @@ pub fn extension_icon<'a, M: 'a>(name: &str, size: f32, color: Color) -> Option<
         handles
             .entry(key)
             .or_insert_with(|| {
-                // Path data and view box were validated by
-                // `nyawit_extensions::parse_icons` (plain path
-                // characters, four numbers), so this document
-                // carries no markup of the pack's own.
                 let document = format!(
-                    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{}\">\
-                     <path d=\"{}\" fill=\"none\" stroke=\"#000\" stroke-width=\"2\" \
-                     stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>",
-                    pack.view_box, icon.path
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{view_box}\">\
+                     <path d=\"{path}\" fill=\"none\" stroke=\"#000\" stroke-width=\"2\" \
+                     stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
                 );
                 iced::widget::svg::Handle::from_memory(document.into_bytes())
             })
             .clone()
     };
-    Some(crate::ui::components::animated_icon(
+    crate::ui::components::animated_icon(
         iced::widget::svg(handle)
             .width(size)
             .height(size)
             .style(move |_, _| iced::widget::svg::Style { color: Some(color) }),
-    ))
+    )
+}
+
+/// Render an icon from a specific [`nyawit_extensions::IconPack`] (used for
+/// side-by-side preview cards in Settings -> Icons).
+pub fn pack_icon<'a, M: 'a>(
+    pack: &nyawit_extensions::IconPack,
+    name: &str,
+    size: f32,
+    color: Color,
+) -> Option<Element<'a, M>> {
+    let icon = pack.icon(name)?;
+    Some(render_svg_path(&pack.view_box, &icon.path, size, color))
+}
+
+/// One icon from the active pack by name (`folder`, `send`, …),
+/// stroked in `color` at `size` px. `None` when no pack is on or
+/// the pack does not carry that name — the caller falls back to
+/// its glyph. Handles are cached by path, so a redraw never
+/// re-uploads the same SVG.
+pub fn extension_icon<'a, M: 'a>(name: &str, size: f32, color: Color) -> Option<Element<'a, M>> {
+    let pack = EXTENSION_ICONS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map(|(_, pack)| std::sync::Arc::clone(pack))?;
+    let icon = pack.icon(name)?;
+    Some(render_svg_path(&pack.view_box, &icon.path, size, color))
 }
 
 /// The folder icon as an element: the active pack's `folder`
@@ -109,6 +126,62 @@ pub fn extension_icon<'a, M: 'a>(name: &str, size: f32, color: Color) -> Option<
 pub fn folder_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
     extension_icon("folder", size, color)
         .unwrap_or_else(|| crate::ui::components::animated_icon(folder().size(size).color(color)))
+}
+
+pub fn file_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    extension_icon("file", size, color)
+        .unwrap_or_else(|| crate::ui::components::animated_icon(example().size(size).color(color)))
+}
+
+pub fn send_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    extension_icon("send", size, color)
+        .unwrap_or_else(|| crate::ui::components::animated_icon(send().size(size).color(color)))
+}
+
+pub fn key_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    extension_icon("key", size, color)
+        .unwrap_or_else(|| crate::ui::components::animated_icon(lock().size(size).color(color)))
+}
+
+pub fn globe_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    extension_icon("globe", size, color)
+        .unwrap_or_else(|| crate::ui::components::animated_icon(globe().size(size).color(color)))
+}
+
+pub fn leaf_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    extension_icon("leaf", size, color).unwrap_or_else(|| {
+        crate::ui::components::animated_icon(environments().size(size).color(color))
+    })
+}
+
+pub fn plus_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    extension_icon("plus", size, color)
+        .unwrap_or_else(|| crate::ui::components::animated_icon(plus().size(size).color(color)))
+}
+
+pub fn search_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    extension_icon("search", size, color)
+        .unwrap_or_else(|| crate::ui::components::animated_icon(search().size(size).color(color)))
+}
+
+pub fn settings_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    extension_icon("settings", size, color)
+        .unwrap_or_else(|| crate::ui::components::animated_icon(settings().size(size).color(color)))
+}
+
+pub fn trash_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    extension_icon("trash", size, color)
+        .unwrap_or_else(|| crate::ui::components::animated_icon(trash().size(size).color(color)))
+}
+
+pub fn edit_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    extension_icon("edit", size, color)
+        .unwrap_or_else(|| crate::ui::components::animated_icon(edit().size(size).color(color)))
+}
+
+pub fn check_element<'a, M: 'a>(size: f32, color: Color) -> Element<'a, M> {
+    extension_icon("check", size, color)
+        .unwrap_or_else(|| crate::ui::components::animated_icon(check().size(size).color(color)))
 }
 
 /// Render a crisp inline SVG icon (Lucide 24×24 stroke style), cached by key.

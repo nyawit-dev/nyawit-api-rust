@@ -258,6 +258,14 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
         iced::time::every(std::time::Duration::from_secs(60 * 60))
             .map(|_| Message::Sidebar(crate::message::SidebarMsg::ExtensionAutoUpdateTick)),
     );
+    // While the Extensions panel is open, re-fetch catalogs every 5 minutes
+    // so newly published store releases appear without clicking Refresh.
+    if state.sidebar.panel == crate::message::SidebarPanel::Extensions {
+        all.push(
+            iced::time::every(std::time::Duration::from_secs(5 * 60))
+                .map(|_| Message::Sidebar(crate::message::SidebarMsg::ExtensionCatalogRefreshAsked)),
+        );
+    }
     if !state.sidebar.extension_dev_watchers.is_empty() {
         all.push(
             iced::time::every(std::time::Duration::from_secs(2))

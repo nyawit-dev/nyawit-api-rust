@@ -194,7 +194,7 @@ fn input<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
         });
     container(
         row![
-            icons::search().size(ICON_LG).color(muted),
+            icons::search_element(ICON_LG, muted),
             field,
             kbd(
                 t,
@@ -295,10 +295,9 @@ fn hit_row<'a>(
             ),
             commands::CommandIcon::Extensions => icons::extensions_element(ICON_MD, r.text_muted),
         },
-        (None, search::Target::Workspace(_)) => crate::ui::components::animated_icon_row(
-            icons::folder().size(ICON_MD).color(r.text_muted),
-            300.0,
-        ),
+        (None, search::Target::Workspace(_)) => {
+            icons::folder_element(ICON_MD, r.text_muted)
+        }
         (None, search::Target::ExtensionCommand { .. } | search::Target::ExtensionView { .. }) => {
             crate::ui::components::animated_icon_row(
                 icons::braces().size(ICON_MD).color(r.text_muted),

@@ -15,7 +15,7 @@ use crate::app::AppState;
 use crate::message::{AppMsg, MenuId, Message, PaletteMsg, RequestMsg};
 use crate::state::tabs::{RequestTabState, StripLabel, TabManager};
 use crate::ui::components::Surface;
-use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
+use crate::ui::components::icon_button::{IconSize, icon_button_toggled};
 use crate::ui::components::kbd::{KeyCap, kbd};
 use crate::ui::components::menu::{self, Align, Entry, Item};
 use crate::ui::components::{hairline, status_dot, tooltip};
@@ -560,8 +560,12 @@ fn tab_style(t: &Tokens, active: bool, first: bool) -> container::Style {
 fn new_tab_button<'a>(_state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     tooltip(
         t,
-        icon_button(t, icons::plus().size(ICON_LG), IconSize::Medium)
-            .on_press(Message::Request(RequestMsg::NewTab)),
+        crate::ui::components::icon_button::icon_button_element(
+            t,
+            icons::plus_element(ICON_LG, t.text_muted),
+            IconSize::Medium,
+        )
+        .on_press(Message::Request(RequestMsg::NewTab)),
         t!("layout.new_request").to_string(),
         crate::ui::settings::shortcuts::active_display("new_tab"),
     )
@@ -632,7 +636,12 @@ fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
     if collapsed {
         return tooltip(
             t,
-            icon_button(t, icons::search(), IconSize::Medium).on_press(open),
+            crate::ui::components::icon_button::icon_button_element(
+                t,
+                icons::search_element(TEXT_MD + 1.0, t.text_muted),
+                IconSize::Medium,
+            )
+            .on_press(open),
             t!("layout.search_command").to_string(),
             crate::ui::settings::shortcuts::active_display("command_palette"),
         );
@@ -640,7 +649,7 @@ fn compact_search(t: &Tokens, collapsed: bool) -> Element<'_, Message> {
     let field = button(
         row![
             crate::ui::components::animated_icon_row(
-                container(icons::search().size(TEXT_MD + 1.0)).center(ICON_LG),
+                container(icons::search_element(TEXT_MD + 1.0, t.text_muted)).center(ICON_LG),
                 160.0,
             ),
             text(t!("layout.search_command").to_string()).size(TEXT_SM),

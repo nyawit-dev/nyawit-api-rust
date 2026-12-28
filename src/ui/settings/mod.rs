@@ -40,6 +40,9 @@ const TOGGLE_SIZE: f32 = 18.0;
 pub enum Page {
     General,
     Appearance,
+    Themes,
+    Icons,
+    Styles,
     Extensions,
     Network,
     Cookies,
@@ -50,9 +53,12 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 9] = [
+    pub const ALL: [Page; 12] = [
         Page::General,
         Page::Appearance,
+        Page::Themes,
+        Page::Icons,
+        Page::Styles,
         Page::Extensions,
         Page::Network,
         Page::Cookies,
@@ -66,6 +72,9 @@ impl Page {
         match self {
             Page::General => t!("settings.page.general").to_string(),
             Page::Appearance => t!("settings.page.appearance").to_string(),
+            Page::Themes => "Themes".to_owned(),
+            Page::Icons => "Icons".to_owned(),
+            Page::Styles => "Styles".to_owned(),
             Page::Extensions => "Extensions".to_owned(),
             Page::Network => t!("settings.page.network").to_string(),
             Page::Cookies => t!("settings.page.cookies").to_string(),
@@ -78,7 +87,11 @@ impl Page {
 
     fn icon_element<'a>(self, color: iced::Color) -> Element<'a, Message> {
         match self {
+            Page::Icons => icons::sparkles_element(ICON_MD, color),
+            Page::Styles => icons::layout_element(ICON_MD, color),
             Page::Extensions => icons::extensions_element(ICON_MD, color),
+            Page::General => icons::settings_element(ICON_MD, color),
+            Page::Cookies => icons::globe_element(ICON_MD, color),
             other => other.icon().size(ICON_MD).color(color).into(),
         }
     }
@@ -86,7 +99,10 @@ impl Page {
     fn icon(self) -> Text<'static> {
         match self {
             Page::General => icons::settings(),
-            Page::Appearance => icons::palette(),
+            Page::Appearance => icons::columns(),
+            Page::Themes => icons::palette(),
+            Page::Icons => icons::palette(),
+            Page::Styles => icons::code(),
             Page::Extensions => icons::code(),
             Page::Network => icons::network(),
             Page::Cookies => icons::globe(),
@@ -228,6 +244,9 @@ fn body<'a>(state: &'a AppState, t: &'static Tokens, page: Page) -> Element<'a, 
     let content = match page {
         Page::General => general::view(state, t),
         Page::Appearance => appearance::view(state, t),
+        Page::Themes => appearance::themes_view(state, t),
+        Page::Icons => appearance::icons_view(state, t),
+        Page::Styles => appearance::styles_view(state, t),
         Page::Extensions => extensions::view(state, t),
         Page::Network => network::view(state, t),
         Page::Cookies => cookies::view(state, t),

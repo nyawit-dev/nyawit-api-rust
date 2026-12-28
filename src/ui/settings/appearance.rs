@@ -30,11 +30,47 @@ const SMALL_RADIUS: f32 = 3.0;
 pub const ZOOM_LEVELS: [f64; 8] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 const ZOOM_MENU_WIDTH: f32 = 120.0;
 
-#[allow(clippy::type_complexity)]
+/// General appearance settings (layout direction and UI zoom).
+/// Color themes, icon packs, and component styles each have their own
+/// dedicated Settings page (`Themes`, `Icons`, `Styles`).
 pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
-    // A switched-on theme extension paints over the built-in
-    // index: no built-in card reads selected while it is active,
-    // and picking one switches the extension off.
+    let layouts = grid(vec![
+        layout_card(
+            t,
+            t!("settings.appearance.layout_left_right").to_string(),
+            true,
+            state.horizontal_layout,
+        ),
+        layout_card(
+            t,
+            t!("settings.appearance.layout_top_bottom").to_string(),
+            false,
+            !state.horizontal_layout,
+        ),
+    ]);
+    column![
+        section(
+            t,
+            t!("settings.appearance.layout").to_string(),
+            t!("settings.appearance.layout_desc").to_string(),
+            layouts,
+        ),
+        Space::new().height(SPACE_2XL),
+        rule(t),
+        Space::new().height(SPACE_XL),
+        setting_row(
+            t,
+            t!("settings.appearance.zoom").to_string(),
+            t!("settings.appearance.zoom_desc").to_string(),
+            zoom(state, t),
+        ),
+    ]
+    .into()
+}
+
+/// Dedicated `Settings → Themes` page with built-in and extension color theme
+/// mini-window preview cards.
+pub fn themes_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let active_ext_theme = state.extension_ui.active_theme.as_ref();
     let extension_theme = crate::ui::theme::Palette::extension_theme_id();
     let safe_mode = state.extension_ui.installed.safe_mode();
@@ -114,30 +150,37 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
     } else {
         theme_groups = theme_groups.push(grid(built_in_cards));
     }
-    let themes: Element<'a, Message> = theme_groups.into();
+    let mut page = column![section(
+        t,
+        t!("settings.appearance.theme").to_string(),
+        theme_desc,
+        theme_groups,
+    )];
+    if safe_mode {
+        page = page.push(Space::new().height(SPACE_MD)).push(
+            text("Started with --safe-mode — extension themes are paused for this launch.")
+                .size(TEXT_SM)
+                .color(t.on_raised.text_muted),
+        );
+    }
+    page.push(Space::new().height(SPACE_2XL)).into()
+}
 
+/// Dedicated `Settings → Icons` page with side-by-side mini SVG icon-grid
+/// preview cards for built-in Lucide icons and every extension icon pack variant.
+pub fn icons_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
     let active_icons = state.extension_ui.active_icons.as_ref();
+    let safe_mode = state.extension_ui.installed.safe_mode();
+    let default_cards = vec![builtin_icon_card(t, active_icons.is_none())];
     let mut icon_groups = column![
         column![
             text("Default").size(TEXT_SM).color(t.on_raised.text_muted),
-            row![
-                crate::ui::components::button::button(
-                    t,
-                    "Built-in",
-                    if active_icons.is_none() {
-                        crate::ui::components::button::Variant::Secondary
-                    } else {
-                        crate::ui::components::button::Variant::Ghost
-                    },
-                    crate::ui::components::button::Size::Compact,
-                )
-                .on_press(Message::Settings(SettingsMsg::ExtensionIconsSelected(None))),
-            ]
-            .spacing(SPACE_XS),
+            grid(default_cards),
         ]
-        .spacing(SPACE_XS),
+        .spacing(SPACE_MD),
     ]
-    .spacing(SPACE_MD);
+    .spacing(SPACE_XL);
+
     let mut icons_by_ext: std::collections::BTreeMap<
         (String, String),
         Vec<&(String, String, String, nyawit_extensions::IconPack)>,
@@ -153,172 +196,371 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             .push(entry);
     }
     for ((ext_name, _ext_id), variants) in icons_by_ext {
-        let buttons: Vec<Element<'a, Message>> = variants
+        let cards: Vec<Element<'a, Message>> = variants
             .into_iter()
-            .map(|(ext_id, rel_path, name, _pack)| {
+            .map(|(ext_id, rel_path, name, pack)| {
                 let selected =
                     active_icons.is_some_and(|(eid, epath)| eid == ext_id && epath == rel_path);
-                crate::ui::components::button::button(
+                extension_icon_card(
                     t,
+                    ext_id.clone(),
+                    rel_path.clone(),
                     name.clone(),
-                    if selected {
-                        crate::ui::components::button::Variant::Secondary
-                    } else {
-                        crate::ui::components::button::Variant::Ghost
-                    },
-                    crate::ui::components::button::Size::Compact,
+                    pack,
+                    selected,
                 )
-                .on_press(Message::Settings(SettingsMsg::ExtensionIconsSelected(
-                    Some((ext_id.clone(), rel_path.clone())),
-                )))
-                .into()
             })
             .collect();
         icon_groups = icon_groups.push(
             column![
                 text(ext_name).size(TEXT_SM).color(t.on_raised.text_muted),
-                row(buttons).spacing(SPACE_XS).wrap(),
+                grid(cards),
             ]
-            .spacing(SPACE_XS),
+            .spacing(SPACE_MD),
         );
     }
-    let layouts = grid(vec![
-        layout_card(
+
+    let all_names = [
+        "folder", "file", "send", "key", "globe", "leaf", "plus", "search", "settings", "trash",
+        "edit", "check",
+    ];
+    let chips: Vec<Element<'a, Message>> = all_names
+        .into_iter()
+        .map(|name| {
+            let icon_el: Element<'a, Message> = match name {
+                "folder" => icons::folder_element(crate::ui::theme::ICON_MD, t.text),
+                "file" => icons::file_element(crate::ui::theme::ICON_MD, t.text),
+                "send" => icons::send_element(crate::ui::theme::ICON_MD, t.text),
+                "key" => icons::key_element(crate::ui::theme::ICON_MD, t.text),
+                "globe" => icons::globe_element(crate::ui::theme::ICON_MD, t.text),
+                "leaf" => icons::leaf_element(crate::ui::theme::ICON_MD, t.text),
+                "plus" => icons::plus_element(crate::ui::theme::ICON_MD, t.text),
+                "search" => icons::search_element(crate::ui::theme::ICON_MD, t.text),
+                "settings" => icons::settings_element(crate::ui::theme::ICON_MD, t.text),
+                "trash" => icons::trash_element(crate::ui::theme::ICON_MD, t.text),
+                "edit" => icons::edit_element(crate::ui::theme::ICON_MD, t.text),
+                _ => icons::check_element(crate::ui::theme::ICON_MD, t.text),
+            };
+            container(
+                row![icon_el, text(name).size(TEXT_SM).color(t.on_raised.text_muted)]
+                    .spacing(SPACE_XS)
+                    .align_y(Alignment::Center),
+            )
+            .padding([5, 10])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(t.on_raised.hover)),
+                border: Border {
+                    radius: RADIUS_SM.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .into()
+        })
+        .collect();
+
+    let mut page = column![
+        section(
             t,
-            t!("settings.appearance.layout_left_right").to_string(),
-            true,
-            state.horizontal_layout,
+            "Icon Theme".to_owned(),
+            "Compare built-in icons and every icon pack variant contributed by enabled extensions."
+                .to_owned(),
+            icon_groups,
         ),
-        layout_card(
+        Space::new().height(SPACE_2XL),
+        rule(t),
+        Space::new().height(SPACE_XL),
+        section(
             t,
-            t!("settings.appearance.layout_top_bottom").to_string(),
-            false,
-            !state.horizontal_layout,
+            "Active Icon Preview".to_owned(),
+            "Live preview of the icons currently rendered across Nyawit.".to_owned(),
+            row(chips).spacing(SPACE_XS).wrap(),
         ),
-    ]);
-    let mut page = column![section(
-        t,
-        t!("settings.appearance.theme").to_string(),
-        theme_desc,
-        themes
-    ),];
+    ];
     if safe_mode {
         page = page.push(Space::new().height(SPACE_MD)).push(
-            text("Started with --safe-mode — extension themes and icon packs are paused for this launch.")
+            text("Started with --safe-mode — extension icon packs are paused for this launch.")
                 .size(TEXT_SM)
                 .color(t.on_raised.text_muted),
         );
     }
-    if !state.extension_ui.available_icons.is_empty() {
-        page = page.push(Space::new().height(SPACE_2XL)).push(section(
-            t,
-            "Icon Theme".to_owned(),
-            "Choose built-in icons or any icon pack variant contributed by enabled extensions."
-                .to_owned(),
-            icon_groups,
-        ));
-    }
-    if !state.extension_ui.available_component_styles.is_empty() {
-        let active_style = state.extension_ui.active_component_style.as_ref();
-        let mut style_groups = column![
-            column![
-                text("Default").size(TEXT_SM).color(t.on_raised.text_muted),
-                row![
-                    crate::ui::components::button::button(
-                        t,
-                        "Built-in",
-                        if active_style.is_none() {
-                            crate::ui::components::button::Variant::Secondary
-                        } else {
-                            crate::ui::components::button::Variant::Ghost
-                        },
-                        crate::ui::components::button::Size::Compact,
-                    )
-                    .on_press(Message::Settings(
-                        SettingsMsg::ExtensionComponentStyleSelected(None)
-                    )),
-                ]
-                .spacing(SPACE_XS),
-            ]
-            .spacing(SPACE_XS),
+    page.push(Space::new().height(SPACE_2XL)).into()
+}
+
+/// Dedicated `Settings → Styles` page with miniature widget preview cards for
+/// built-in metrics and every `components.json` style pack variant.
+pub fn styles_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
+    let active_style = state.extension_ui.active_component_style.as_ref();
+    let default_cards = vec![component_style_card(
+        t,
+        "Built-in".to_owned(),
+        None,
+        active_style.is_none(),
+        Message::Settings(SettingsMsg::ExtensionComponentStyleSelected(None)),
+    )];
+    let mut style_groups = column![
+        column![
+            text("Default").size(TEXT_SM).color(t.on_raised.text_muted),
+            grid(default_cards),
         ]
-        .spacing(SPACE_MD);
-        let mut styles_by_ext: std::collections::BTreeMap<
-            (String, String),
-            Vec<&(
-                String,
-                String,
-                String,
-                nyawit_extensions::ComponentStylePayload,
-            )>,
-        > = std::collections::BTreeMap::new();
-        for entry in &state.extension_ui.available_component_styles {
-            let ext_name = state
-                .extension_ui
-                .installed(&entry.0)
-                .map_or_else(|| entry.0.clone(), |r| r.name.clone());
-            styles_by_ext
-                .entry((ext_name, entry.0.clone()))
-                .or_default()
-                .push(entry);
-        }
-        for ((ext_name, _ext_id), variants) in styles_by_ext {
-            let buttons: Vec<Element<'a, Message>> = variants
-                .into_iter()
-                .map(|(ext_id, rel_path, name, _payload)| {
-                    let selected =
-                        active_style.is_some_and(|(eid, epath)| eid == ext_id && epath == rel_path);
-                    crate::ui::components::button::button(
-                        t,
-                        name.clone(),
-                        if selected {
-                            crate::ui::components::button::Variant::Secondary
-                        } else {
-                            crate::ui::components::button::Variant::Ghost
-                        },
-                        crate::ui::components::button::Size::Compact,
-                    )
-                    .on_press(Message::Settings(
-                        SettingsMsg::ExtensionComponentStyleSelected(Some((
-                            ext_id.clone(),
-                            rel_path.clone(),
-                        ))),
-                    ))
-                    .into()
-                })
-                .collect();
-            style_groups = style_groups.push(
-                column![
-                    text(ext_name).size(TEXT_SM).color(t.on_raised.text_muted),
-                    row(buttons).spacing(SPACE_XS).wrap(),
-                ]
-                .spacing(SPACE_XS),
-            );
-        }
-        page = page.push(Space::new().height(SPACE_2XL)).push(section(
+        .spacing(SPACE_MD),
+    ]
+    .spacing(SPACE_XL);
+
+    let mut styles_by_ext: std::collections::BTreeMap<
+        (String, String),
+        Vec<&(
+            String,
+            String,
+            String,
+            nyawit_extensions::ComponentStylePayload,
+        )>,
+    > = std::collections::BTreeMap::new();
+    for entry in &state.extension_ui.available_component_styles {
+        let ext_name = state
+            .extension_ui
+            .installed(&entry.0)
+            .map_or_else(|| entry.0.clone(), |r| r.name.clone());
+        styles_by_ext
+            .entry((ext_name, entry.0.clone()))
+            .or_default()
+            .push(entry);
+    }
+    for ((ext_name, _ext_id), variants) in styles_by_ext {
+        let cards: Vec<Element<'a, Message>> = variants
+            .into_iter()
+            .map(|(ext_id, rel_path, name, payload)| {
+                let selected =
+                    active_style.is_some_and(|(eid, epath)| eid == ext_id && epath == rel_path);
+                component_style_card(
+                    t,
+                    name.clone(),
+                    Some(payload),
+                    selected,
+                    Message::Settings(SettingsMsg::ExtensionComponentStyleSelected(Some((
+                        ext_id.clone(),
+                        rel_path.clone(),
+                    )))),
+                )
+            })
+            .collect();
+        style_groups = style_groups.push(
+            column![
+                text(ext_name).size(TEXT_SM).color(t.on_raised.text_muted),
+                grid(cards),
+            ]
+            .spacing(SPACE_MD),
+        );
+    }
+    let body = if state.extension_ui.available_component_styles.is_empty() {
+        column![
+            style_groups,
+            text("Enable a component style pack extension (such as Component Style Pack) to compare extra presets here.")
+                .size(TEXT_SM)
+                .color(t.on_raised.text_muted),
+        ]
+        .spacing(SPACE_LG)
+    } else {
+        style_groups
+    };
+    column![
+        section(
             t,
             "Component Style".to_owned(),
-            "Choose built-in widget metrics or any components.json style pack contributed by enabled extensions.".to_owned(),
-            style_groups,
-        ));
-    }
-    page.push(Space::new().height(SPACE_2XL))
-        .push(section(
-            t,
-            t!("settings.appearance.layout").to_string(),
-            t!("settings.appearance.layout_desc").to_string(),
-            layouts,
-        ))
-        .push(Space::new().height(SPACE_2XL))
-        .push(rule(t))
-        .push(Space::new().height(SPACE_XL))
-        .push(setting_row(
-            t,
-            t!("settings.appearance.zoom").to_string(),
-            t!("settings.appearance.zoom_desc").to_string(),
-            zoom(state, t),
-        ))
-        .into()
+            "Choose built-in widget metrics or any components.json style pack contributed by enabled extensions."
+                .to_owned(),
+            body,
+        ),
+        Space::new().height(SPACE_2XL),
+    ]
+    .into()
+}
+
+fn builtin_icon_card<'a>(t: &'static Tokens, on: bool) -> Element<'a, Message> {
+    let icon_color = t.text;
+    let preview = container(
+        column![
+            row![
+                icons::folder().size(15.0).color(icon_color),
+                icons::example().size(15.0).color(icon_color),
+                icons::send().size(15.0).color(t.accent_text),
+            ]
+            .spacing(14.0)
+            .align_y(Alignment::Center),
+            row![
+                icons::search().size(15.0).color(icon_color),
+                icons::settings().size(15.0).color(icon_color),
+                icons::environments().size(15.0).color(icon_color),
+            ]
+            .spacing(14.0)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(10.0)
+        .align_x(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .height(PREVIEW_HEIGHT)
+    .center_x(Length::Fill)
+    .center_y(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(t.canvas)),
+        ..Default::default()
+    });
+    card(
+        t,
+        preview.into(),
+        "Built-in".to_owned(),
+        on,
+        Message::Settings(SettingsMsg::ExtensionIconsSelected(None)),
+    )
+}
+
+fn extension_icon_card<'a>(
+    t: &'static Tokens,
+    extension_id: String,
+    rel_path: String,
+    name: String,
+    pack: &nyawit_extensions::IconPack,
+    on: bool,
+) -> Element<'a, Message> {
+    let slot = |icon_name: &str, color: Color| -> Element<'a, Message> {
+        icons::pack_icon(pack, icon_name, 15.0, color)
+            .unwrap_or_else(|| Space::new().width(15.0).height(15.0).into())
+    };
+    let preview = container(
+        column![
+            row![
+                slot("folder", t.text),
+                slot("file", t.text),
+                slot("send", t.accent_text),
+            ]
+            .spacing(14.0)
+            .align_y(Alignment::Center),
+            row![
+                slot("search", t.text),
+                slot("settings", t.text),
+                slot("leaf", t.text),
+            ]
+            .spacing(14.0)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(10.0)
+        .align_x(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .height(PREVIEW_HEIGHT)
+    .center_x(Length::Fill)
+    .center_y(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(t.canvas)),
+        ..Default::default()
+    });
+    card(
+        t,
+        preview.into(),
+        name,
+        on,
+        Message::Settings(SettingsMsg::ExtensionIconsSelected(Some((
+            extension_id,
+            rel_path,
+        )))),
+    )
+}
+
+fn component_style_card<'a>(
+    t: &'static Tokens,
+    name: String,
+    payload: Option<&nyawit_extensions::ComponentStylePayload>,
+    on: bool,
+    message: Message,
+) -> Element<'a, Message> {
+    let parse_role = |key: &str, fallback: Color| -> Color {
+        payload
+            .and_then(|p| p.colors.get(key))
+            .and_then(|hex| nyawit_extensions::parse_hex_color(hex))
+            .map_or(fallback, |(r, g, b)| Color::from_rgb8(r, g, b))
+    };
+    let card_r = payload.and_then(|p| p.card_radius).unwrap_or(6.0).clamp(0.0, 14.0);
+    let input_r = payload.and_then(|p| p.input_radius).unwrap_or(4.0).clamp(0.0, 12.0);
+    let btn_r = payload.and_then(|p| p.button_radius).unwrap_or(4.0).clamp(0.0, 14.0);
+    let badge_r = payload.and_then(|p| p.badge_radius).unwrap_or(4.0).clamp(0.0, 12.0);
+    let border_w = payload.and_then(|p| p.border_width).unwrap_or(1.0).clamp(0.5, 2.5);
+    let card_bg = parse_role("card_bg", t.raised);
+    let input_bg = parse_role("input_bg", t.canvas);
+    let btn_bg = parse_role("button_bg", t.accent_fill);
+    let badge_bg = parse_role("badge_bg", t.accent_soft);
+    let border_c = parse_role("border_color", t.border_strong);
+
+    let mini = container(
+        column![
+            row![
+                container(Space::new().width(28.0).height(6.0)).style(move |_| container::Style {
+                    background: Some(Background::Color(badge_bg)),
+                    border: Border {
+                        radius: badge_r.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+                Space::new().width(Length::Fill),
+                container(Space::new().width(18.0).height(6.0)).style(move |_| container::Style {
+                    background: Some(Background::Color(t.border_strong)),
+                    border: Border {
+                        radius: 2.0.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+            ]
+            .align_y(Alignment::Center),
+            row![
+                container(Space::new().width(Length::Fill).height(16.0))
+                    .width(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(input_bg)),
+                        border: Border {
+                            color: border_c,
+                            width: border_w,
+                            radius: input_r.into(),
+                        },
+                        ..Default::default()
+                    }),
+                container(Space::new().width(24.0).height(16.0)).style(move |_| container::Style {
+                    background: Some(Background::Color(btn_bg)),
+                    border: Border {
+                        radius: btn_r.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+            ]
+            .spacing(5.0)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(7.0),
+    )
+    .width(Length::Fill)
+    .padding(8.0)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(card_bg)),
+        border: Border {
+            color: border_c,
+            width: border_w,
+            radius: card_r.into(),
+        },
+        ..Default::default()
+    });
+
+    let preview = container(mini)
+        .width(Length::Fill)
+        .height(PREVIEW_HEIGHT)
+        .padding([10.0, 12.0])
+        .center_y(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.canvas)),
+            ..Default::default()
+        });
+    card(t, preview.into(), name, on, message)
 }
 
 /// Cards in rows of [`COLUMNS`] equal columns; a short last row keeps the
@@ -355,7 +597,7 @@ fn card<'a>(
     ]
     .align_y(Alignment::Center);
     if on {
-        label = label.push(icons::check().size(ICON_SM).color(t.accent_text));
+        label = label.push(crate::ui::icons::check_element(ICON_SM, t.accent_text));
     }
     let label = container(label)
         .height(CONTROL_LG)

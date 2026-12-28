@@ -290,7 +290,7 @@ fn messages_view<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mes
         .style(crate::ui::styles::field_input),
         button(
             row![
-                icons::send().size(12).color(Color::WHITE),
+                icons::send_element(12.0, Color::WHITE),
                 text("Send").size(TEXT_SM).color(Color::WHITE),
             ]
             .spacing(6)

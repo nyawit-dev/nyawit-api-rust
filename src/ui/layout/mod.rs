@@ -527,17 +527,34 @@ fn icon_rail(state: &AppState) -> Element<'_, Message> {
         } else {
             Palette::text_subtle()
         };
-        let icon: Element<'static, Message> = match icon {
-            Some(glyph) => crate::ui::components::animated_icon(
-                container(glyph().size(ICON_LG).color(color))
+        let icon: Element<'static, Message> = match panel {
+            SidebarPanel::Collections => crate::ui::components::animated_icon(
+                container(icons::folder_element(ICON_LG, color))
                     .center_x(Length::Fill)
                     .center_y(Length::Fill),
             ),
-            None => crate::ui::components::animated_icon(
+            SidebarPanel::Environments => crate::ui::components::animated_icon(
+                container(icons::leaf_element(ICON_LG, color))
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+            ),
+            SidebarPanel::Extensions => crate::ui::components::animated_icon(
                 container(icons::extensions_element(ICON_LG, color))
                     .center_x(Length::Fill)
                     .center_y(Length::Fill),
             ),
+            _ => match icon {
+                Some(glyph) => crate::ui::components::animated_icon(
+                    container(glyph().size(ICON_LG).color(color))
+                        .center_x(Length::Fill)
+                        .center_y(Length::Fill),
+                ),
+                None => crate::ui::components::animated_icon(
+                    container(icons::extensions_element(ICON_LG, color))
+                        .center_x(Length::Fill)
+                        .center_y(Length::Fill),
+                ),
+            },
         };
         top_col = top_col.push(icon_btn(
             icon,
@@ -556,11 +573,14 @@ fn icon_rail(state: &AppState) -> Element<'_, Message> {
             collapse_toggle_btn(collapsed),
             icon_btn(
                 crate::ui::components::animated_icon(
-                    container(icons::settings().size(ICON_LG).color(if settings_active {
-                        Palette::accent()
-                    } else {
-                        Palette::text_subtle()
-                    }),)
+                    container(icons::settings_element(
+                        ICON_LG,
+                        if settings_active {
+                            Palette::accent()
+                        } else {
+                            Palette::text_subtle()
+                        }
+                    ))
                     .center_x(Length::Fill)
                     .center_y(Length::Fill),
                 ),

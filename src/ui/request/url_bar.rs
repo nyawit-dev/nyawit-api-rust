@@ -329,7 +329,7 @@ fn protocol_icon<'a>(
     match kind {
         RequestKind::Http => {
             let color = t.methods.get;
-            (icons::globe().size(size).color(color).into(), color)
+            (icons::globe_element(size, color), color)
         }
         RequestKind::WebSocket => {
             let color = t.accent_text;
