@@ -292,7 +292,7 @@ fn lead_width(row: &Row) -> f32 {
         RowKind::Collection { .. } | RowKind::Folder { .. } => INDENT + FOLDER_ICON_BOX,
         // Bruno's example name follows its icon closely.
         RowKind::Example { .. } | RowKind::File { .. } => DISCLOSURE + SPACE_MD,
-        _ => INDENT,
+        RowKind::Empty { .. } => INDENT,
     }
 }
 

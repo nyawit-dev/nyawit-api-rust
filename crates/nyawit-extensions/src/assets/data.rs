@@ -323,9 +323,7 @@ impl IconPack {
         let lower = folder_name.trim().to_ascii_lowercase();
         let trimmed = lower.trim_start_matches(['.', '_']);
         let lookup = |key: &str| -> Option<&str> {
-            if open
-                && let Some(target) = self.folder_names_open.get(key)
-            {
+            if open && let Some(target) = self.folder_names_open.get(key) {
                 return Some(target.as_str());
             }
             self.folder_names.get(key).map(String::as_str)

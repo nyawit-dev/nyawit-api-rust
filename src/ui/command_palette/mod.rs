@@ -295,9 +295,7 @@ fn hit_row<'a>(
             ),
             commands::CommandIcon::Extensions => icons::extensions_element(ICON_MD, r.text_muted),
         },
-        (None, search::Target::Workspace(_)) => {
-            icons::folder_element(ICON_MD, r.text_muted)
-        }
+        (None, search::Target::Workspace(_)) => icons::folder_element(ICON_MD, r.text_muted),
         (None, search::Target::ExtensionCommand { .. } | search::Target::ExtensionView { .. }) => {
             crate::ui::components::animated_icon_row(
                 icons::braces().size(ICON_MD).color(r.text_muted),

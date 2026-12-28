@@ -16,6 +16,24 @@ use crate::ui::theme::{
 use super::{rule, section, setting_row};
 
 const COLUMNS: usize = 4;
+
+type ThemeVariants<'a> = std::collections::BTreeMap<
+    (String, String),
+    Vec<&'a (String, String, String, nyawit_extensions::ThemePayload)>,
+>;
+type IconVariants<'a> = std::collections::BTreeMap<
+    (String, String),
+    Vec<&'a (String, String, String, nyawit_extensions::IconPack)>,
+>;
+type StyleVariants<'a> = std::collections::BTreeMap<
+    (String, String),
+    Vec<&'a (
+        String,
+        String,
+        String,
+        nyawit_extensions::ComponentStylePayload,
+    )>,
+>;
 const GAP: f32 = SPACE_LG;
 /// The preview fill; with the hairline under it the preview is 68 px.
 const PREVIEW_HEIGHT: f32 = 67.0;
@@ -108,10 +126,7 @@ pub fn themes_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
             ]
             .spacing(SPACE_MD),
         );
-        let mut by_ext: std::collections::BTreeMap<
-            (String, String),
-            Vec<&(String, String, String, nyawit_extensions::ThemePayload)>,
-        > = std::collections::BTreeMap::new();
+        let mut by_ext: ThemeVariants = std::collections::BTreeMap::new();
         for entry in &state.extension_ui.available_themes {
             let ext_name = state
                 .extension_ui
@@ -181,10 +196,7 @@ pub fn icons_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
     ]
     .spacing(SPACE_XL);
 
-    let mut icons_by_ext: std::collections::BTreeMap<
-        (String, String),
-        Vec<&(String, String, String, nyawit_extensions::IconPack)>,
-    > = std::collections::BTreeMap::new();
+    let mut icons_by_ext: IconVariants = std::collections::BTreeMap::new();
     for entry in &state.extension_ui.available_icons {
         let ext_name = state
             .extension_ui
@@ -227,9 +239,12 @@ pub fn icons_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
                 icons::by_name(name, crate::ui::theme::ICON_MD, t.text)
                     .unwrap_or_else(|| Space::new().width(14.0).height(14.0).into());
             container(
-                row![icon_el, text(name).size(TEXT_SM).color(t.on_raised.text_muted)]
-                    .spacing(SPACE_XS)
-                    .align_y(Alignment::Center),
+                row![
+                    icon_el,
+                    text(name).size(TEXT_SM).color(t.on_raised.text_muted)
+                ]
+                .spacing(SPACE_XS)
+                .align_y(Alignment::Center),
             )
             .padding([5, 10])
             .style(move |_| container::Style {
@@ -292,15 +307,7 @@ pub fn styles_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
     ]
     .spacing(SPACE_XL);
 
-    let mut styles_by_ext: std::collections::BTreeMap<
-        (String, String),
-        Vec<&(
-            String,
-            String,
-            String,
-            nyawit_extensions::ComponentStylePayload,
-        )>,
-    > = std::collections::BTreeMap::new();
+    let mut styles_by_ext: StyleVariants = std::collections::BTreeMap::new();
     for entry in &state.extension_ui.available_component_styles {
         let ext_name = state
             .extension_ui
@@ -471,11 +478,26 @@ fn component_style_card<'a>(
             .and_then(|hex| nyawit_extensions::parse_hex_color(hex))
             .map_or(fallback, |(r, g, b)| Color::from_rgb8(r, g, b))
     };
-    let card_r = payload.and_then(|p| p.card_radius).unwrap_or(6.0).clamp(0.0, 14.0);
-    let input_r = payload.and_then(|p| p.input_radius).unwrap_or(4.0).clamp(0.0, 12.0);
-    let btn_r = payload.and_then(|p| p.button_radius).unwrap_or(4.0).clamp(0.0, 14.0);
-    let badge_r = payload.and_then(|p| p.badge_radius).unwrap_or(4.0).clamp(0.0, 12.0);
-    let border_w = payload.and_then(|p| p.border_width).unwrap_or(1.0).clamp(0.5, 2.5);
+    let card_r = payload
+        .and_then(|p| p.card_radius)
+        .unwrap_or(6.0)
+        .clamp(0.0, 14.0);
+    let input_r = payload
+        .and_then(|p| p.input_radius)
+        .unwrap_or(4.0)
+        .clamp(0.0, 12.0);
+    let btn_r = payload
+        .and_then(|p| p.button_radius)
+        .unwrap_or(4.0)
+        .clamp(0.0, 14.0);
+    let badge_r = payload
+        .and_then(|p| p.badge_radius)
+        .unwrap_or(4.0)
+        .clamp(0.0, 12.0);
+    let border_w = payload
+        .and_then(|p| p.border_width)
+        .unwrap_or(1.0)
+        .clamp(0.5, 2.5);
     let card_bg = parse_role("card_bg", t.raised);
     let input_bg = parse_role("input_bg", t.canvas);
     let btn_bg = parse_role("button_bg", t.accent_fill);

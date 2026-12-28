@@ -2496,8 +2496,18 @@ fn settings_icons_and_styles_cards_are_visible_and_clickable() {
     )
     .expect("pack b");
     state.extension_ui.available_icons = vec![
-        ("dev.test.icons".into(), "icons/a.json".into(), "Pack A".into(), pack_a.clone()),
-        ("dev.test.icons".into(), "icons/b.json".into(), "Pack B".into(), pack_b),
+        (
+            "dev.test.icons".into(),
+            "icons/a.json".into(),
+            "Pack A".into(),
+            pack_a.clone(),
+        ),
+        (
+            "dev.test.icons".into(),
+            "icons/b.json".into(),
+            "Pack B".into(),
+            pack_b,
+        ),
     ];
     state.extension_ui.active_icons = Some(("dev.test.icons".into(), "icons/a.json".into()));
     crate::ui::icons::set_extension_icons("dev.test.icons", pack_a);
