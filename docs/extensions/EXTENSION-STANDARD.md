@@ -496,6 +496,12 @@ Validasi di `nyawit-extensions`:
 - Key `folder_names` / `folder_names_open`: huruf kecil `a-z`, `0-9`, `-`, `_`, `.`, spasi (maks. 64 karakter).
 - Value target: slug ikon valid (`a-z`, `0-9`, `-`, `_`, maks. 64 karakter).
 
+Aturan resolusi & *edge case* (`folder_names` / `semantic_folder_icon`):
+- **Bukan *substring*:** hanya nama utuh atau token utuh yang dipisah `-`, `_`, spasi, `.`, atau `/`. Contoh: `lock_down` cocok ke key `"lock"`, sedangkan `lockdown` (tanpa pemisah) tidak cocok ke `"lock"` — agar `block`/`clock`/`author` tidak salah terdeteksi.
+- **Nama utuh menang lebih dulu:** key `"lock_down"` selalu mengalahkan `"lock"` maupun `"down"`.
+- **Dua token sama-sama cocok:** token **paling kiri** yang menang (`lock_down` → `lock`, `down_lock` → `down`).
+- **Prioritas sumber:** rule ekstensi aktif (`folder_names_open` lalu `folder_names`) selalu menang penuh atas rule bawaan Nyawit — misalnya bila ekstensi mendefinisikan `"down"`, maka `auth_down` memakai ikon `"down"` milik ekstensi meskipun `auth` ada di rule bawaan.
+
 ### 7.4 Snippet (`snippets` / `snippet-files`) & style komponen (`components = [...]`)
 
 - Snippet/template menyatakan nama, bahasa, dan isi. Snippet tidak boleh
