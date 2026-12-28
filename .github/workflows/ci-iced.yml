@@ -24,7 +24,7 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
-# macOS jobs run on macos-15-intel: the arm64 macOS pool has been
+# macOS jobs run on macos-26-intel: the arm64 macOS pool has been
 # out of capacity since Nov 2026 and jobs there queue ~15 minutes
 # then get cancelled without ever acquiring a runner (repeatedly
 # proven 2026-12-28, including single-job reruns). The Intel pool
@@ -95,7 +95,7 @@ jobs:
           - os: linux
             runner: ubuntu-latest
           - os: macos
-            runner: macos-15-intel
+            runner: macos-26-intel
           - os: windows
             runner: windows-latest
     runs-on: ${{ matrix.runner }}
@@ -146,7 +146,7 @@ jobs:
           - os: linux
             runner: ubuntu-latest
           - os: macos
-            runner: macos-15-intel
+            runner: macos-26-intel
           - os: windows
             runner: windows-latest
     runs-on: ${{ matrix.runner }}
@@ -200,7 +200,7 @@ jobs:
             python: python3
             exe: ""
           - os: macos
-            runner: macos-15-intel
+            runner: macos-26-intel
             python: python3
             exe: ""
           - os: windows
