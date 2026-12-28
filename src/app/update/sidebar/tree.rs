@@ -95,7 +95,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
             &collection_id,
             &chain,
             &root,
-            result,
+            *result,
             files,
         ),
         gesture => return handle_gesture(state, gesture),

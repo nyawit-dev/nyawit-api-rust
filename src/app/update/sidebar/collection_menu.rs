@@ -614,8 +614,7 @@ pub(in crate::app) fn refresh_collection_files(state: &mut AppState) {
             .lazy
             .loaded_dirs
             .get(&collection_id)
-            .map(|dirs| dirs.iter().cloned().collect())
-            .unwrap_or_default();
+            .map_or_default(|dirs| dirs.iter().cloned().collect());
         if !dirs.iter().any(String::is_empty) {
             dirs.push(String::new());
         }

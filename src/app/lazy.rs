@@ -318,7 +318,7 @@ pub fn begin_load_group_level(
                 collection_id,
                 chain,
                 root,
-                result,
+                result: Box::new(result),
                 files,
             })
         },

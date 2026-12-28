@@ -2433,7 +2433,7 @@ fn begin_collection_open_scan(
                 }
             })
             .await
-            .unwrap_or_else(|_| crate::state::workspaces::CollectionOpenScan::Ready {
+            .unwrap_or(crate::state::workspaces::CollectionOpenScan::Ready {
                 name: fallback,
                 owner: None,
                 after_migration,

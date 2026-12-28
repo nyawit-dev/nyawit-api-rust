@@ -347,7 +347,7 @@ pub enum SidebarMsg {
         collection_id: String,
         chain: Vec<String>,
         root: std::path::PathBuf,
-        result: Result<nyawit_store::collection_folder::LazyLevel, String>,
+        result: Box<Result<nyawit_store::collection_folder::LazyLevel, String>>,
         /// App / JS files directly in this folder level, scanned on the
         /// same background thread as the level.
         files: Vec<nyawit_store::collection_folder::CollectionFileEntry>,
