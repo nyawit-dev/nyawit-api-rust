@@ -294,17 +294,83 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      checks: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        with:
+          toolchain: "1.100.1"
+
       # RustSec advisory check over Cargo.lock. It reports but does
       # not gate yet: the lockfile carries pre-existing advisories
       # that need a dependency-update pass of their own, and a red
       # gate nobody can turn green teaches people to ignore it.
       # Once the lockfile is clean, add audit back to the gate.
-      - uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+      #
+      # cargo-audit runs directly instead of rustsec/audit-check:
+      # that action posts the whole report as a check-run summary,
+      # and with this many advisories the summary exceeded GitHub's
+      # 65535-character check-run limit, so the job died with
+      # "Invalid request" before reporting anything. Here the
+      # summary is built locally and truncated well under the
+      # limit, and the job stays informational (always green)
+      # until the lockfile is clean enough to gate on.
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Run cargo audit (informational)
+        run: |
+          set +e
+          cargo audit --json > audit.json
+          status=$?
+          set -e
+          echo "cargo audit exit status: $status (informational, not gating)"
+          python3 - <<'PY'
+          import json, os
+
+          try:
+              with open("audit.json") as f:
+                  report = json.load(f)
+          except Exception as exc:
+              report = {}
+              print(f"could not parse audit.json: {exc}")
+
+          vulns = report.get("vulnerabilities", {})
+          vuln_list = vulns.get("list", []) or []
+          warnings = report.get("warnings", {}) or {}
+          warning_count = sum(len(v or []) for v in warnings.values())
+
+          lines = [
+              "## Dependency audit (cargo-audit)",
+              "",
+              f"- Vulnerabilities: {vulns.get('count', len(vuln_list))}",
+              f"- Warnings: {warning_count}",
+              "",
+              "Informational only; not part of the CI gate yet.",
+              "",
+          ]
+          for entry in vuln_list[:50]:
+              advisory = entry.get("advisory", {}) or {}
+              package = entry.get("package", {}) or {}
+              title = (advisory.get("title") or "").strip()
+              lines.append(
+                  f"- `{advisory.get('id', '?')}` "
+                  f"{package.get('name', '?')} {package.get('version', '?')}"
+                  + (f" — {title}" if title else "")
+              )
+          if len(vuln_list) > 50:
+              lines.append(f"- … and {len(vuln_list) - 50} more (see job log)")
+
+          summary = "\n".join(lines) + "\n"
+          # Stay far below GitHub's 65535-character summary limit.
+          summary = summary[:60000]
+          print(summary)
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a") as f:
+                  f.write(summary)
+          PY
 
   workflows:
     name: Workflow YAML
