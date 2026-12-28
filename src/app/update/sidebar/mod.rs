@@ -88,7 +88,8 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
         | SidebarMsg::ExtensionWorkspaceTabClosed { .. }
         | SidebarMsg::ExtensionPanelClosed { .. }
         | SidebarMsg::ExtensionUiEvent { .. }
-        | SidebarMsg::ExtensionUiLoaded(_)
+        | SidebarMsg::ExtensionUiResult { .. }
+        | SidebarMsg::ExtensionSettingsViewClosed
         | SidebarMsg::ExtensionReportBug(_)
         | SidebarMsg::ExtensionCommandTriggered { .. }
         | SidebarMsg::ExtensionUiActionsReady { .. }

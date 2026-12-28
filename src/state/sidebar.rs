@@ -773,6 +773,16 @@ pub struct SidebarState {
     /// so `view()` never hits the disk per frame.
     pub extension_views_schema:
         std::collections::BTreeMap<String, Vec<nyawit_extensions::ContributedView>>,
+    /// Cached `[[settings_pages]]` schema for installed extensions.
+    pub extension_settings_pages_schema:
+        std::collections::BTreeMap<String, Vec<nyawit_extensions::ContributedSettingsPage>>,
+    /// Cached `[activation]` events declared by installed extensions.
+    pub extension_activation_events:
+        std::collections::BTreeMap<String, Vec<String>>,
+    /// Stale-op guard, loading flags, and error state for async extension UI views.
+    pub extension_ops: crate::state::extensions::ExtensionOpTracker,
+    /// Currently expanded inline Settings extension view (`ViewPlacement::Settings`).
+    pub extension_settings_view: Option<OpenExtensionTab>,
     /// Cached parsed `README.md` blocks for installed extensions, loaded once
     /// on select so `view()` never hits the disk per frame.
     pub extension_readmes:
@@ -1022,6 +1032,10 @@ impl Default for SidebarState {
             extension_channel: nyawit_extensions::ReleaseChannel::Stable,
             extension_settings_schema: std::collections::BTreeMap::new(),
             extension_views_schema: std::collections::BTreeMap::new(),
+            extension_settings_pages_schema: std::collections::BTreeMap::new(),
+            extension_activation_events: std::collections::BTreeMap::new(),
+            extension_ops: crate::state::extensions::ExtensionOpTracker::default(),
+            extension_settings_view: None,
             extension_readmes: std::collections::BTreeMap::new(),
             extension_dev_watchers: Vec::new(),
             extension_ui_inputs: std::collections::BTreeMap::new(),

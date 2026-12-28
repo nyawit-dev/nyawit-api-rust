@@ -238,15 +238,40 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             slots_content,
         ));
 
-    // 4. Contributed Settings Views (`ViewPlacement::Settings`)
+    // 4. Contributed Settings Pages & Views (`[[settings_pages]]` + `ViewPlacement::Settings`)
     let mut settings_views = column![].spacing(SPACE_XS);
     let mut any_settings_view = false;
+    let mut seen_settings_views: std::collections::BTreeSet<(String, String)> =
+        std::collections::BTreeSet::new();
+    for (ext_id, pages) in &state.sidebar.extension_settings_pages_schema {
+        if !state.extension_ui.installed.effective_enabled(ext_id) {
+            continue;
+        }
+        for sp in pages {
+            any_settings_view = true;
+            seen_settings_views.insert((ext_id.clone(), sp.view.clone()));
+            settings_views = settings_views.push(setting_row(
+                t,
+                sp.title.clone(),
+                format!("{ext_id} · page: {} (view: {})", sp.id, sp.view),
+                btn::button(t, "Open", btn::Variant::Secondary, btn::Size::Compact).on_press(
+                    Message::Sidebar(SidebarMsg::ExtensionWorkspaceViewOpen {
+                        extension_id: ext_id.clone(),
+                        view_id: sp.view.clone(),
+                        title: sp.title.clone(),
+                    }),
+                ),
+            ));
+        }
+    }
     for (ext_id, views) in &state.sidebar.extension_views_schema {
         if !state.extension_ui.installed.effective_enabled(ext_id) {
             continue;
         }
         for view in views {
-            if view.placement() == Some(nyawit_extensions::ViewPlacement::Settings) {
+            if view.placement() == Some(nyawit_extensions::ViewPlacement::Settings)
+                && !seen_settings_views.contains(&(ext_id.clone(), view.id.clone()))
+            {
                 any_settings_view = true;
                 settings_views = settings_views.push(setting_row(
                     t,
@@ -263,7 +288,39 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             }
         }
     }
-    if any_settings_view {
+    if any_settings_view || state.sidebar.extension_settings_view.is_some() {
+        let mut settings_section_body = column![settings_views].spacing(SPACE_MD);
+        if let Some(sv) = &state.sidebar.extension_settings_view {
+            let ext_id = &sv.extension_id;
+            let view_id = &sv.view_id;
+            let header = row![
+                text(format!("{} — {ext_id}", sv.title))
+                    .size(TEXT_SM)
+                    .color(t.text),
+                Space::new().width(Length::Fill),
+                btn::button(t, "Refresh", btn::Variant::Secondary, btn::Size::Compact).on_press(
+                    Message::Sidebar(SidebarMsg::ExtensionUiOpen {
+                        extension_id: ext_id.clone(),
+                        view_id: view_id.clone(),
+                    }),
+                ),
+                btn::button(t, "Close", btn::Variant::Ghost, btn::Size::Compact)
+                    .on_press(Message::Sidebar(SidebarMsg::ExtensionSettingsViewClosed)),
+            ]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center);
+            let inline_body = crate::ui::sidebar::extensions::render_surface_body(
+                state,
+                t,
+                ext_id,
+                view_id,
+                sv.tree.as_ref(),
+            );
+            settings_section_body = settings_section_body
+                .push(rule(t))
+                .push(header)
+                .push(inline_body);
+        }
         page = page
             .push(Space::new().height(SPACE_2XL))
             .push(rule(t))
@@ -271,8 +328,9 @@ pub fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             .push(section(
                 t,
                 "Extension Settings Screens".to_owned(),
-                "Open custom configuration screens contributed by enabled extensions.".to_owned(),
-                settings_views,
+                "Open custom configuration screens contributed by enabled extensions inline here."
+                    .to_owned(),
+                settings_section_body,
             ));
     }
 

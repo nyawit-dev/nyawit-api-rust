@@ -313,6 +313,18 @@ pub(super) fn confirm(state: &mut AppState) -> iced::Task<Message> {
                             .retain(|win| win.extension_id != record.id);
                         state
                             .sidebar
+                            .extension_ops
+                            .clear_extension(&record.id);
+                        if state
+                            .sidebar
+                            .extension_settings_view
+                            .as_ref()
+                            .is_some_and(|sv| sv.extension_id == record.id)
+                        {
+                            state.sidebar.extension_settings_view = None;
+                        }
+                        state
+                            .sidebar
                             .close_all_extension_workspace_tabs_for(&record.id);
                         if state
                             .sidebar

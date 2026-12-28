@@ -30,7 +30,10 @@ use maintenance::{
     auto_update_catalog_ready, auto_update_tick, maintenance_ready, repair_asked, start_maintenance,
 };
 pub(crate) use runtime::reconcile;
-use runtime::{active_candidates, cache_extension_metadata, corrupt_reason, refresh_health, try_run_v04_command};
+use runtime::{
+    active_candidates, build_v04_context, cache_extension_metadata, corrupt_reason,
+    refresh_health, try_run_v04_command,
+};
 
 fn now_unix() -> u64 {
     std::time::SystemTime::now()
@@ -108,7 +111,10 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                 state.sidebar.extension_panels.clear();
                 state.sidebar.extension_workspace_tabs.clear();
                 state.sidebar.active_extension_tab = None;
+                state.sidebar.extension_settings_view = None;
                 state.sidebar.extension_ui_panel = None;
+                state.sidebar.extension_ops =
+                    crate::state::extensions::ExtensionOpTracker::default();
                 let close_tasks: Vec<iced::Task<Message>> = state
                     .sidebar
                     .extension_windows
@@ -160,6 +166,60 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                 .and_then(|views| views.iter().find(|v| v.id == view_id))
                 .and_then(nyawit_extensions::ContributedView::placement)
                 .unwrap_or(nyawit_extensions::ViewPlacement::Tab);
+            // Enforce placement-specific permissions when an installed record exists.
+            if let Some(record) = state.extension_ui.installed(&extension_id) {
+                if !state.extension_ui.installed.effective_enabled(&extension_id) {
+                    notice(
+                        state,
+                        format!("Extension {extension_id} is disabled or in safe mode."),
+                    );
+                    return iced::Task::none();
+                }
+                if nyawit_extensions::is_extension_quarantined(&extension_id) {
+                    notice(
+                        state,
+                        format!("Extension {extension_id} is quarantined after repeated errors."),
+                    );
+                    return iced::Task::none();
+                }
+                if state.extension_ui.corrupt.contains_key(&extension_id) {
+                    notice(
+                        state,
+                        format!("Extension {extension_id} is corrupt; repair it before opening."),
+                    );
+                    return iced::Task::none();
+                }
+                let required_perm = match placement {
+                    nyawit_extensions::ViewPlacement::Window => {
+                        nyawit_extensions::Permission::UiWindow
+                    }
+                    nyawit_extensions::ViewPlacement::Settings => {
+                        nyawit_extensions::Permission::UiSettings
+                    }
+                    nyawit_extensions::ViewPlacement::Tab
+                    | nyawit_extensions::ViewPlacement::Sidebar
+                    | nyawit_extensions::ViewPlacement::Panel
+                    | nyawit_extensions::ViewPlacement::Dialog => {
+                        nyawit_extensions::Permission::UiPanel
+                    }
+                };
+                if !record.granted_permissions.contains(&required_perm) {
+                    nyawit_extensions::record_audit(
+                        &extension_id,
+                        "view.open.denied",
+                        &format!("{view_id} ({}) missing {}", placement.as_str(), required_perm.as_str()),
+                    );
+                    notice(
+                        state,
+                        format!(
+                            "Extension {extension_id} requires the `{}` permission to open a {} view.",
+                            required_perm.as_str(),
+                            placement.as_str()
+                        ),
+                    );
+                    return iced::Task::none();
+                }
+            }
             if placement == nyawit_extensions::ViewPlacement::Tab {
                 state.sidebar.extension_selected = None;
                 state.sidebar.open_extension_workspace_tab(
@@ -167,23 +227,16 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                     view_id.clone(),
                     title,
                 );
-            } else if placement == nyawit_extensions::ViewPlacement::Window {
-                let has_window_perm = state
-                    .extension_ui
-                    .installed(&extension_id)
-                    .is_some_and(|r| {
-                        r.granted_permissions
-                            .contains(&nyawit_extensions::Permission::UiWindow)
+            } else if placement == nyawit_extensions::ViewPlacement::Settings {
+                state.sidebar.extension_settings_view =
+                    Some(crate::state::sidebar::OpenExtensionTab {
+                        extension_id: extension_id.clone(),
+                        view_id: view_id.clone(),
+                        title,
+                        tree: None,
                     });
-                if !has_window_perm {
-                    notice(
-                        state,
-                        format!(
-                            "Extension {extension_id} requires the `ui.window` permission to open an OS window."
-                        ),
-                    );
-                    return iced::Task::none();
-                }
+                state.settings_page = Some(crate::ui::settings::Page::Extensions);
+            } else if placement == nyawit_extensions::ViewPlacement::Window {
                 let open_task = if let Some(existing) = state
                     .sidebar
                     .extension_windows
@@ -191,7 +244,7 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                     .find(|w| w.extension_id == extension_id && w.view_id == view_id)
                 {
                     existing.title = title;
-                    iced::Task::none()
+                    iced::window::gain_focus(existing.window_id)
                 } else {
                     let (win_id, task) = iced::window::open(iced::window::Settings {
                         size: iced::Size::new(640.0, 480.0),
@@ -300,6 +353,14 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                 state.sidebar.extension_ui_panel = None;
             }
         }
+        SidebarMsg::ExtensionSettingsViewClosed => {
+            if let Some(view) = state.sidebar.extension_settings_view.take() {
+                state
+                    .sidebar
+                    .extension_ops
+                    .clear_view(&view.extension_id, &view.view_id);
+            }
+        }
         SidebarMsg::ExtensionUiOpen {
             extension_id,
             view_id,
@@ -313,28 +374,53 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                     Some(format!("UI extension {extension_id} is not active"));
                 return iced::Task::none();
             };
+            let surface = state
+                .sidebar
+                .extension_views_schema
+                .get(&extension_id)
+                .and_then(|vs| vs.iter().find(|v| v.id == view_id))
+                .and_then(nyawit_extensions::ContributedView::placement)
+                .map_or("tab", nyawit_extensions::ViewPlacement::as_str);
+            let op = state
+                .sidebar
+                .extension_ops
+                .begin((extension_id.clone(), view_id.clone()));
             let ext_dir = state.data_dir.join("extensions");
-            let mut vars = nyawit_extensions::Variables::new();
-            crate::app::request_ops::inject_extension_settings(
-                &mut vars,
-                state.extension_ui.settings_values.get(&extension_id),
-            );
+            let ctx = build_v04_context(state, &extension_id, surface, granted.clone());
+            let vars = ctx.variables.clone();
+            let ext_out = extension_id.clone();
+            let view_out = view_id.clone();
             return iced::Task::perform(
                 async move {
                     tokio::task::spawn_blocking(move || {
+                        if let Ok(v04) =
+                            nyawit_extensions::load_v04_from_dir(&ext_dir, &extension_id, &granted)
+                        {
+                            return v04
+                                .render_surface(&view_id, ctx)
+                                .map(Some)
+                                .map_err(|e| format!("v0.4 render_surface failed: {e}"));
+                        }
                         let ext =
                             nyawit_extensions::load_ui_from_dir(&ext_dir, &extension_id, &granted)
                                 .map_err(|e| format!("UI extension {extension_id}: {e}"))?;
-                        let tree = ext
-                            .render_view(&view_id, &vars)
-                            .map_err(|e| format!("UI render_view failed: {e}"))?;
-                        Ok((extension_id, view_id, tree))
+                        ext.render_view(&view_id, &vars)
+                            .map(Some)
+                            .map_err(|e| format!("UI render_view failed: {e}"))
                     })
                     .await
                     .map_err(|e| format!("UI task failed: {e}"))
                     .and_then(|r| r)
                 },
-                |result| Message::Sidebar(SidebarMsg::ExtensionUiLoaded(result)),
+                move |tree| {
+                    Message::Sidebar(SidebarMsg::ExtensionUiResult {
+                        op,
+                        extension_id: ext_out,
+                        view_id: view_out,
+                        tree,
+                        actions: Vec::new(),
+                    })
+                },
             );
         }
         SidebarMsg::ExtensionUiEvent {
@@ -351,18 +437,25 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                     Some(format!("UI extension {extension_id} is not active"));
                 return iced::Task::none();
             };
+            let surface = state
+                .sidebar
+                .extension_views_schema
+                .get(&extension_id)
+                .and_then(|vs| vs.iter().find(|v| v.id == view_id))
+                .and_then(nyawit_extensions::ContributedView::placement)
+                .map_or("tab", nyawit_extensions::ViewPlacement::as_str);
+            let op = state
+                .sidebar
+                .extension_ops
+                .begin((extension_id.clone(), view_id.clone()));
             let ext_dir = state.data_dir.join("extensions");
-            let mut vars = nyawit_extensions::Variables::new();
-            crate::app::request_ops::inject_extension_settings(
-                &mut vars,
-                state.extension_ui.settings_values.get(&extension_id),
-            );
+            let ctx = build_v04_context(state, &extension_id, surface, granted.clone());
+            let vars = ctx.variables.clone();
+            let ext_out = extension_id.clone();
+            let view_out = view_id.clone();
             return iced::Task::perform(
                 async move {
                     tokio::task::spawn_blocking(move || {
-                        let ext =
-                            nyawit_extensions::load_ui_from_dir(&ext_dir, &extension_id, &granted)
-                                .map_err(|e| format!("UI extension {extension_id}: {e}"))?;
                         let (event_action, event_payload) = match action_id.split_once(':') {
                             Some((act, val)) => (act.to_owned(), Some(val.to_owned())),
                             None => (action_id, None),
@@ -372,45 +465,109 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                             action_id: event_action,
                             payload: event_payload,
                         };
-                        match ext.on_ui_event(&event, &vars) {
-                            Ok(Some(tree)) => Ok((extension_id, view_id, tree)),
+                        if let Ok(v04) =
+                            nyawit_extensions::load_v04_from_dir(&ext_dir, &extension_id, &granted)
+                        {
+                            let actions = v04
+                                .handle_ui_event(&event, ctx.clone())
+                                .map_err(|e| format!("v0.4 handle_ui_event failed: {e}"))?;
+                            let tree = v04.render_surface(&view_id, ctx).ok();
+                            return Ok((tree, actions));
+                        }
+                        let ext =
+                            nyawit_extensions::load_ui_from_dir(&ext_dir, &extension_id, &granted)
+                                .map_err(|e| format!("UI extension {extension_id}: {e}"))?;
+                        let tree = match ext.on_ui_event(&event, &vars) {
+                            Ok(Some(tree)) => Ok(Some(tree)),
                             Ok(None) => ext
                                 .render_view(&view_id, &vars)
-                                .map(|tree| (extension_id, view_id, tree))
+                                .map(Some)
                                 .map_err(|e| format!("UI render_view failed: {e}")),
                             Err(e) => Err(format!("UI on_ui_event failed: {e}")),
-                        }
+                        }?;
+                        Ok((tree, Vec::new()))
                     })
                     .await
                     .map_err(|e| format!("UI task failed: {e}"))
                     .and_then(|r| r)
                 },
-                |result| Message::Sidebar(SidebarMsg::ExtensionUiLoaded(result)),
+                move |res| match res {
+                    Ok((tree, actions)) => Message::Sidebar(SidebarMsg::ExtensionUiResult {
+                        op,
+                        extension_id: ext_out,
+                        view_id: view_out,
+                        tree: Ok(tree),
+                        actions,
+                    }),
+                    Err(err) => Message::Sidebar(SidebarMsg::ExtensionUiResult {
+                        op,
+                        extension_id: ext_out,
+                        view_id: view_out,
+                        tree: Err(err),
+                        actions: Vec::new(),
+                    }),
+                },
             );
         }
-        SidebarMsg::ExtensionUiLoaded(result) => match result {
-            Ok((ext_id, view_id, tree)) => {
-                for tab in &mut state.sidebar.extension_workspace_tabs {
-                    if tab.extension_id == ext_id && tab.view_id == view_id {
-                        tab.tree = Some(tree.clone());
+        SidebarMsg::ExtensionUiResult {
+            op,
+            extension_id,
+            view_id,
+            tree,
+            actions,
+        } => {
+            let key = (extension_id.clone(), view_id.clone());
+            match tree {
+                Ok(maybe_tree) => {
+                    if !state.sidebar.extension_ops.finish_ok(op, &key) {
+                        return iced::Task::none();
+                    }
+                    nyawit_extensions::record_extension_success(&extension_id);
+                    if let Some(tree) = maybe_tree {
+                        for tab in &mut state.sidebar.extension_workspace_tabs {
+                            if tab.extension_id == extension_id && tab.view_id == view_id {
+                                tab.tree = Some(tree.clone());
+                            }
+                        }
+                        if let Some(sv) = &mut state.sidebar.extension_settings_view
+                            && sv.extension_id == extension_id
+                            && sv.view_id == view_id
+                        {
+                            sv.tree = Some(tree.clone());
+                        }
+                        for panel in &mut state.sidebar.extension_panels {
+                            if panel.extension_id == extension_id && panel.view_id == view_id {
+                                panel.tree = Some(tree.clone());
+                            }
+                        }
+                        for win in &mut state.sidebar.extension_windows {
+                            if win.extension_id == extension_id && win.view_id == view_id {
+                                win.tree = Some(tree.clone());
+                            }
+                        }
+                        state.sidebar.extension_ui_panel =
+                            Some((extension_id.clone(), view_id.clone(), tree));
+                    }
+                    if !actions.is_empty() {
+                        return handle(
+                            state,
+                            SidebarMsg::ExtensionUiActionsReady {
+                                extension_id,
+                                title: view_id,
+                                actions,
+                            },
+                        );
                     }
                 }
-                for panel in &mut state.sidebar.extension_panels {
-                    if panel.extension_id == ext_id && panel.view_id == view_id {
-                        panel.tree = Some(tree.clone());
+                Err(err) => {
+                    if !state.sidebar.extension_ops.finish_err(op, &key, err.clone()) {
+                        return iced::Task::none();
                     }
+                    nyawit_extensions::record_extension_failure(&extension_id, &err);
+                    state.sidebar.extension_notice = Some(err);
                 }
-                for win in &mut state.sidebar.extension_windows {
-                    if win.extension_id == ext_id && win.view_id == view_id {
-                        win.tree = Some(tree.clone());
-                    }
-                }
-                state.sidebar.extension_ui_panel = Some((ext_id, view_id, tree));
             }
-            Err(err) => {
-                state.sidebar.extension_notice = Some(err);
-            }
-        },
+        }
         SidebarMsg::ExtensionReportBug(ext_id) => {
             let version = state
                 .extension_ui
@@ -433,8 +590,30 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
             command_id,
             title,
         } => {
+            cache_extension_metadata(state, &extension_id);
             state.sidebar.panel = crate::message::SidebarPanel::Extensions;
             state.sidebar.extension_selected = Some(extension_id.clone());
+            // Prefer opening a contributed view explicitly bound to this command.
+            if let Some((view_id, view_title)) = state
+                .sidebar
+                .extension_views_schema
+                .get(&extension_id)
+                .and_then(|views| {
+                    views
+                        .iter()
+                        .find(|v| v.command.as_deref() == Some(command_id.as_str()))
+                })
+                .map(|v| (v.id.clone(), v.title.clone()))
+            {
+                return handle(
+                    state,
+                    SidebarMsg::ExtensionWorkspaceViewOpen {
+                        extension_id,
+                        view_id,
+                        title: view_title,
+                    },
+                );
+            }
             if let Some(task) = try_run_v04_command(state, &extension_id, &command_id, &title) {
                 return task;
             }
@@ -492,9 +671,21 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
                         ));
                     }
                     nyawit_extensions::UiAction::CloseView(view_id) => {
+                        state
+                            .sidebar
+                            .extension_ops
+                            .clear_view(&extension_id, &view_id);
                         state.sidebar.extension_panels.retain(|p| {
                             !(p.extension_id == extension_id && p.view_id == view_id)
                         });
+                        if state
+                            .sidebar
+                            .extension_settings_view
+                            .as_ref()
+                            .is_some_and(|sv| sv.extension_id == extension_id && sv.view_id == view_id)
+                        {
+                            state.sidebar.extension_settings_view = None;
+                        }
                         state
                             .sidebar
                             .close_extension_workspace_tab(&extension_id, &view_id);
@@ -766,6 +957,15 @@ fn toggle_extension(state: &mut AppState, id: &str) -> iced::Task<Message> {
                 }
                 let mut close_tasks: Vec<iced::Task<Message>> = Vec::new();
                 if !enabled {
+                    state.sidebar.extension_ops.clear_extension(id);
+                    if state
+                        .sidebar
+                        .extension_settings_view
+                        .as_ref()
+                        .is_some_and(|sv| sv.extension_id == *id)
+                    {
+                        state.sidebar.extension_settings_view = None;
+                    }
                     state
                         .sidebar
                         .close_all_extension_workspace_tabs_for(id);

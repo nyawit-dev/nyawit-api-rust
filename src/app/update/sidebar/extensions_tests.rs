@@ -1308,12 +1308,17 @@ fn contributed_views_dock_by_location_without_duplicates() {
         state.sidebar.extension_panels[1].placement,
         nyawit_extensions::ViewPlacement::Panel
     );
+    let op = state
+        .sidebar
+        .extension_ops
+        .begin(("dev.nyawit.panel-demo".into(), "demo.sidebar".into()));
     let _ = handle(
         &mut state,
-        SidebarMsg::ExtensionUiLoaded(Ok((
-            "dev.nyawit.panel-demo".into(),
-            "demo.sidebar".into(),
-            nyawit_extensions::UiTree {
+        SidebarMsg::ExtensionUiResult {
+            op,
+            extension_id: "dev.nyawit.panel-demo".into(),
+            view_id: "demo.sidebar".into(),
+            tree: Ok(Some(nyawit_extensions::UiTree {
                 root: 0,
                 nodes: vec![nyawit_extensions::UiNode {
                     kind: "heading".into(),
@@ -1322,8 +1327,9 @@ fn contributed_views_dock_by_location_without_duplicates() {
                     direction: nyawit_extensions::UiDirection::Row,
                     children: vec![],
                 }],
-            },
-        ))),
+            })),
+            actions: Vec::new(),
+        },
     );
     assert!(state.sidebar.extension_panels[0].tree.is_some());
     assert!(state.sidebar.extension_panels[1].tree.is_none());
@@ -1541,4 +1547,165 @@ location = "tab"
             .map(String::as_str),
         Some("hello")
     );
+}
+
+#[test]
+fn settings_permission_gate_command_resolution_and_stale_op_guard() {
+    let (mut state, _dir, _theme_guard) = app();
+    let ext_id = "dev.test.screen";
+    let ext_dir = state.data_dir.join("extensions").join(ext_id);
+    std::fs::create_dir_all(&ext_dir).expect("ext dir");
+    std::fs::write(
+        ext_dir.join("extension.toml"),
+        r#"
+id = "dev.test.screen"
+name = "Screen Demo"
+version = "1.0.0"
+api-version = "0.4.0"
+kind = "ui"
+description = "Screen gate test"
+author = "Test"
+license = "MIT"
+permissions = ["ui.panel", "ui.settings"]
+entry = "ui.wasm"
+
+[[commands]]
+id = "screen.open"
+title = "Open Screen"
+
+[[views]]
+id = "main"
+title = "Screen Main"
+location = "main_tab"
+command = "screen.open"
+
+[[views]]
+id = "prefs"
+title = "Screen Prefs"
+location = "settings"
+
+[[settings_pages]]
+id = "cfg"
+title = "Screen Config"
+view = "prefs"
+"#,
+    )
+    .expect("manifest");
+    state
+        .extension_ui
+        .installed
+        .register(nyawit_extensions::InstalledExtension {
+            id: ext_id.to_owned(),
+            name: "Screen Demo".to_owned(),
+            kind: nyawit_extensions::ExtensionKind::Ui,
+            version: nyawit_extensions::Version::new(1, 0, 0),
+            source: nyawit_extensions::InstallSource::Local,
+            enabled: true,
+            // Grant only ui.panel initially (no ui.settings).
+            granted_permissions: vec![nyawit_extensions::Permission::UiPanel],
+            granted_capabilities: Vec::new(),
+            pinned_version: None,
+            previous_version: None,
+            checksum_sha256: None,
+            installed_at_unix: None,
+        })
+        .expect("register");
+
+    // Settings view denied without ui.settings permission.
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionWorkspaceViewOpen {
+            extension_id: ext_id.to_owned(),
+            view_id: "prefs".to_owned(),
+            title: "Screen Prefs".to_owned(),
+        },
+    );
+    assert!(state.sidebar.extension_settings_view.is_none());
+    assert!(
+        state
+            .sidebar
+            .extension_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("ui.settings"))
+    );
+
+    // Command resolves to views.command = "screen.open" -> opens "main" tab.
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionCommandTriggered {
+            extension_id: ext_id.to_owned(),
+            command_id: "screen.open".to_owned(),
+            title: "Open Screen".to_owned(),
+        },
+    );
+    assert_eq!(
+        state
+            .sidebar
+            .active_extension_workspace_tab()
+            .map(|t| t.view_id.as_str()),
+        Some("main")
+    );
+
+    // Stale ExtensionUiResult is ignored when a newer op started.
+    let key = (ext_id.to_owned(), "main".to_owned());
+    let op_old = state.sidebar.extension_ops.begin(key.clone());
+    let op_new = state.sidebar.extension_ops.begin(key);
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionUiResult {
+            op: op_old,
+            extension_id: ext_id.to_owned(),
+            view_id: "main".to_owned(),
+            tree: Err("stale error".to_owned()),
+            actions: Vec::new(),
+        },
+    );
+    assert_eq!(state.sidebar.extension_ops.error(ext_id, "main"), None);
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionUiResult {
+            op: op_new,
+            extension_id: ext_id.to_owned(),
+            view_id: "main".to_owned(),
+            tree: Err("real error".to_owned()),
+            actions: Vec::new(),
+        },
+    );
+    assert_eq!(
+        state.sidebar.extension_ops.error(ext_id, "main"),
+        Some("real error")
+    );
+    // Grant ui.settings and open inline in Settings -> Extensions.
+    let mut updated = state.extension_ui.installed(ext_id).expect("record").clone();
+    updated
+        .granted_permissions
+        .push(nyawit_extensions::Permission::UiSettings);
+    let _ = state.extension_ui.installed.uninstall(ext_id);
+    state
+        .extension_ui
+        .installed
+        .register(updated)
+        .expect("re-register with ui.settings");
+    let _ = handle(
+        &mut state,
+        SidebarMsg::ExtensionWorkspaceViewOpen {
+            extension_id: ext_id.to_owned(),
+            view_id: "prefs".to_owned(),
+            title: "Screen Prefs".to_owned(),
+        },
+    );
+    assert_eq!(
+        state.settings_page,
+        Some(crate::ui::settings::Page::Extensions)
+    );
+    assert_eq!(
+        state
+            .sidebar
+            .extension_settings_view
+            .as_ref()
+            .map(|v| v.view_id.as_str()),
+        Some("prefs")
+    );
+    let _ = handle(&mut state, SidebarMsg::ExtensionSettingsViewClosed);
+    assert!(state.sidebar.extension_settings_view.is_none());
 }

@@ -136,6 +136,102 @@ pub fn detail_view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
     .into()
 }
 
+/// Render the body of any host-owned extension UI surface (main tab, docked
+/// panel, dialog, inline settings page, or OS window) with consistent loading
+/// and error recovery chrome (Reload, Disable, Report bug).
+pub(crate) fn render_surface_body<'a>(
+    state: &'a AppState,
+    t: &'static Tokens,
+    ext_id: &'a str,
+    view_id: &'a str,
+    tree: Option<&'a nyawit_extensions::UiTree>,
+) -> Element<'a, Message> {
+    if let Some(err) = state.sidebar.extension_ops.error(ext_id, view_id) {
+        return container(
+            column![
+                row![
+                    icons::alert_triangle().size(14.0).color(t.status.error),
+                    text("Extension view error")
+                        .size(TEXT_SM)
+                        .font(UI_FONT_MEDIUM)
+                        .color(t.text),
+                ]
+                .spacing(SPACE_XS)
+                .align_y(Alignment::Center),
+                body_text(t, err.to_owned()),
+                row![
+                    btn::button(t, "Reload", btn::Variant::Secondary, btn::Size::Compact)
+                        .on_press(Message::Sidebar(SidebarMsg::ExtensionUiOpen {
+                            extension_id: ext_id.to_owned(),
+                            view_id: view_id.to_owned(),
+                        })),
+                    btn::button(t, "Disable", btn::Variant::Ghost, btn::Size::Compact).on_press(
+                        Message::Sidebar(SidebarMsg::ExtensionToggled(ext_id.to_owned())),
+                    ),
+                    btn::button(t, "Report bug", btn::Variant::Ghost, btn::Size::Compact).on_press(
+                        Message::Sidebar(SidebarMsg::ExtensionReportBug(ext_id.to_owned())),
+                    ),
+                ]
+                .spacing(SPACE_XS),
+            ]
+            .spacing(SPACE_MD),
+        )
+        .padding(SPACE_MD)
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(t.raised)),
+            border: Border {
+                color: t.status.error,
+                width: 1.0,
+                radius: RADIUS_SM.into(),
+            },
+            ..Default::default()
+        })
+        .into();
+    }
+    if let Some(tree) = tree {
+        let ext_id_ev = ext_id.to_owned();
+        let view_id_ev = view_id.to_owned();
+        let ext_id_in = ext_id.to_owned();
+        let view_id_in = view_id.to_owned();
+        let on_action = move |action_id: String| {
+            Message::Sidebar(SidebarMsg::ExtensionUiEvent {
+                extension_id: ext_id_ev.clone(),
+                view_id: view_id_ev.clone(),
+                action_id,
+            })
+        };
+        let on_input = move |action_id: String, value: String| {
+            Message::Sidebar(SidebarMsg::ExtensionUiInputChanged {
+                extension_id: ext_id_in.clone(),
+                view_id: view_id_in.clone(),
+                action_id,
+                value,
+            })
+        };
+        return crate::ui::sidebar::ext_ui_renderer::render_ui_tree_interactive(
+            t,
+            tree,
+            &on_action,
+            Some(crate::ui::sidebar::ext_ui_renderer::UiInputBinding {
+                values: &state.sidebar.extension_ui_inputs,
+                extension_id: ext_id,
+                view_id,
+                on_input: std::rc::Rc::new(on_input),
+            }),
+        );
+    }
+    if state.sidebar.extension_ops.is_loading(ext_id, view_id) {
+        return body_text(t, "Loading extension view…".to_owned()).into();
+    }
+    let notice = state
+        .sidebar
+        .extension_notice
+        .as_deref()
+        .unwrap_or("Loading extension view…");
+    body_text(t, notice.to_owned()).into()
+}
+
 /// Host-owned view for a secondary OS window hosting an extension's
 /// `ViewPlacement::Window` surface.
 pub(crate) fn os_window_view<'a>(
@@ -180,50 +276,13 @@ pub(crate) fn os_window_view<'a>(
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);
 
-    let body: Element<'a, Message> = match &win.tree {
-        Some(tree) => {
-            let ext_id = win.extension_id.clone();
-            let view_id = win.view_id.clone();
-            let ext_id_in = win.extension_id.clone();
-            let view_id_in = win.view_id.clone();
-            let on_action = move |action_id: String| {
-                Message::Sidebar(SidebarMsg::ExtensionUiEvent {
-                    extension_id: ext_id.clone(),
-                    view_id: view_id.clone(),
-                    action_id,
-                })
-            };
-            let on_input = move |action_id: String, value: String| {
-                Message::Sidebar(SidebarMsg::ExtensionUiInputChanged {
-                    extension_id: ext_id_in.clone(),
-                    view_id: view_id_in.clone(),
-                    action_id,
-                    value,
-                })
-            };
-            crate::ui::sidebar::ext_ui_renderer::render_ui_tree_interactive(
-                t,
-                tree,
-                &on_action,
-                Some(crate::ui::sidebar::ext_ui_renderer::UiInputBinding {
-                    values: &state.sidebar.extension_ui_inputs,
-                    extension_id: &win.extension_id,
-                    view_id: &win.view_id,
-                    on_input: std::rc::Rc::new(on_input),
-                }),
-            )
-        }
-        None => body_text(
-            t,
-            state
-                .sidebar
-                .extension_notice
-                .as_deref()
-                .unwrap_or("Loading extension window…")
-                .to_owned(),
-        )
-        .into(),
-    };
+    let body: Element<'a, Message> = render_surface_body(
+        state,
+        t,
+        &win.extension_id,
+        &win.view_id,
+        win.tree.as_ref(),
+    );
     container(
         column![
             container(header)
@@ -339,48 +398,8 @@ pub(crate) fn workspace_ui_view<'a>(
         _ => None,
     };
     let active_tree = active_tab.tree.as_ref().or(fallback_tree);
-    let content: Element<'a, Message> = match active_tree {
-        Some(tree) => {
-            let ext_id_ev = ext_id.clone();
-            let view_id_ev = view_id.clone();
-            let ext_id_in = ext_id.clone();
-            let view_id_in = view_id.clone();
-            let on_action = move |action_id: String| {
-                Message::Sidebar(SidebarMsg::ExtensionUiEvent {
-                    extension_id: ext_id_ev.clone(),
-                    view_id: view_id_ev.clone(),
-                    action_id,
-                })
-            };
-            let on_input = move |action_id: String, value: String| {
-                Message::Sidebar(SidebarMsg::ExtensionUiInputChanged {
-                    extension_id: ext_id_in.clone(),
-                    view_id: view_id_in.clone(),
-                    action_id,
-                    value,
-                })
-            };
-            crate::ui::sidebar::ext_ui_renderer::render_ui_tree_interactive(
-                t,
-                tree,
-                &on_action,
-                Some(crate::ui::sidebar::ext_ui_renderer::UiInputBinding {
-                    values: &state.sidebar.extension_ui_inputs,
-                    extension_id: ext_id,
-                    view_id,
-                    on_input: std::rc::Rc::new(on_input),
-                }),
-            )
-        }
-        None => {
-            let notice = state
-                .sidebar
-                .extension_notice
-                .as_deref()
-                .unwrap_or("Loading extension view…");
-            body_text(t, notice.to_owned()).into()
-        }
-    };
+    let content: Element<'a, Message> =
+        render_surface_body(state, t, ext_id, view_id, active_tree);
 
     scroll::visible(
         t,
@@ -432,41 +451,13 @@ fn docked_panel<'a>(
     ]
     .spacing(SPACE_MD)
     .align_y(Alignment::Center);
-    let content: Element<'a, Message> = match &panel.tree {
-        Some(tree) => {
-            let ext_id = panel.extension_id.clone();
-            let view_id = panel.view_id.clone();
-            let ext_id_in = panel.extension_id.clone();
-            let view_id_in = panel.view_id.clone();
-            let on_action = move |action_id: String| {
-                Message::Sidebar(SidebarMsg::ExtensionUiEvent {
-                    extension_id: ext_id.clone(),
-                    view_id: view_id.clone(),
-                    action_id,
-                })
-            };
-            let on_input = move |action_id: String, value: String| {
-                Message::Sidebar(SidebarMsg::ExtensionUiInputChanged {
-                    extension_id: ext_id_in.clone(),
-                    view_id: view_id_in.clone(),
-                    action_id,
-                    value,
-                })
-            };
-            crate::ui::sidebar::ext_ui_renderer::render_ui_tree_interactive(
-                t,
-                tree,
-                &on_action,
-                Some(crate::ui::sidebar::ext_ui_renderer::UiInputBinding {
-                    values: &state.sidebar.extension_ui_inputs,
-                    extension_id: &panel.extension_id,
-                    view_id: &panel.view_id,
-                    on_input: std::rc::Rc::new(on_input),
-                }),
-            )
-        }
-        None => body_text(t, "Loading extension view…".to_owned()).into(),
-    };
+    let content: Element<'a, Message> = render_surface_body(
+        state,
+        t,
+        &panel.extension_id,
+        &panel.view_id,
+        panel.tree.as_ref(),
+    );
     column![header, hairline(t), content]
         .spacing(SPACE_MD)
         .padding(SPACE_LG)
@@ -549,6 +540,34 @@ fn push_ui_panel_and_logs<'a>(
     mut body: iced::widget::Column<'a, Message>,
     ext_id: &str,
 ) -> iced::widget::Column<'a, Message> {
+    if let Some(events) = state.sidebar.extension_activation_events.get(ext_id)
+        && events.iter().any(|e| e.eq_ignore_ascii_case("onStartup"))
+    {
+        body = body.push(
+            container(
+                row![
+                    icons::alert_triangle().size(14.0).color(t.status.warning),
+                    hint(
+                        t,
+                        "This extension declares privileged `onStartup` activation. Review its permissions carefully before keeping it enabled."
+                    ),
+                ]
+                .spacing(SPACE_XS)
+                .align_y(Alignment::Center),
+            )
+            .padding(SPACE_MD)
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(t.raised)),
+                border: Border {
+                    color: t.status.warning,
+                    width: 1.0,
+                    radius: RADIUS_SM.into(),
+                },
+                ..Default::default()
+            }),
+        );
+    }
     let is_ui_active = state
         .active_ui_extensions()
         .iter()

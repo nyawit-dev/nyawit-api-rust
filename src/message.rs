@@ -507,8 +507,17 @@ pub enum SidebarMsg {
         view_id: String,
         action_id: String,
     },
-    /// Result of `render-view` or `on-ui-event` from a background WASM call.
-    ExtensionUiLoaded(Result<(String, String, nyawit_extensions::UiTree), String>),
+    /// Sequence-guarded result from a v0.4 or ui-extension background call,
+    /// carrying both an optional updated `UiTree` and any validated `UiAction`s.
+    ExtensionUiResult {
+        op: u64,
+        extension_id: String,
+        view_id: String,
+        tree: Result<Option<nyawit_extensions::UiTree>, String>,
+        actions: Vec<nyawit_extensions::UiAction>,
+    },
+    /// Close the inline Settings extension view (`ViewPlacement::Settings`).
+    ExtensionSettingsViewClosed,
     /// Open a pre-filled bug report issue URL for an extension (id, version, logs).
     ExtensionReportBug(String),
     /// Run a static command contributed by an extension via `[[commands]]`.

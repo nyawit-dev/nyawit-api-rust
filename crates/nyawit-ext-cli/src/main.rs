@@ -196,18 +196,35 @@ fn scaffold_extension(
         .iter()
         .map(|p| p.as_str())
         .collect();
-    let perms_toml = permissions
-        .iter()
-        .map(|p| format!("\"{p}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let perms_toml = if kind == ExtensionKind::Ui {
+        "\"ui.panel\", \"ui.settings\"".to_owned()
+    } else {
+        permissions
+            .iter()
+            .map(|p| format!("\"{p}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let entry_line = if kind.requires_entry() {
         "entry = \"extension.wasm\"\n"
     } else {
         ""
     };
+    let extra_contributions = if kind == ExtensionKind::Ui {
+        format!(
+            "\n[[commands]]\nid = \"{id}.open\"\ntitle = \"Open {name}\"\nwhen = \"safe_mode_off\"\n\n\
+             [[views]]\nid = \"main\"\ntitle = \"{name}\"\nlocation = \"main_tab\"\ncommand = \"{id}.open\"\n\n\
+             [[views]]\nid = \"settings\"\ntitle = \"{name} Settings\"\nlocation = \"settings\"\n\n\
+             [[menus]]\nlocation = \"request.context\"\ncommand = \"{id}.open\"\ntitle = \"{name}\"\n\n\
+             [[settings]]\nkey = \"enabled\"\ntitle = \"Enable {name}\"\ntype = \"bool\"\ndefault = \"true\"\n\n\
+             [[settings_pages]]\nid = \"config\"\ntitle = \"{name}\"\nview = \"settings\"\n\n\
+             [activation]\nevents = [\"onCommand:{id}.open\", \"onView:{id}.main\"]\n"
+        )
+    } else {
+        String::new()
+    };
     let manifest_toml = format!(
-        "id = \"{id}\"\nname = \"{name}\"\nversion = \"0.1.0\"\napi-version = \"{}\"\nkind = \"{}\"\ndescription = \"{name} extension for Nyawit API.\"\nauthor = \"{author}\"\nlicense = \"{license}\"\npermissions = [{perms_toml}]\n{entry_line}",
+        "id = \"{id}\"\nname = \"{name}\"\nversion = \"0.1.0\"\napi-version = \"{}\"\nkind = \"{}\"\ndescription = \"{name} extension for Nyawit API.\"\nauthor = \"{author}\"\nlicense = \"{license}\"\npermissions = [{perms_toml}]\n{entry_line}{extra_contributions}",
         nyawit_extensions::HOST_API_VERSION,
         kind.as_str(),
     );

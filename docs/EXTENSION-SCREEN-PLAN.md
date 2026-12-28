@@ -63,7 +63,7 @@ Catatan: ViewPlacement saat ini (sidebar/panel/tab/dialog) perlu diperluas/alias
 
 ## 4. Perubahan Manifest (extension.toml)
 
-Perluas manifest (tetap backward compatible). Targetkan kontrak baru sebagai **api-version 0.4** (atau 0.3.x extension jika hanya deklaratif aman; tapi untuk surface baru sebaiknya 0.4 agar jelas). v0.3 tetap didukung.
+Perluas manifest (target **single canonical contract `api-version = "0.4.0"`** — kontrak lama `0.1.x`–`0.3.x` telah dihapus sesuai keputusan arsitektur).
 
 `	oml
 id = "com.acme.request-linter"
@@ -543,3 +543,18 @@ yawit-ext dev/validate/pack/publish
 3. **Satu runtime path** untuk semua view surface (beda placement, engine sama).
 4. **Permission & sandbox tetap ketat**; fleksibilitas datang dari extension points, bukan dari akses internal.
 5. **Async + stale guard wajib** untuk semua operasi extension.
+
+---
+
+## 15. Status Implementasi (per commit terbaru)
+
+| Phase | Status | Catatan |
+|---|---|---|
+| Phase 0 — Fondasi | Selesai | `extensions/` terpecah (`catalog`, `data`, `install`, `runtime`, `local`, `settings`, `confirm`, `maintenance`, `mod.rs`), `reconcile()` terpusat, `ExtensionOpTracker` (`src/state/extensions.rs`) dengan `op_seq` stale-op guard, loading & error state per view. |
+| Phase 1 — Contribution model | Selesai | `ViewPlacement` (`Sidebar`, `Panel`, `Tab`, `Dialog`, `Settings`, `Window`), `ContributedView`, `ContributedCommand`, `ContributedMenu`, `ContributedSettingsPage`, `Activation`, validasi matrix `ui.panel`/`ui.settings`/`ui.window`. |
+| Phase 2 — Main tab / layar sendiri | Selesai | Multi-tab `extension_workspace_tabs`, tab strip, `render_surface_body` (loading + error recovery Reload/Disable/Report bug), `UiTree` + widget `input` interaktif, resolve `views.command`. |
+| Phase 3 — Settings integration | Selesai | Halaman `Settings → Extensions` merender `[[settings_pages]]` & `ViewPlacement::Settings` secara **inline** dengan Refresh/Close/loading/error dan enforcement `Permission::UiSettings`. |
+| Phase 4 — Sidebar/panel/dialog polish | Selesai | `ExtensionUiOpen`/`ExtensionUiEvent` dipersatukan ke `V04Extension` (`render_surface`/`handle_ui_event` dengan `host-context` & `list<ui-action>`, fallback `ui-extension`), enforcement `ui.panel`, modal dialog via `app/modal.rs` + `layout/mod.rs`. |
+| Phase 5 — OS window (`window`) | Selesai | `iced::daemon` multi-window manager, gated `Permission::UiWindow`, `gain_focus` saat reopen, shared `render_surface_body`. |
+| Phase 6 — Ekosistem/devtools & trust | Selesai | `nyawit-ext-cli` template UI v0.4 lengkap, multi-folder `DevWatcher`, `CrashGuard`, `quarantine`, `verify_plan_trust` (SHA-256 + Ed25519 + revocation + audit), dan `example_auth.wasm` v0.4.0 component nyata. |
+

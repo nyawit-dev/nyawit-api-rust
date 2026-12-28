@@ -1,4 +1,5 @@
 pub mod console;
+pub mod extensions;
 pub mod git;
 pub mod productivity;
 pub mod response_tools;

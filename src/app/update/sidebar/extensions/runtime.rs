@@ -143,6 +143,22 @@ pub(super) fn cache_extension_metadata(state: &mut AppState, id: &str) {
                 .extension_views_schema
                 .insert(id.to_owned(), manifest.views);
         }
+        if manifest.settings_pages.is_empty() {
+            state.sidebar.extension_settings_pages_schema.remove(id);
+        } else {
+            state
+                .sidebar
+                .extension_settings_pages_schema
+                .insert(id.to_owned(), manifest.settings_pages);
+        }
+        if manifest.activation.events.is_empty() {
+            state.sidebar.extension_activation_events.remove(id);
+        } else {
+            state
+                .sidebar
+                .extension_activation_events
+                .insert(id.to_owned(), manifest.activation.events);
+        }
     }
     let readme_path = ext_dir.join("README.md");
     if let Ok(meta) = std::fs::metadata(&readme_path)
@@ -161,6 +177,61 @@ pub(super) fn cache_extension_metadata(state: &mut AppState, id: &str) {
     } else {
         state.sidebar.extension_readmes.remove(id);
     }
+}
+
+/// Build a safe, non-secret [`nyawit_extensions::V04HostContext`] snapshot
+/// for `run-action`, `render-surface`, or `handle-ui-event`.
+pub(super) fn build_v04_context(
+    state: &AppState,
+    extension_id: &str,
+    surface: &str,
+    granted: Vec<nyawit_extensions::Permission>,
+) -> nyawit_extensions::V04HostContext {
+    let mut vars = nyawit_extensions::Variables::new();
+    crate::app::request_ops::inject_extension_settings(
+        &mut vars,
+        state.extension_ui.settings_values.get(extension_id),
+    );
+    let allowlist = nyawit_extensions::HttpAllowlist::new(
+        state
+            .extension_ui
+            .http_allowlist
+            .get(extension_id)
+            .cloned()
+            .unwrap_or_default(),
+    );
+    let allowed_cols = state
+        .extension_ui
+        .allowed_collections
+        .get(extension_id)
+        .cloned()
+        .unwrap_or_default();
+    let mut snapshot = std::collections::BTreeMap::new();
+    for col in &state.collections {
+        if allowed_cols.iter().any(|id| id == &col.id)
+            && let Ok(json) = serde_json::to_string(col)
+        {
+            snapshot.insert(col.id.clone(), json);
+        }
+    }
+    let mut ctx = nyawit_extensions::V04HostContext::new(extension_id.to_owned(), granted);
+    ctx.variables = vars;
+    ctx.storage_root = Some(state.data_dir.join("extension-storage"));
+    ctx.http_allowlist = allowlist;
+    ctx.allowed_collections = allowed_cols;
+    ctx.collections = std::sync::Arc::new(std::sync::Mutex::new(snapshot));
+    ctx.surface_context = nyawit_extensions::V04SurfaceContext {
+        surface: surface.to_owned(),
+        active_workspace: Some(state.workspace_dir.to_string_lossy().into_owned()),
+        active_request_id: state
+            .tabs
+            .active_tab()
+            .saved_as
+            .as_ref()
+            .map(|(_, req_id)| req_id.clone()),
+        safe_mode: state.extension_ui.installed.safe_mode(),
+    };
+    ctx
 }
 
 /// Dispatch a command through `V04Extension::run_action` when the target
