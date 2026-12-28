@@ -390,8 +390,7 @@ impl v04_bindings::nyawit::extensions::host::Host for V04State {
 /// Compiled `api-version = "0.4.x"` Component Model extension.
 pub struct V04Extension {
     engine: Engine,
-    component: Component,
-    linker: Linker<V04State>,
+    pre: v04_bindings::V04ExtensionPre<V04State>,
 }
 
 impl V04Extension {
@@ -420,11 +419,14 @@ impl V04Extension {
             |state: &mut V04State| state,
         )
         .map_err(|e| ExtensionError::Guest(e.to_string()))?;
-        Ok(Self {
-            engine,
-            component,
-            linker,
-        })
+        // Validate that the component actually exports `v04-extension` at load
+        // time so callers cleanly fall back to `ui-extension` otherwise.
+        let instance_pre = linker
+            .instantiate_pre(&component)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let pre = v04_bindings::V04ExtensionPre::new(instance_pre)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        Ok(Self { engine, pre })
     }
 
     fn make_store(&self, ctx: V04HostContext) -> Result<(Store<V04State>, DeadlineWatchdog)> {
@@ -471,9 +473,10 @@ impl V04Extension {
         }
         let wit_ctx = to_wit_context(&ctx.surface_context);
         let (mut store, _watchdog) = self.make_store(ctx)?;
-        let instance =
-            v04_bindings::V04Extension::instantiate(&mut store, &self.component, &self.linker)
-                .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let instance = self
+            .pre
+            .instantiate(&mut store)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
         let raw = instance
             .call_run_action(&mut store, action, payload, &wit_ctx)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?
@@ -486,9 +489,10 @@ impl V04Extension {
     pub fn render_surface(&self, view_id: &str, ctx: V04HostContext) -> Result<UiTree> {
         let wit_ctx = to_wit_context(&ctx.surface_context);
         let (mut store, _watchdog) = self.make_store(ctx)?;
-        let instance =
-            v04_bindings::V04Extension::instantiate(&mut store, &self.component, &self.linker)
-                .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let instance = self
+            .pre
+            .instantiate(&mut store)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
         let wit_tree = instance
             .call_render_surface(&mut store, view_id, &wit_ctx)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?
@@ -510,9 +514,10 @@ impl V04Extension {
             payload: event.payload.clone(),
         };
         let (mut store, _watchdog) = self.make_store(ctx)?;
-        let instance =
-            v04_bindings::V04Extension::instantiate(&mut store, &self.component, &self.linker)
-                .map_err(|e| ExtensionError::Guest(e.to_string()))?;
+        let instance = self
+            .pre
+            .instantiate(&mut store)
+            .map_err(|e| ExtensionError::Guest(e.to_string()))?;
         let raw = instance
             .call_handle_ui_event(&mut store, &wit_event, &wit_ctx)
             .map_err(|e| ExtensionError::Guest(e.to_string()))?

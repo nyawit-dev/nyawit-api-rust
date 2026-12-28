@@ -1467,6 +1467,14 @@ fn v04_extension_world_end_to_end() {
             "event-handled".to_owned()
         )]
     );
+
+    // A component exporting only `ui-extension` (not `v04-extension`) must be
+    // rejected at load time so callers cleanly fall back to `load_ui_from_dir`.
+    let ui_only = build_component_for_world(ui_component_wat(), "ui-extension");
+    assert!(
+        nyawit_extensions::V04Extension::from_component_bytes(&ui_only).is_err(),
+        "ui-extension-only component must fail V04Extension load-time export check"
+    );
 }
 
 #[test]
