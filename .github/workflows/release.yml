@@ -311,7 +311,11 @@ jobs:
     # terbukti dapat runner; binary universal tetap dibangun untuk
     # kedua target lewat cross-compile + lipo di bawah.
     runs-on: macos-26-intel
-    timeout-minutes: 90
+    # 240, bukan 90: di runner Intel build arm64 saja 57 menit dan
+    # x86_64 belum selesai saat job di-cancel di menit 90 (rilis
+    # v0.12.1 attempt 2, 2026-12-28). Dua target release berurutan
+    # memang tidak muat 90 menit di pool ini.
+    timeout-minutes: 240
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
