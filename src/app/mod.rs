@@ -1208,7 +1208,7 @@ pub fn run() -> iced::Result {
         },
         ..iced::window::Settings::default()
     };
-    iced::daemon(
+    let app = iced::daemon(
         move || {
             let (main_id, open_main) = iced::window::open(window.clone());
             let (mut state, init_task) = boot::init();
@@ -1228,12 +1228,19 @@ pub fn run() -> iced::Result {
     .font(include_bytes!("../../assets/fonts/lucide.ttf").as_slice())
     .font(include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice())
     .font(include_bytes!("../../assets/fonts/NotoSans-Regular.ttf").as_slice())
-    .font(include_bytes!("../../assets/fonts/NotoSans-Medium.ttf").as_slice())
-    .default_font(crate::ui::theme::UI_FONT)
-    .subscription(subscription::subscription)
-    .theme(app_theme)
-    .scale_factor(|state: &AppState, _window_id: iced::window::Id| state.ui_scale as f32)
-    .run()
+    .font(include_bytes!("../../assets/fonts/NotoSans-Medium.ttf").as_slice());
+    // Font terbundel library komponen 0.4.0 (Inter + JetBrains Mono
+    // lengkap dengan bobot/miringnya), supaya permukaan editor dan
+    // komponen katalog sama di semua mesin.
+    let app = nyawit_components::fonts::BUNDLED_FONTS
+        .iter()
+        .filter(|font| font.is_available())
+        .fold(app, |app, font| app.font(font.bytes));
+    app.default_font(crate::ui::theme::UI_FONT)
+        .subscription(subscription::subscription)
+        .theme(app_theme)
+        .scale_factor(|state: &AppState, _window_id: iced::window::Id| state.ui_scale as f32)
+        .run()
 }
 
 fn window_title(state: &AppState, window_id: iced::window::Id) -> String {

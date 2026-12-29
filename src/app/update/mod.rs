@@ -722,6 +722,7 @@ mod dirty_tests {
             ResponseMsg::ViewerEdited(EditorMessage::Click {
                 offset: 4,
                 extend: false,
+                count: 1,
             }),
             ResponseMsg::ViewerEdited(EditorMessage::Action(nyawit_editor::Action::MoveDown {
                 extend: true,

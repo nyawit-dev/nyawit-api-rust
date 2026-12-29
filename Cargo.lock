@@ -3601,7 +3601,8 @@ dependencies = [
 [[package]]
 name = "nyawit-components"
 version = "0.4.0"
-source = "git+https://github.com/nyawit-dev/nyawit-editor-components?rev=b9c01cd#b9c01cdc24fa6f874ab46a5ca130c0b3345e79b8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7fccdbecb91c4c561517f3d373c9544314a1b63f573073d74ea4076741442c78"
 dependencies = [
  "iced",
  "nyawit-editor-theme",
@@ -3625,7 +3626,8 @@ dependencies = [
 [[package]]
 name = "nyawit-editor"
 version = "0.4.0"
-source = "git+https://github.com/nyawit-dev/nyawit-editor-components?rev=b9c01cd#b9c01cdc24fa6f874ab46a5ca130c0b3345e79b8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "656d80d8b0f199c3ece4376fc5bf1a4aa0c799791271247767d2ec82aca39801"
 dependencies = [
  "iced",
  "nyawit-editor-core",
@@ -3633,18 +3635,19 @@ dependencies = [
  "nyawit-editor-theme",
  "regex",
  "serde_json",
- "unicode-width 0.2.3",
 ]
 
 [[package]]
 name = "nyawit-editor-core"
 version = "0.4.0"
-source = "git+https://github.com/nyawit-dev/nyawit-editor-components?rev=b9c01cd#b9c01cdc24fa6f874ab46a5ca130c0b3345e79b8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "196becb7ba0afc634c9b8afc6953ffe05de052df296d88e7181746c02b82913f"
 
 [[package]]
 name = "nyawit-editor-highlight"
 version = "0.4.0"
-source = "git+https://github.com/nyawit-dev/nyawit-editor-components?rev=b9c01cd#b9c01cdc24fa6f874ab46a5ca130c0b3345e79b8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16f0152dec4264a6c1a05cd3bcf04cfb9cf51554326bb661a197716a9c06e54f"
 dependencies = [
  "nyawit-editor-theme",
  "tree-sitter",
@@ -3660,7 +3663,8 @@ dependencies = [
 [[package]]
 name = "nyawit-editor-theme"
 version = "0.4.0"
-source = "git+https://github.com/nyawit-dev/nyawit-editor-components?rev=b9c01cd#b9c01cdc24fa6f874ab46a5ca130c0b3345e79b8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "437aa9cebf3601951f6af9e56e45721a94ef0f417ac2baceaed3869ada988140"
 
 [[package]]
 name = "nyawit-engine"
