@@ -2053,7 +2053,7 @@ mod tests {
     fn component_host_rejects_core_module_and_missing_grant() {
         let manifest = Manifest::from_toml(
             r#"
-id = "dev.contoh.comp-auth"
+id = "dev.example.comp-auth"
 name = "Comp Auth"
 version = "0.1.0"
 api-version = "0.4.0"
@@ -2104,7 +2104,7 @@ entry = "auth.wasm"
     fn multi_capability_manifest_accepts_union_of_permissions_and_paths() {
         let manifest = Manifest::from_toml(
             r#"
-id = "dev.contoh.bundle"
+id = "dev.example.bundle"
 name = "Bundle"
 version = "1.0.0"
 api-version = "0.4.0"
@@ -2239,7 +2239,7 @@ entry = "example_auth.wasm"
     fn component_manifest_declares_optional_style_paths() {
         let manifest = Manifest::from_toml(
             r#"
-id = "dev.contoh.styles"
+id = "dev.example.styles"
 name = "Styles"
 version = "0.1.0"
 api-version = "0.4.0"

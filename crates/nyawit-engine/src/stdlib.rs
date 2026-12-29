@@ -1,63 +1,63 @@
-//! Fungsi builtin bahasa skrip Nyawit (clean-room).
+//! Builtin functions of the Nyawit scripting language (clean-room).
 //!
-//! Interpreter inti meneruskan panggilan fungsi yang tidak dikenal ke sini:
+//! The core interpreter forwards unknown function calls here:
 //!
 //! ```ignore
 //! match stdlib::call_builtin(name, args) {
-//!     Some(result) => result,           // builtin dikenal
-//!     None => Err(/* nama tak dikenal */), // inti yang menentukan error
+//!     Some(result) => result,           // known builtin
+//!     None => Err(/* unknown name */),  // the core decides the error
 //! }
 //! ```
 //!
-//! Error yang dibuat di sini tidak membawa posisi; interpreter mengisinya
-//! lewat `Error::with_position_if_missing` seperti error host.
+//! Errors created here carry no position; the interpreter fills it in
+//! via `Error::with_position_if_missing`, like host errors.
 //!
-//! # Semantik yang perlu diketahui
+//! # Semantics worth knowing
 //!
-//! * Nilai diperlakukan tidak berubah (immutable): `push` mengembalikan
-//!   list **baru** dan `pop` mengembalikan elemen terakhir (sisa list
-//!   bisa diambil dengan `slice(list, 0, -1)`). Tidak ada builtin yang
-//!   mengubah argumennya.
-//! * Urutan argumen subjek-dulu: `contains(teks, dicari)`,
-//!   `regex_match(teks, pola)`, `join(list, pemisah)`,
-//!   `hmac_sha256_hex(kunci, pesan)`.
-//! * `print` / `log` / `test` / `set_var` **bukan** builtin: nama-nama
-//!   itu diteruskan interpreter ke [`crate::Host`] agar efeknya (log ke
-//!   Console, hasil test, variabel tersimpan) sampai ke aplikasi,
-//!   tidak tertelan di sini.
-//! * `bool()` dan `assert()` mengikuti kebenaran bahasa inti
-//!   ([`Value::is_truthy`]): hanya `null`, `false`, `0`/`NaN`, dan string
-//!   kosong yang salah; list/map kosong dan string `"false"` benar.
-//! * `len` pada string menghitung karakter Unicode, bukan byte.
-//! * Indeks `slice` boleh negatif (dari belakang) dan dijepit ke rentang
-//!   valid, bukan error.
-//! * `json_get` mengembalikan `null` untuk kunci/indeks yang tidak ada,
-//!   dan hanya error bila path-nya rusak. Argumen pertamanya boleh map/
-//!   list atau string JSON (di-parse dulu). Path boleh `$.a.b[0]` maupun
+//! * Values are treated as immutable: `push` returns a **new** list and
+//!   `pop` returns the last element (the rest of the list can be taken
+//!   with `slice(list, 0, -1)`). No builtin mutates its arguments.
+//! * Subject-first argument order: `contains(text, needle)`,
+//!   `regex_match(text, pattern)`, `join(list, separator)`,
+//!   `hmac_sha256_hex(key, message)`.
+//! * `print` / `log` / `test` / `set_var` are **not** builtins: the
+//!   interpreter forwards those names to [`crate::Host`] so their
+//!   effects (Console log, test results, stored variables) reach the
+//!   application instead of being swallowed here.
+//! * `bool()` and `assert()` follow core-language truthiness
+//!   ([`Value::is_truthy`]): only `null`, `false`, `0`/`NaN`, and the
+//!   empty string are false; empty lists/maps and the string `"false"`
+//!   are true.
+//! * `len` on a string counts Unicode characters, not bytes.
+//! * `slice` indexes may be negative (from the end) and are clamped to
+//!   the valid range, not an error.
+//! * `json_get` returns `null` for a missing key/index, and errors only
+//!   when the path is malformed. Its first argument may be a map/list
+//!   or a JSON string (parsed first). The path may be `$.a.b[0]` or
 //!   `a.b[0]`.
-//! * Kunci map terurut ([`BTreeMap`]), jadi `keys`, `values`, dan hasil
-//!   `json_stringify` berurutan menurut kunci.
-//! * Ukuran hasil dibatasi oleh [`crate::Limits`] pemanggil yang
-//!   diteruskan interpreter ([`call_builtin_with_limits`]:
-//!   `max_string_len`/`max_collection_len`/`max_value_depth`), bukan
-//!   konstanta tetap; [`MAX_STRING_BYTES`] / [`MAX_LIST_LEN`] hanya
-//!   default untuk [`call_builtin`] tanpa batas eksplisit. Ukuran
-//!   diperiksa sebelum render/alokasi besar (`str`, `join`,
-//!   `json_stringify`, pesan assertion). Melewati batas adalah error
-//!   berkategori `Limit`, bukan pemotongan diam-diam.
-//! * Angka non-finite tidak pernah menjadi nilai: `num("inf")`,
-//!   `json_parse("1e999")`, dan sejenisnya error, konsisten dengan
-//!   aritmetika interpreter.
+//! * Map keys are sorted ([`BTreeMap`]), so `keys`, `values`, and
+//!   `json_stringify` output are ordered by key.
+//! * Result sizes are bounded by the caller's [`crate::Limits`]
+//!   forwarded by the interpreter ([`call_builtin_with_limits`]:
+//!   `max_string_len`/`max_collection_len`/`max_value_depth`), not by
+//!   fixed constants; [`MAX_STRING_BYTES`] / [`MAX_LIST_LEN`] are only
+//!   the defaults for [`call_builtin`] without explicit limits. Sizes
+//!   are checked before large renders/allocations (`str`, `join`,
+//!   `json_stringify`, assertion messages). Exceeding a limit is a
+//!   `Limit`-category error, not silent truncation.
+//! * Non-finite numbers never become values: `num("inf")`,
+//!   `json_parse("1e999")`, and the like error, consistent with
+//!   interpreter arithmetic.
 //!
-//! # Dependensi
+//! # Dependencies
 //!
-//! Hanya tiga, semuanya sudah ada di `workspace.dependencies` root:
-//! `regex` (mesin linear-time, aman dari pola jahat/ReDoS — menulis
-//! sendiri berisiko), `sha2` (kriptografi tidak ditulis tangan), dan
-//! `uuid` fitur `v4` (acak dari OS). JSON (parser di sini, serializer
-//! [`Value::to_json`]), base64, HMAC di atas SHA-256, percent-encoding
-//! URL, dan format tanggal UTC ditulis sendiri agar permukaan audit
-//! sandbox tetap kecil.
+//! Only three, all already in the root `workspace.dependencies`:
+//! `regex` (linear-time engine, safe from hostile patterns/ReDoS —
+//! writing one by hand is risky), `sha2` (cryptography is not
+//! hand-written), and `uuid` with the `v4` feature (OS randomness).
+//! JSON (parser here, serializer [`Value::to_json`]), base64, HMAC over
+//! SHA-256, URL percent-encoding, and UTC date formatting are written
+//! by hand to keep the sandbox audit surface small.
 
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -66,18 +66,18 @@ use sha2::{Digest as _, Sha256};
 
 use crate::{Error, ErrorKind, Limits, Value};
 
-/// Panjang byte maksimum string yang dihasilkan builtin (1.000.000,
-/// sama dengan default `Limits::max_string_len`).
+/// Maximum byte length of a string produced by a builtin (1,000,000,
+/// same as the `Limits::max_string_len` default).
 pub const MAX_STRING_BYTES: usize = 1_000_000;
-/// Jumlah elemen maksimum list yang dihasilkan builtin (100.000, sama
-/// dengan default `Limits::max_collection_len`).
+/// Maximum element count of a list produced by a builtin (100,000,
+/// same as the `Limits::max_collection_len` default).
 pub const MAX_LIST_LEN: usize = 100_000;
-/// Kedalaman bersarang maksimum saat parse/serialisasi JSON.
+/// Maximum nesting depth when parsing/serializing JSON.
 const MAX_JSON_DEPTH: usize = 100;
-/// Panjang byte maksimum pola regular expression.
+/// Maximum byte length of a regular expression pattern.
 const MAX_REGEX_PATTERN_BYTES: usize = 10_000;
 
-/// Semua nama builtin yang dikenali [`call_builtin`], terurut.
+/// All builtin names recognized by [`call_builtin`], sorted.
 pub const BUILTIN_NAMES: &[&str] = &[
     "abs",
     "assert",
@@ -128,30 +128,30 @@ pub const BUILTIN_NAMES: &[&str] = &[
     "values",
 ];
 
-/// Apakah `name` adalah builtin yang ditangani [`call_builtin`].
+/// Whether `name` is a builtin handled by [`call_builtin`].
 pub fn is_builtin(name: &str) -> bool {
     BUILTIN_NAMES.binary_search(&name).is_ok()
 }
 
-/// Jalankan builtin berdasarkan nama, dengan batas default
+/// Run a builtin by name, with the default limits
 /// ([`Limits::default`]).
 ///
-/// Mengembalikan `None` bila `name` bukan builtin (inti lalu melaporkan
-/// fungsi tak dikenal), selain itu `Some(Ok(nilai))` atau `Some(Err(..))`.
+/// Returns `None` if `name` is not a builtin (the core then reports an
+/// unknown function), otherwise `Some(Ok(value))` or `Some(Err(..))`.
 pub fn call_builtin(name: &str, args: &[Value]) -> Option<Result<Value, Error>> {
     call_builtin_with_limits(name, args, &Limits::default())
 }
 
-/// Seperti [`call_builtin`], dengan batas pemanggil: ukuran string/
-/// koleksi/kedalaman hasil mengikuti `limits`, bukan konstanta.
-/// Interpreter selalu memakai jalur ini.
+/// Like [`call_builtin`], with caller limits: result
+/// string/collection/depth sizes follow `limits`, not constants. The
+/// interpreter always uses this path.
 pub fn call_builtin_with_limits(
     name: &str,
     args: &[Value],
     limits: &Limits,
 ) -> Option<Result<Value, Error>> {
     let result = match name {
-        // -- konversi / pemeriksaan inti ---------------------------------
+        // -- conversion / core checks -----------------------------------
         "len" => builtin_len(args),
         "str" => builtin_str(args, limits),
         "num" => one_arg(name, args).and_then(to_number).map(Value::Number),
@@ -170,14 +170,14 @@ pub fn call_builtin_with_limits(
         "replace" => builtin_replace(args, limits),
         "slice" | "substring" => builtin_slice(name, args, limits),
 
-        // -- koleksi -------------------------------------------------------
+        // -- collections --------------------------------------------------
         "keys" => builtin_keys_values(name, args, true, limits),
         "values" => builtin_keys_values(name, args, false, limits),
         "push" => builtin_push(args, limits),
         "pop" => builtin_pop(args),
         "range" => builtin_range(args, limits),
 
-        // -- angka ---------------------------------------------------------
+        // -- numbers ------------------------------------------------------
         "abs" => map_number(name, args, f64::abs),
         "floor" => map_number(name, args, f64::floor),
         "ceil" => map_number(name, args, f64::ceil),
@@ -190,7 +190,7 @@ pub fn call_builtin_with_limits(
         "json_stringify" => builtin_json_stringify(args, limits),
         "json_get" => builtin_json_get(args, limits),
 
-        // -- waktu ---------------------------------------------------------
+        // -- time ---------------------------------------------------------
         "now_ms" => builtin_now_ms(args),
         "date_format" => builtin_date_format(args, limits),
 
@@ -199,7 +199,7 @@ pub fn call_builtin_with_limits(
         "regex_replace" => builtin_regex_replace(args, limits),
         "regex_find_all" => builtin_regex_find_all(args, limits),
 
-        // -- encoding / kripto ---------------------------------------------
+        // -- encoding / crypto --------------------------------------------
         "sha256_hex" => one_string(name, args).map(|s| Value::String(sha256_hex(s.as_bytes()))),
         "hmac_sha256_hex" => builtin_hmac(args),
         "base64_encode" => builtin_base64_encode(args, limits),
@@ -225,7 +225,7 @@ pub fn call_builtin_with_limits(
 }
 
 // ---------------------------------------------------------------------------
-// Pembantu kecil: error, jumlah argumen, pengambilan argumen
+// Small helpers: errors, argument counts, argument extraction
 // ---------------------------------------------------------------------------
 
 fn err(message: impl Into<String>) -> Error {
@@ -237,9 +237,7 @@ fn err_limit(message: impl Into<String>) -> Error {
 }
 
 fn arity_err(name: &str, expected: &str, got: usize) -> Error {
-    err(format!(
-        "{name}() butuh {expected} argumen, diberikan {got}"
-    ))
+    err(format!("{name}() needs {expected} arguments, {got} given"))
 }
 
 fn no_args(name: &str, args: &[Value]) -> Result<(), Error> {
@@ -259,7 +257,7 @@ fn one_arg<'a>(name: &str, args: &'a [Value]) -> Result<&'a Value, Error> {
 
 fn type_err(name: &str, position: usize, expected: &str, got: &Value) -> Error {
     err(format!(
-        "{name}(): argumen ke-{} harus {expected}, diberikan {}",
+        "{name}(): argument {} must be {expected}, {} given",
         position + 1,
         got.type_name()
     ))
@@ -275,7 +273,7 @@ fn expect_string<'a>(name: &str, position: usize, value: &'a Value) -> Result<&'
 fn expect_number(name: &str, position: usize, value: &Value) -> Result<f64, Error> {
     match value {
         Value::Number(n) => Ok(*n),
-        other => Err(type_err(name, position, "angka", other)),
+        other => Err(type_err(name, position, "number", other)),
     }
 }
 
@@ -321,9 +319,9 @@ fn map_string(
     check_string_len(f(s), name, limits).map(Value::String)
 }
 
-/// Batas string efektif: `0` pada limits berarti mati, tetapi builtin
-/// tetap tidak mengalokasikan tanpa batas — pakai default sebagai
-/// langit-langit keras bila pemanggil mematikan batasnya.
+/// Effective string cap: `0` in the limits means off, but builtins
+/// still never allocate without bound — use the default as a hard
+/// ceiling when the caller disabled its limit.
 fn string_cap(limits: &Limits) -> usize {
     if limits.max_string_len == 0 {
         MAX_STRING_BYTES
@@ -357,7 +355,7 @@ fn check_string_len(s: String, name: &str, limits: &Limits) -> Result<String, Er
     let cap = string_cap(limits);
     if s.len() > cap {
         Err(err_limit(format!(
-            "{name}(): string hasil {} byte, melebihi batas {cap} byte",
+            "{name}(): result string is {} bytes, exceeding the {cap} byte limit",
             s.len()
         )))
     } else {
@@ -369,38 +367,42 @@ fn check_list_len(len: usize, name: &str, limits: &Limits) -> Result<(), Error> 
     let cap = list_cap(limits);
     if len > cap {
         Err(err_limit(format!(
-            "{name}(): list hasil akan berisi {len} elemen, melebihi batas {cap} elemen"
+            "{name}(): result list would hold {len} elements, exceeding the {cap} element limit"
         )))
     } else {
         Ok(())
     }
 }
 
-/// Konversi `num()`: angka apa adanya, string di-parse (spasi tepi
-/// diabaikan), bool menjadi 1/0. Selain itu error.
+/// `num()` conversion: numbers as-is, strings parsed (edge whitespace
+/// ignored), bool becomes 1/0. Anything else errors.
 fn to_number(value: &Value) -> Result<f64, Error> {
     match value {
         Value::Number(n) if n.is_finite() => Ok(*n),
-        Value::Number(_) => Err(err("num(): angka non-finite tidak dikenal bahasa ini")),
+        Value::Number(_) => Err(err(
+            "num(): non-finite numbers do not exist in this language",
+        )),
         Value::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
         Value::String(s) => {
             let parsed = s
                 .trim()
                 .parse::<f64>()
-                .map_err(|_| err(format!("num(): {s:?} tidak bisa di-parse sebagai angka")))?;
+                .map_err(|_| err(format!("num(): {s:?} cannot be parsed as a number")))?;
             if parsed.is_finite() {
                 Ok(parsed)
             } else {
-                Err(err(format!("num(): {s:?} di luar rentang angka berhingga")))
+                Err(err(format!(
+                    "num(): {s:?} is outside the finite number range"
+                )))
             }
         }
-        other => Err(type_err("num", 0, "angka, string, atau bool", other)),
+        other => Err(type_err("num", 0, "number, string, or bool", other)),
     }
 }
 
-/// Kesamaan struktural untuk `assert_eq` dan `contains` pada list.
-/// Angka dibandingkan dengan `==`, jadi `NaN` tidak sama dengan apa pun
-/// (termasuk dirinya) dan `-0` sama dengan `0`. Tipe berbeda tidak sama.
+/// Structural equality for `assert_eq` and `contains` on lists.
+/// Numbers compare with `==`, so `NaN` equals nothing (including
+/// itself) and `-0` equals `0`. Different types are not equal.
 fn values_equal(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Null, Value::Null) => true,
@@ -420,17 +422,17 @@ fn values_equal(a: &Value, b: &Value) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Builtin inti / string / koleksi
+// Core / string / collection builtins
 // ---------------------------------------------------------------------------
 
-/// `str(nilai)`: ukuran diperiksa sebelum display besar dirender.
+/// `str(value)`: size is checked before a large display is rendered.
 fn builtin_str(args: &[Value], limits: &Limits) -> Result<Value, Error> {
     let value = one_arg("str", args)?;
     let cap = string_cap(limits);
     if !matches!(value, Value::String(_)) && value.estimated_size() > cap {
         return Err(err_limit(format!(
-            "str(): nilai berukuran perkiraan {} byte terlalu besar untuk \
-             dirender menjadi string (batas {cap} byte)",
+            "str(): value with an estimated size of {} bytes is too large to \
+             render into a string ({cap} byte limit)",
             value.estimated_size()
         )));
     }
@@ -443,19 +445,19 @@ fn builtin_len(args: &[Value]) -> Result<Value, Error> {
         Value::String(s) => s.chars().count(),
         Value::List(items) => items.len(),
         Value::Map(map) => map.len(),
-        other => return Err(type_err("len", 0, "string, list, atau map", other)),
+        other => return Err(type_err("len", 0, "string, list, or map", other)),
     };
     Ok(Value::Number(len as f64))
 }
 
-/// Dipakai `contains` dan `assert_contains`: substring untuk string,
-/// keanggotaan elemen untuk list, keberadaan kunci untuk map.
+/// Used by `contains` and `assert_contains`: substring for strings,
+/// element membership for lists, key presence for maps.
 fn contains(haystack: &Value, needle: &Value) -> Result<bool, Error> {
     match haystack {
         Value::String(s) => Ok(s.contains(expect_string("contains", 1, needle)?)),
         Value::List(items) => Ok(items.iter().any(|item| values_equal(item, needle))),
         Value::Map(map) => Ok(map.contains_key(expect_string("contains", 1, needle)?)),
-        other => Err(type_err("contains", 0, "string, list, atau map", other)),
+        other => Err(type_err("contains", 0, "string, list, or map", other)),
     }
 }
 
@@ -466,13 +468,14 @@ fn builtin_contains(name: &str, args: &[Value]) -> Result<Value, Error> {
     }
 }
 
-/// `split(teks)` memecah pada rangkaian whitespace; `split(teks, pemisah)`
-/// memecah pada pemisah literal. Pemisah kosong memecah per karakter.
+/// `split(text)` splits on whitespace runs; `split(text, separator)`
+/// splits on a literal separator. An empty separator splits per
+/// character.
 fn builtin_split(args: &[Value], limits: &Limits) -> Result<Value, Error> {
-    // Jumlah potongan diperkirakan dari panjang teks sebelum
-    // mengumpulkan: pemisah kosong menghasilkan satu potongan per
-    // karakter, jadi teks panjang tidak dialokasikan jadi list
-    // raksasa hanya untuk ditolak sesudahnya.
+    // The piece count is estimated from the text length before
+    // collecting: an empty separator yields one piece per character, so
+    // a long text is not allocated into a huge list only to be rejected
+    // afterwards.
     if let Some(Value::String(text)) = args.first() {
         let cap = list_cap(limits);
         let worst = match args.get(1) {
@@ -481,8 +484,8 @@ fn builtin_split(args: &[Value], limits: &Limits) -> Result<Value, Error> {
         };
         if worst > cap {
             return Err(err_limit(format!(
-                "split(): list hasil akan berisi sampai {worst} elemen, \
-                 melebihi batas {cap} elemen"
+                "split(): result list would hold up to {worst} elements, \
+                 exceeding the {cap} element limit"
             )));
         }
     }
@@ -500,14 +503,14 @@ fn builtin_split(args: &[Value], limits: &Limits) -> Result<Value, Error> {
                 text.split(sep).map(str::to_string).collect()
             }
         }
-        _ => return Err(arity_err("split", "1 atau 2", args.len())),
+        _ => return Err(arity_err("split", "1 or 2", args.len())),
     };
     check_list_len(parts.len(), "split", limits)?;
     Ok(Value::List(parts.into_iter().map(Value::String).collect()))
 }
 
-/// `join(list)` menggabung dengan `""`, `join(list, pemisah)` dengan
-/// pemisah. Elemen dikonversi seperti `str()`.
+/// `join(list)` joins with `""`, `join(list, separator)` with the
+/// separator. Elements are converted like `str()`.
 fn builtin_join(args: &[Value], limits: &Limits) -> Result<Value, Error> {
     let (items, sep) = match args {
         [list] => (expect_list("join", 0, list)?, ""),
@@ -515,10 +518,10 @@ fn builtin_join(args: &[Value], limits: &Limits) -> Result<Value, Error> {
             expect_list("join", 0, list)?,
             expect_string("join", 1, sep)?,
         ),
-        _ => return Err(arity_err("join", "1 atau 2", args.len())),
+        _ => return Err(arity_err("join", "1 or 2", args.len())),
     };
-    // Ukuran diperiksa dari perkiraan elemen sebelum elemen besar
-    // dirender satu per satu.
+    // Size is checked from element estimates before large elements are
+    // rendered one by one.
     let cap = string_cap(limits);
     let estimated: usize = items
         .iter()
@@ -530,15 +533,15 @@ fn builtin_join(args: &[Value], limits: &Limits) -> Result<Value, Error> {
         .saturating_add(sep.len() * items.len().saturating_sub(1));
     if estimated > cap {
         return Err(err_limit(format!(
-            "join(): string hasil akan sekitar {estimated} byte, melebihi batas {cap} byte"
+            "join(): result string would be about {estimated} bytes, exceeding the {cap} byte limit"
         )));
     }
     let pieces: Vec<String> = items.iter().map(Value::display).collect();
     check_string_len(pieces.join(sep), "join", limits).map(Value::String)
 }
 
-/// `replace(teks, dari, ke)` mengganti semua kemunculan literal.
-/// `dari` kosong adalah error (akan cocok di mana-mana).
+/// `replace(text, from, to)` replaces every literal occurrence. An
+/// empty `from` is an error (it would match everywhere).
 fn builtin_replace(args: &[Value], limits: &Limits) -> Result<Value, Error> {
     let [text, from, to] = args else {
         return Err(arity_err("replace", "3", args.len()));
@@ -547,22 +550,22 @@ fn builtin_replace(args: &[Value], limits: &Limits) -> Result<Value, Error> {
     let from = expect_string("replace", 1, from)?;
     let to = expect_string("replace", 2, to)?;
     if from.is_empty() {
-        return Err(err("replace(): string yang dicari tidak boleh kosong"));
+        return Err(err("replace(): the searched string must not be empty"));
     }
-    // Perkirakan ukuran hasil sebelum mengalokasikannya.
+    // Estimate the result size before allocating it.
     let occurrences = text.matches(from).count();
     let estimated = text.len() - occurrences * from.len() + occurrences * to.len();
     let cap = string_cap(limits);
     if estimated > cap {
         return Err(err_limit(format!(
-            "replace(): string hasil akan {estimated} byte, melebihi batas {cap} byte"
+            "replace(): result string would be {estimated} bytes, exceeding the {cap} byte limit"
         )));
     }
     Ok(Value::String(text.replace(from, to)))
 }
 
-/// Normalisasi indeks yang mungkin negatif menjadi `0..=len`, dijepit.
-// Cast aman: hasil dijepit ke 0..=len sebelum ke usize.
+/// Normalize a possibly negative index into `0..=len`, clamped.
+// Safe cast: the result is clamped to 0..=len before conversion to usize.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
@@ -571,7 +574,7 @@ fn builtin_replace(args: &[Value], limits: &Limits) -> Result<Value, Error> {
 fn clamp_index(index: f64, len: usize, name: &str, position: usize) -> Result<usize, Error> {
     if !index.is_finite() {
         return Err(err(format!(
-            "{name}(): argumen ke-{} harus angka berhingga",
+            "{name}(): argument {} must be a finite number",
             position + 1
         )));
     }
@@ -581,14 +584,14 @@ fn clamp_index(index: f64, len: usize, name: &str, position: usize) -> Result<us
     Ok(resolved.clamp(0, len_i) as usize)
 }
 
-/// `slice(nilai, mulai)` / `slice(nilai, mulai, akhir)` untuk string
-/// (per karakter) dan list. Indeks negatif dari belakang; di luar
-/// rentang dijepit; `akhir < mulai` menghasilkan kosong.
+/// `slice(value, start)` / `slice(value, start, end)` for strings
+/// (per character) and lists. Negative indexes count from the end;
+/// out of range is clamped; `end < start` yields empty.
 fn builtin_slice(name: &str, args: &[Value], limits: &Limits) -> Result<Value, Error> {
     let (value, start, end) = match args {
         [value, start] => (value, start, None),
         [value, start, end] => (value, start, Some(end)),
-        _ => return Err(arity_err(name, "2 atau 3", args.len())),
+        _ => return Err(arity_err(name, "2 or 3", args.len())),
     };
     let start = expect_number(name, 1, start)?;
     let end = end.map(|e| expect_number(name, 2, e)).transpose()?;
@@ -621,7 +624,7 @@ fn builtin_slice(name: &str, args: &[Value], limits: &Limits) -> Result<Value, E
             };
             Ok(Value::List(sliced))
         }
-        other => Err(type_err(name, 0, "string atau list", other)),
+        other => Err(type_err(name, 0, "string or list", other)),
     }
 }
 
@@ -641,14 +644,14 @@ fn builtin_keys_values(
     Ok(Value::List(items))
 }
 
-/// `push(list, item, ...)` mengembalikan list baru dengan item ditambah
-/// di akhir; list asal tidak berubah.
+/// `push(list, item, ...)` returns a new list with the items appended
+/// at the end; the original list is unchanged.
 fn builtin_push(args: &[Value], limits: &Limits) -> Result<Value, Error> {
     let Some((list, items)) = args.split_first() else {
-        return Err(arity_err("push", "minimal 2", 0));
+        return Err(arity_err("push", "at least 2", 0));
     };
     if items.is_empty() {
-        return Err(arity_err("push", "minimal 2", args.len()));
+        return Err(arity_err("push", "at least 2", args.len()));
     }
     let list = expect_list("push", 0, list)?;
     check_list_len(list.len() + items.len(), "push", limits)?;
@@ -657,17 +660,17 @@ fn builtin_push(args: &[Value], limits: &Limits) -> Result<Value, Error> {
     Ok(Value::List(out))
 }
 
-/// `pop(list)` mengembalikan elemen terakhir; list-nya tidak berubah.
+/// `pop(list)` returns the last element; the list is unchanged.
 fn builtin_pop(args: &[Value]) -> Result<Value, Error> {
     let list = expect_list("pop", 0, one_arg("pop", args)?)?;
     list.last()
         .cloned()
-        .ok_or_else(|| err("pop(): tidak bisa pop dari list kosong"))
+        .ok_or_else(|| err("pop(): cannot pop from an empty list"))
 }
 
-/// `range(akhir)`, `range(mulai, akhir)`, atau `range(mulai, akhir, langkah)`.
-/// Akhir eksklusif. Langkah negatif menghitung mundur.
-// Cast aman: count dibatasi check_list_len sesudahnya.
+/// `range(end)`, `range(start, end)`, or `range(start, end, step)`.
+/// The end is exclusive. A negative step counts down.
+// Safe cast: count is bounded by check_list_len afterwards.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
@@ -686,13 +689,13 @@ fn builtin_range(args: &[Value], limits: &Limits) -> Result<Value, Error> {
             expect_number("range", 1, end)?,
             expect_number("range", 2, step)?,
         ),
-        _ => return Err(arity_err("range", "1, 2, atau 3", args.len())),
+        _ => return Err(arity_err("range", "1, 2, or 3", args.len())),
     };
     if !start.is_finite() || !end.is_finite() || !step.is_finite() {
-        return Err(err("range(): argumen harus angka berhingga"));
+        return Err(err("range(): arguments must be finite numbers"));
     }
     if step == 0.0 {
-        return Err(err("range(): langkah tidak boleh 0"));
+        return Err(err("range(): step must not be 0"));
     }
     let span = (end - start) / step;
     let count = if span <= 0.0 { 0 } else { span.ceil() as usize };
@@ -701,13 +704,13 @@ fn builtin_range(args: &[Value], limits: &Limits) -> Result<Value, Error> {
         .map(|i| Value::Number(start + step * i as f64))
         .collect();
     if items.iter().any(|item| item.contains_non_finite()) {
-        return Err(err("range(): hasil di luar rentang angka berhingga"));
+        return Err(err("range(): result is outside the finite number range"));
     }
     Ok(Value::List(items))
 }
 
-/// `min(a, b, ...)` / `max(a, b, ...)` atas angka, atau atas satu list
-/// angka: `min([3, 1, 2])`. `NaN` di mana pun adalah error.
+/// `min(a, b, ...)` / `max(a, b, ...)` over numbers, or over one list
+/// of numbers: `min([3, 1, 2])`. `NaN` anywhere is an error.
 fn builtin_min_max(name: &str, args: &[Value], is_min: bool) -> Result<Value, Error> {
     let numbers: Vec<f64> = match args {
         [Value::List(items)] => items
@@ -715,7 +718,7 @@ fn builtin_min_max(name: &str, args: &[Value], is_min: bool) -> Result<Value, Er
             .enumerate()
             .map(|(i, v)| expect_number(name, i, v))
             .collect::<Result<_, _>>()?,
-        [] => return Err(arity_err(name, "minimal 1", 0)),
+        [] => return Err(arity_err(name, "at least 1", 0)),
         _ => args
             .iter()
             .enumerate()
@@ -723,26 +726,26 @@ fn builtin_min_max(name: &str, args: &[Value], is_min: bool) -> Result<Value, Er
             .collect::<Result<_, _>>()?,
     };
     if numbers.is_empty() {
-        return Err(err(format!("{name}(): tidak ada angka untuk dibandingkan")));
+        return Err(err(format!("{name}(): no numbers to compare")));
     }
     if numbers.iter().any(|n| !n.is_finite()) {
         return Err(err(format!(
-            "{name}(): angka non-finite tidak bisa dibandingkan"
+            "{name}(): non-finite numbers cannot be compared"
         )));
     }
     let best = numbers
         .into_iter()
         .reduce(|a, b| if is_min { a.min(b) } else { a.max(b) })
-        .expect("sudah diperiksa tidak kosong");
+        .expect("already checked non-empty");
     Ok(Value::Number(best))
 }
 
 // ---------------------------------------------------------------------------
-// JSON: parser ditulis sendiri (serializer memakai Value::to_json)
+// JSON: hand-written parser (the serializer uses Value::to_json)
 // ---------------------------------------------------------------------------
 
-/// Parser JSON rekursif sederhana dengan batas kedalaman dan ukuran.
-/// Angka menjadi `f64` (integer di atas 2^53 kehilangan presisi).
+/// Simple recursive JSON parser with depth and size limits. Numbers
+/// become `f64` (integers above 2^53 lose precision).
 struct JsonParser<'a> {
     bytes: &'a [u8],
     pos: usize,
@@ -752,7 +755,7 @@ struct JsonParser<'a> {
 impl JsonParser<'_> {
     fn error(&self, why: &str) -> Error {
         err(format!(
-            "json_parse(): JSON tidak valid di byte {}: {why}",
+            "json_parse(): invalid JSON at byte {}: {why}",
             self.pos
         ))
     }
@@ -772,7 +775,7 @@ impl JsonParser<'_> {
             self.pos += 1;
             Ok(())
         } else {
-            Err(self.error(&format!("diharapkan {what}")))
+            Err(self.error(&format!("expected {what}")))
         }
     }
 
@@ -780,7 +783,7 @@ impl JsonParser<'_> {
         let cap = depth_cap(self.limits);
         if depth > cap {
             return Err(err_limit(format!(
-                "json_parse(): bersarang lebih dalam dari {cap} tingkat"
+                "json_parse(): nested deeper than {cap} levels"
             )));
         }
         self.skip_ws();
@@ -792,7 +795,7 @@ impl JsonParser<'_> {
             Some(b'f') => self.parse_literal("false", Value::Bool(false)),
             Some(b'n') => self.parse_literal("null", Value::Null),
             Some(b'-' | b'0'..=b'9') => self.parse_number(),
-            _ => Err(self.error("diharapkan sebuah nilai")),
+            _ => Err(self.error("expected a value")),
         }
     }
 
@@ -801,7 +804,7 @@ impl JsonParser<'_> {
             self.pos += literal.len();
             Ok(value)
         } else {
-            Err(self.error(&format!("diharapkan {literal}")))
+            Err(self.error(&format!("expected {literal}")))
         }
     }
 
@@ -816,13 +819,13 @@ impl JsonParser<'_> {
         loop {
             self.skip_ws();
             if self.peek() != Some(b'"') {
-                return Err(self.error("kunci objek harus string"));
+                return Err(self.error("object key must be a string"));
             }
             let key = self.parse_string()?;
             self.skip_ws();
-            self.expect(b':', "':' sesudah kunci objek")?;
+            self.expect(b':', "':' after the object key")?;
             let value = self.parse_value(depth + 1)?;
-            // Kunci duplikat: yang terakhir menang.
+            // Duplicate keys: the last one wins.
             map.insert(key, value);
             check_list_len(map.len(), "json_parse", self.limits)?;
             self.skip_ws();
@@ -832,7 +835,7 @@ impl JsonParser<'_> {
                     self.pos += 1;
                     return Ok(Value::Map(map));
                 }
-                _ => return Err(self.error("diharapkan ',' atau '}'")),
+                _ => return Err(self.error("expected ',' or '}'")),
             }
         }
     }
@@ -855,7 +858,7 @@ impl JsonParser<'_> {
                     self.pos += 1;
                     return Ok(Value::List(items));
                 }
-                _ => return Err(self.error("diharapkan ',' atau ']'")),
+                _ => return Err(self.error("expected ',' or ']'")),
             }
         }
     }
@@ -865,7 +868,7 @@ impl JsonParser<'_> {
         let mut out = String::new();
         loop {
             let Some(byte) = self.peek() else {
-                return Err(self.error("string tidak tertutup"));
+                return Err(self.error("unterminated string"));
             };
             match byte {
                 b'"' => {
@@ -875,7 +878,7 @@ impl JsonParser<'_> {
                 b'\\' => {
                     self.pos += 1;
                     let Some(escape) = self.peek() else {
-                        return Err(self.error("escape tidak selesai"));
+                        return Err(self.error("unfinished escape"));
                     };
                     self.pos += 1;
                     match escape {
@@ -888,18 +891,18 @@ impl JsonParser<'_> {
                         b'r' => out.push('\r'),
                         b't' => out.push('\t'),
                         b'u' => out.push(self.parse_unicode_escape()?),
-                        _ => return Err(self.error("escape tidak dikenal")),
+                        _ => return Err(self.error("unknown escape")),
                     }
                 }
                 0x00..=0x1f => {
-                    return Err(self.error("karakter kontrol harus di-escape dalam string"));
+                    return Err(self.error("control characters must be escaped in strings"));
                 }
                 _ => {
-                    // Salin satu karakter UTF-8 utuh dari input (input
-                    // sudah &str, jadi selalu UTF-8 valid).
+                    // Copy one whole UTF-8 character from the input (the
+                    // input is already &str, so always valid UTF-8).
                     let rest = std::str::from_utf8(&self.bytes[self.pos..])
-                        .map_err(|_| self.error("UTF-8 tidak valid"))?;
-                    let ch = rest.chars().next().expect("masih ada byte");
+                        .map_err(|_| self.error("invalid UTF-8"))?;
+                    let ch = rest.chars().next().expect("bytes remain");
                     out.push(ch);
                     self.pos += ch.len_utf8();
                 }
@@ -911,10 +914,9 @@ impl JsonParser<'_> {
         let digits = self
             .bytes
             .get(self.pos..self.pos + 4)
-            .ok_or_else(|| self.error("escape \\u tidak lengkap"))?;
-        let text = std::str::from_utf8(digits).map_err(|_| self.error("escape \\u tidak valid"))?;
-        let value =
-            u32::from_str_radix(text, 16).map_err(|_| self.error("escape \\u tidak valid"))?;
+            .ok_or_else(|| self.error("incomplete \\u escape"))?;
+        let text = std::str::from_utf8(digits).map_err(|_| self.error("invalid \\u escape"))?;
+        let value = u32::from_str_radix(text, 16).map_err(|_| self.error("invalid \\u escape"))?;
         self.pos += 4;
         Ok(value)
     }
@@ -922,22 +924,22 @@ impl JsonParser<'_> {
     fn parse_unicode_escape(&mut self) -> Result<char, Error> {
         let first = self.parse_hex4()?;
         if (0xd800..0xdc00).contains(&first) {
-            // Surrogate tinggi: harus diikuti \uDC00-\uDFFF.
+            // High surrogate: must be followed by \uDC00-\uDFFF.
             if self.bytes[self.pos..].starts_with(b"\\u") {
                 self.pos += 2;
                 let second = self.parse_hex4()?;
                 if (0xdc00..0xe000).contains(&second) {
                     let code = 0x1_0000 + ((first - 0xd800) << 10) + (second - 0xdc00);
                     return char::from_u32(code)
-                        .ok_or_else(|| self.error("pasangan surrogate tidak valid"));
+                        .ok_or_else(|| self.error("invalid surrogate pair"));
                 }
             }
-            return Err(self.error("surrogate tinggi tanpa pasangan"));
+            return Err(self.error("unpaired high surrogate"));
         }
         if (0xdc00..0xe000).contains(&first) {
-            return Err(self.error("surrogate rendah tanpa pasangan"));
+            return Err(self.error("unpaired low surrogate"));
         }
-        char::from_u32(first).ok_or_else(|| self.error("kode Unicode tidak valid"))
+        char::from_u32(first).ok_or_else(|| self.error("invalid Unicode code point"))
     }
 
     fn parse_number(&mut self) -> Result<Value, Error> {
@@ -945,7 +947,7 @@ impl JsonParser<'_> {
         if self.peek() == Some(b'-') {
             self.pos += 1;
         }
-        // Bagian integer: "0" atau digit bukan-nol diikuti digit.
+        // Integer part: "0" or a non-zero digit followed by digits.
         match self.peek() {
             Some(b'0') => self.pos += 1,
             Some(b'1'..=b'9') => {
@@ -953,40 +955,40 @@ impl JsonParser<'_> {
                     self.pos += 1;
                 }
             }
-            _ => return Err(self.error("angka tidak valid")),
+            _ => return Err(self.error("invalid number")),
         }
-        // Bagian pecahan.
+        // Fraction part.
         if self.peek() == Some(b'.') {
             self.pos += 1;
             if !matches!(self.peek(), Some(b'0'..=b'9')) {
-                return Err(self.error("diharapkan digit sesudah '.'"));
+                return Err(self.error("expected a digit after '.'"));
             }
             while matches!(self.peek(), Some(b'0'..=b'9')) {
                 self.pos += 1;
             }
         }
-        // Eksponen.
+        // Exponent.
         if matches!(self.peek(), Some(b'e' | b'E')) {
             self.pos += 1;
             if matches!(self.peek(), Some(b'+' | b'-')) {
                 self.pos += 1;
             }
             if !matches!(self.peek(), Some(b'0'..=b'9')) {
-                return Err(self.error("diharapkan digit pada eksponen"));
+                return Err(self.error("expected a digit in the exponent"));
             }
             while matches!(self.peek(), Some(b'0'..=b'9')) {
                 self.pos += 1;
             }
         }
         let text = std::str::from_utf8(&self.bytes[start..self.pos])
-            .map_err(|_| self.error("angka tidak valid"))?;
+            .map_err(|_| self.error("invalid number"))?;
         let value = text
             .parse::<f64>()
-            .map_err(|_| self.error("angka tidak valid"))?;
+            .map_err(|_| self.error("invalid number"))?;
         if value.is_finite() {
             Ok(Value::Number(value))
         } else {
-            Err(self.error("angka di luar rentang angka berhingga"))
+            Err(self.error("number is outside the finite number range"))
         }
     }
 }
@@ -996,7 +998,7 @@ fn builtin_json_parse(args: &[Value], limits: &Limits) -> Result<Value, Error> {
     let cap = string_cap(limits);
     if text.len() > cap {
         return Err(err_limit(format!(
-            "json_parse(): input {} byte, melebihi batas {cap} byte",
+            "json_parse(): input of {} bytes exceeds the {cap} byte limit",
             text.len()
         )));
     }
@@ -1008,24 +1010,24 @@ fn builtin_json_parse(args: &[Value], limits: &Limits) -> Result<Value, Error> {
     let value = parser.parse_value(0)?;
     parser.skip_ws();
     if parser.pos != text.len() {
-        return Err(parser.error("ada sisa teks sesudah nilai JSON"));
+        return Err(parser.error("trailing text after the JSON value"));
     }
     Ok(value)
 }
 
-/// Periksa nilai layak JSON sebelum diserialisasi: angka non-berhingga
-/// (`NaN`/tak hingga) adalah error jelas di sini, bukan diam-diam jadi
-/// `null` seperti [`Value::to_json`]; kedalaman juga dibatasi.
+/// Check a value is fit for JSON before serializing: non-finite
+/// numbers (`NaN`/infinity) are a clear error here, not silently
+/// `null` as in [`Value::to_json`]; depth is bounded too.
 fn check_jsonable(value: &Value, depth: usize, limits: &Limits) -> Result<(), Error> {
     let cap = depth_cap(limits);
     if depth > cap {
         return Err(err_limit(format!(
-            "json_stringify(): bersarang lebih dalam dari {cap} tingkat"
+            "json_stringify(): nested deeper than {cap} levels"
         )));
     }
     match value {
         Value::Number(n) if !n.is_finite() => Err(err(format!(
-            "json_stringify(): {n} tidak bisa dinyatakan dalam JSON"
+            "json_stringify(): {n} cannot be represented in JSON"
         ))),
         Value::List(items) => items
             .iter()
@@ -1040,12 +1042,12 @@ fn check_jsonable(value: &Value, depth: usize, limits: &Limits) -> Result<(), Er
 fn builtin_json_stringify(args: &[Value], limits: &Limits) -> Result<Value, Error> {
     let value = one_arg("json_stringify", args)?;
     check_jsonable(value, 0, limits)?;
-    // Render berhenti di batas, bukan merender nilai raksasa penuh
-    // hanya untuk menolaknya sesudahnya.
+    // Rendering stops at the limit instead of rendering a huge value
+    // in full only to reject it afterwards.
     let cap = string_cap(limits);
     value.to_json_capped(cap).map(Value::String).ok_or_else(|| {
         err_limit(format!(
-            "json_stringify(): string hasil melebihi batas {cap} byte"
+            "json_stringify(): result string exceeds the {cap} byte limit"
         ))
     })
 }
@@ -1055,11 +1057,11 @@ enum PathSegment {
     Index(usize),
 }
 
-/// Parse path `json_get` seperti `$.a.b[0]`, `a.b[0]`, `$["a b"]`, atau
-/// `$` saja (nilai utuh). Kunci sesudah titik berjalan sampai `.` atau
-/// `[` berikutnya; kunci dalam kurung siku boleh dikutip `'` atau `"`.
+/// Parse a `json_get` path such as `$.a.b[0]`, `a.b[0]`, `$["a b"]`,
+/// or just `$` (the whole value). A key after a dot runs to the next
+/// `.` or `[`; a key in brackets may be quoted with `'` or `"`.
 fn parse_json_path(path: &str) -> Result<Vec<PathSegment>, Error> {
-    let bad = |why: &str| err(format!("json_get(): path {path:?} tidak valid: {why}"));
+    let bad = |why: &str| err(format!("json_get(): invalid path {path:?}: {why}"));
     let chars: Vec<char> = path.chars().collect();
     let mut i = 0;
     if chars.first() == Some(&'$') {
@@ -1075,7 +1077,7 @@ fn parse_json_path(path: &str) -> Result<Vec<PathSegment>, Error> {
                     i += 1;
                 }
                 if i == start {
-                    return Err(bad("kunci kosong sesudah '.'"));
+                    return Err(bad("empty key after '.'"));
                 }
                 segments.push(PathSegment::Key(chars[start..i].iter().collect()));
             }
@@ -1090,10 +1092,10 @@ fn parse_json_path(path: &str) -> Result<Vec<PathSegment>, Error> {
                             i += 1;
                         }
                         if i >= chars.len() {
-                            return Err(bad("kunci berkutip tidak tertutup"));
+                            return Err(bad("unterminated quoted key"));
                         }
                         segments.push(PathSegment::Key(chars[start..i].iter().collect()));
-                        i += 1; // kutip penutup
+                        i += 1; // closing quote
                     }
                     Some(_) => {
                         let start = i;
@@ -1101,38 +1103,37 @@ fn parse_json_path(path: &str) -> Result<Vec<PathSegment>, Error> {
                             i += 1;
                         }
                         if i == start {
-                            return Err(bad("diharapkan indeks atau kunci berkutip dalam '[]'"));
+                            return Err(bad("expected an index or quoted key in '[]'"));
                         }
                         let digits: String = chars[start..i].iter().collect();
-                        let index: usize =
-                            digits.parse().map_err(|_| bad("indeks terlalu besar"))?;
+                        let index: usize = digits.parse().map_err(|_| bad("index too large"))?;
                         segments.push(PathSegment::Index(index));
                     }
-                    None => return Err(bad("'[' tidak tertutup")),
+                    None => return Err(bad("unterminated '['")),
                 }
                 if chars.get(i) != Some(&']') {
-                    return Err(bad("diharapkan ']'"));
+                    return Err(bad("expected ']'"));
                 }
                 i += 1;
             }
             _ if segments.is_empty() && i == usize::from(chars.first() == Some(&'$')) => {
-                // Kunci awal polos: "a.b[0]" tanpa awalan "$.".
+                // Plain leading key: "a.b[0]" without the "$." prefix.
                 let start = i;
                 while i < chars.len() && chars[i] != '.' && chars[i] != '[' {
                     i += 1;
                 }
                 segments.push(PathSegment::Key(chars[start..i].iter().collect()));
             }
-            _ => return Err(bad("diharapkan '.' atau '['")),
+            _ => return Err(bad("expected '.' or '['")),
         }
     }
     Ok(segments)
 }
 
-/// `json_get(nilai, path)`: telusuri `path` (mis. `"$.a.b[0]"` atau
-/// `"user.id"`) ke dalam map/list, atau string JSON (di-parse dulu).
-/// Kunci hilang, indeks di luar jangkauan, atau langkah masuk ke skalar
-/// menghasilkan `null`; hanya path rusak / JSON tak ter-parse yang error.
+/// `json_get(value, path)`: walk `path` (e.g. `"$.a.b[0]"` or
+/// `"user.id"`) into a map/list, or a JSON string (parsed first). A
+/// missing key, an out-of-range index, or stepping into a scalar
+/// yields `null`; only a malformed path / unparseable JSON errors.
 fn builtin_json_get(args: &[Value], limits: &Limits) -> Result<Value, Error> {
     let [value, path] = args else {
         return Err(arity_err("json_get", "2", args.len()));
@@ -1155,8 +1156,8 @@ fn builtin_json_get(args: &[Value], limits: &Limits) -> Result<Value, Error> {
                 Some(next) => next,
                 None => return Ok(Value::Null),
             },
-            // Kunci string angka juga mengindeks list, dan segmen angka
-            // dalam kurung siku membaca kunci map "0", "1", dst.
+            // A numeric string key also indexes a list, and a numeric
+            // bracket segment reads the map key "0", "1", etc.
             (PathSegment::Key(key), Value::List(items)) => {
                 match key.parse::<usize>().ok().and_then(|idx| items.get(idx)) {
                     Some(next) => next,
@@ -1174,21 +1175,21 @@ fn builtin_json_get(args: &[Value], limits: &Limits) -> Result<Value, Error> {
 }
 
 // ---------------------------------------------------------------------------
-// Waktu
+// Time
 // ---------------------------------------------------------------------------
 
 fn builtin_now_ms(args: &[Value]) -> Result<Value, Error> {
     no_args("now_ms", args)?;
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|_| err("now_ms(): jam sistem sebelum epoch Unix"))?;
+        .map_err(|_| err("now_ms(): system clock is before the Unix epoch"))?;
     Ok(Value::Number(elapsed.as_millis() as f64))
 }
 
-/// Kebalikan days-from-civil (algoritma Howard Hinnant): ubah jumlah
-/// hari sejak 1970-01-01 menjadi (tahun, bulan, tanggal). Aritmetika
-/// murni, jadi tidak perlu pustaka tanggal.
-// Cast aman: hari/bulan hasil algoritma selalu dalam [1, 31]/[1, 12].
+/// Inverse of days-from-civil (Howard Hinnant's algorithm): turn a
+/// day count since 1970-01-01 into (year, month, day). Pure
+/// arithmetic, so no date library is needed.
+// Safe cast: the algorithm's day/month are always in [1, 31]/[1, 12].
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
@@ -1202,7 +1203,7 @@ fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
         (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let year = year_of_era + era * 400;
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_prime = (5 * day_of_year + 2) / 153; // [0, 11], Maret = 0
+    let month_prime = (5 * day_of_year + 2) / 153; // [0, 11], March = 0
     let day = (day_of_year - (153 * month_prime + 2) / 5 + 1) as u32; // [1, 31]
     let month = if month_prime < 10 {
         month_prime + 3
@@ -1212,11 +1213,11 @@ fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
     (if month <= 2 { year + 1 } else { year }, month, day)
 }
 
-/// `date_format(epoch_ms)` menampilkan UTC sebagai `YYYY-MM-DD HH:mm:ss`.
-/// `date_format(epoch_ms, format)` mengganti token `YYYY`, `MM`, `DD`,
-/// `HH`, `mm`, `ss` (bulan `MM` vs menit `mm`) dalam `format`; karakter
-/// lain disalin apa adanya.
-// Cast aman: ms diperiksa dalam rentang tahun 0000-9999 di atas.
+/// `date_format(epoch_ms)` shows UTC as `YYYY-MM-DD HH:mm:ss`.
+/// `date_format(epoch_ms, format)` replaces the tokens `YYYY`, `MM`,
+/// `DD`, `HH`, `mm`, `ss` (month `MM` vs minute `mm`) in `format`;
+/// other characters are copied as-is.
+// Safe cast: ms is checked within the year 0000-9999 range above.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
@@ -1226,13 +1227,13 @@ fn builtin_date_format(args: &[Value], limits: &Limits) -> Result<Value, Error> 
     let (ms_value, format) = match args {
         [ms] => (ms, "YYYY-MM-DD HH:mm:ss"),
         [ms, format] => (ms, expect_string("date_format", 1, format)?),
-        _ => return Err(arity_err("date_format", "1 atau 2", args.len())),
+        _ => return Err(arity_err("date_format", "1 or 2", args.len())),
     };
     let ms = expect_number("date_format", 0, ms_value)?;
-    // Rentang didukung: 0000-01-01T00:00:00Z ..= 9999-12-31T23:59:59.999Z.
+    // Supported range: 0000-01-01T00:00:00Z ..= 9999-12-31T23:59:59.999Z.
     if !ms.is_finite() || !(-62_167_219_200_000.0..=253_402_300_799_999.0).contains(&ms) {
         return Err(err(
-            "date_format(): epoch milidetik di luar rentang yang didukung (tahun 0000-9999)",
+            "date_format(): epoch milliseconds outside the supported range (years 0000-9999)",
         ));
     }
     let total_seconds = (ms as i64).div_euclid(1000);
@@ -1270,7 +1271,7 @@ fn builtin_date_format(args: &[Value], limits: &Limits) -> Result<Value, Error> 
         match rendered {
             Some(text) => out.push_str(&text),
             None => {
-                let ch = rest.chars().next().expect("rest tidak kosong");
+                let ch = rest.chars().next().expect("rest not empty");
                 out.push(ch);
                 rest = &rest[ch.len_utf8()..];
             }
@@ -1286,7 +1287,7 @@ fn builtin_date_format(args: &[Value], limits: &Limits) -> Result<Value, Error> 
 fn compile_regex(name: &str, pattern: &str) -> Result<regex::Regex, Error> {
     if pattern.len() > MAX_REGEX_PATTERN_BYTES {
         return Err(err_limit(format!(
-            "{name}(): pola {} byte, melebihi batas {MAX_REGEX_PATTERN_BYTES} byte",
+            "{name}(): pattern of {} bytes exceeds the {MAX_REGEX_PATTERN_BYTES} byte limit",
             pattern.len()
         )));
     }
@@ -1294,7 +1295,7 @@ fn compile_regex(name: &str, pattern: &str) -> Result<regex::Regex, Error> {
         .size_limit(1 << 20)
         .dfa_size_limit(1 << 20)
         .build()
-        .map_err(|e| err(format!("{name}(): regular expression tidak valid: {e}")))
+        .map_err(|e| err(format!("{name}(): invalid regular expression: {e}")))
 }
 
 fn regex_text_pattern<'a>(name: &str, args: &'a [Value]) -> Result<(&'a str, regex::Regex), Error> {
@@ -1306,15 +1307,15 @@ fn regex_text_pattern<'a>(name: &str, args: &'a [Value]) -> Result<(&'a str, reg
     Ok((text, compile_regex(name, pattern)?))
 }
 
-/// `regex_match(teks, pola)` — benar bila pola cocok di mana pun dalam
-/// teks (jangkarkan dengan `^...$` untuk kecocokan penuh).
+/// `regex_match(text, pattern)` — true when the pattern matches
+/// anywhere in the text (anchor with `^...$` for a full match).
 fn builtin_regex_match(args: &[Value]) -> Result<Value, Error> {
     let (text, regex) = regex_text_pattern("regex_match", args)?;
     Ok(Value::Bool(regex.is_match(text)))
 }
 
-/// `regex_replace(teks, pola, pengganti)` — pengganti adalah teks
-/// literal; `$` tidak punya arti khusus.
+/// `regex_replace(text, pattern, replacement)` — the replacement is
+/// literal text; `$` has no special meaning.
 fn builtin_regex_replace(args: &[Value], limits: &Limits) -> Result<Value, Error> {
     let [text, pattern, replacement] = args else {
         return Err(arity_err("regex_replace", "3", args.len()));
@@ -1322,9 +1323,9 @@ fn builtin_regex_replace(args: &[Value], limits: &Limits) -> Result<Value, Error
     let text = expect_string("regex_replace", 0, text)?;
     let regex = compile_regex("regex_replace", expect_string("regex_replace", 1, pattern)?)?;
     let replacement = expect_string("regex_replace", 2, replacement)?;
-    // Perkiraan kasar sebelum mengganti: setiap kecocokan menjadi
-    // pengganti, jadi hasil tidak lebih besar dari teks ditambah
-    // pengganti per kecocokan.
+    // Rough estimate before replacing: every match becomes the
+    // replacement, so the result is no larger than the text plus one
+    // replacement per match.
     let cap = string_cap(limits);
     let matches = regex.find_iter(text).count();
     let estimated = text
@@ -1332,15 +1333,15 @@ fn builtin_regex_replace(args: &[Value], limits: &Limits) -> Result<Value, Error
         .saturating_add(matches.saturating_mul(replacement.len()));
     if estimated > cap {
         return Err(err_limit(format!(
-            "regex_replace(): string hasil akan sekitar {estimated} byte, \
-             melebihi batas {cap} byte"
+            "regex_replace(): result string would be about {estimated} bytes, \
+             exceeding the {cap} byte limit"
         )));
     }
     let replaced = regex.replace_all(text, regex::NoExpand(replacement));
     check_string_len(replaced.into_owned(), "regex_replace", limits).map(Value::String)
 }
 
-/// `regex_find_all(teks, pola)` — list semua kecocokan penuh, berurutan.
+/// `regex_find_all(text, pattern)` — list of all full matches, in order.
 fn builtin_regex_find_all(args: &[Value], limits: &Limits) -> Result<Value, Error> {
     let (text, regex) = regex_text_pattern("regex_find_all", args)?;
     let cap = list_cap(limits);
@@ -1348,7 +1349,7 @@ fn builtin_regex_find_all(args: &[Value], limits: &Limits) -> Result<Value, Erro
     for found in regex.find_iter(text) {
         if matches.len() >= cap {
             return Err(err_limit(format!(
-                "regex_find_all(): lebih dari {cap} kecocokan"
+                "regex_find_all(): more than {cap} matches"
             )));
         }
         matches.push(Value::String(found.as_str().to_string()));
@@ -1357,7 +1358,7 @@ fn builtin_regex_find_all(args: &[Value], limits: &Limits) -> Result<Value, Erro
 }
 
 // ---------------------------------------------------------------------------
-// Encoding / kripto
+// Encoding / crypto
 // ---------------------------------------------------------------------------
 
 fn to_hex(bytes: impl IntoIterator<Item = u8>) -> String {
@@ -1374,9 +1375,9 @@ fn sha256_hex(data: &[u8]) -> String {
     to_hex(Sha256::digest(data))
 }
 
-/// HMAC-SHA256 (RFC 2104) dibangun langsung di atas SHA-256 agar tidak
-/// perlu crate tambahan: kunci lebih panjang dari blok 64 byte di-hash
-/// dulu, lalu di-pad dengan byte pad dalam/luar.
+/// HMAC-SHA256 (RFC 2104) built directly on SHA-256 so no extra crate
+/// is needed: a key longer than the 64-byte block is hashed first,
+/// then padded with the inner/outer pad bytes.
 fn hmac_sha256_hex(key: &[u8], message: &[u8]) -> String {
     const BLOCK: usize = 64;
     let mut key_block = [0u8; BLOCK];
@@ -1430,10 +1431,10 @@ fn base64_encode(data: &[u8]) -> String {
     out
 }
 
-/// Decode base64 standar; padding `=` di akhir boleh ada boleh tidak,
-/// spasi di tepi diabaikan. Karakter lain adalah error.
+/// Decode standard base64; trailing `=` padding may be present or
+/// not, edge whitespace is ignored. Any other character is an error.
 fn base64_decode(text: &str) -> Result<Vec<u8>, Error> {
-    let invalid = || err("base64_decode(): base64 tidak valid");
+    let invalid = || err("base64_decode(): invalid base64");
     let trimmed = text.trim().trim_end_matches('=');
     if trimmed.len() % 4 == 1 {
         return Err(invalid());
@@ -1474,12 +1475,12 @@ fn builtin_base64_decode(args: &[Value], limits: &Limits) -> Result<Value, Error
     let text = one_string("base64_decode", args)?;
     let bytes = base64_decode(&text)?;
     let decoded = String::from_utf8(bytes)
-        .map_err(|_| err("base64_decode(): byte hasil decode bukan UTF-8 valid"))?;
+        .map_err(|_| err("base64_decode(): decoded bytes are not valid UTF-8"))?;
     check_string_len(decoded, "base64_decode", limits).map(Value::String)
 }
 
-/// Percent-encode semua kecuali set unreserved RFC 3986
-/// (`A-Z a-z 0-9 - _ . ~`); spasi menjadi `%20`, tidak pernah `+`.
+/// Percent-encode everything except the RFC 3986 unreserved set
+/// (`A-Z a-z 0-9 - _ . ~`); a space becomes `%20`, never `+`.
 fn url_encode(text: &str) -> String {
     const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(text.len());
@@ -1498,8 +1499,8 @@ fn url_encode(text: &str) -> String {
     out
 }
 
-/// Decode escape `%XX`; `+` menjadi spasi (form encoding query-string).
-/// Escape rusak dan hasil bukan UTF-8 adalah error.
+/// Decode `%XX` escapes; `+` becomes a space (query-string form
+/// encoding). A malformed escape and non-UTF-8 results are errors.
 fn url_decode(text: &str) -> Result<String, Error> {
     let bytes = text.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
@@ -1509,11 +1510,11 @@ fn url_decode(text: &str) -> Result<String, Error> {
             b'%' => {
                 let hex = bytes
                     .get(i + 1..i + 3)
-                    .ok_or_else(|| err("url_decode(): escape '%' tidak lengkap"))?;
+                    .ok_or_else(|| err("url_decode(): incomplete '%' escape"))?;
                 let hex = std::str::from_utf8(hex)
-                    .map_err(|_| err("url_decode(): escape '%' tidak valid"))?;
+                    .map_err(|_| err("url_decode(): invalid '%' escape"))?;
                 let byte = u8::from_str_radix(hex, 16)
-                    .map_err(|_| err(format!("url_decode(): escape '%' tidak valid: %{hex}")))?;
+                    .map_err(|_| err(format!("url_decode(): invalid '%' escape: %{hex}")))?;
                 out.push(byte);
                 i += 3;
             }
@@ -1527,16 +1528,16 @@ fn url_decode(text: &str) -> Result<String, Error> {
             }
         }
     }
-    String::from_utf8(out).map_err(|_| err("url_decode(): byte hasil decode bukan UTF-8 valid"))
+    String::from_utf8(out).map_err(|_| err("url_decode(): decoded bytes are not valid UTF-8"))
 }
 
 // ---------------------------------------------------------------------------
 // Assertion
 // ---------------------------------------------------------------------------
 
-/// Pendekkan bentuk display nilai untuk pesan assertion.
+/// Shorten a value's display form for assertion messages.
 fn brief(value: &Value) -> String {
-    // Render terbatas: pesan assertion tidak merender nilai raksasa.
+    // Bounded render: assertion messages do not render huge values.
     let text = value.display_capped(800);
     if text.chars().count() > 200 {
         let head: String = text.chars().take(200).collect();
@@ -1553,14 +1554,15 @@ fn assertion_message(args: &[Value], position: usize, default: String) -> Result
     }
 }
 
-/// `assert(kondisi)` / `assert(kondisi, pesan)` — mengembalikan `true`
-/// bila kondisi benar menurut kebenaran bahasa, selain itu error.
+/// `assert(condition)` / `assert(condition, message)` — returns
+/// `true` when the condition is true by language truthiness, otherwise
+/// errors.
 fn builtin_assert(args: &[Value]) -> Result<Value, Error> {
     let Some(condition) = args.first() else {
-        return Err(arity_err("assert", "1 atau 2", 0));
+        return Err(arity_err("assert", "1 or 2", 0));
     };
     if args.len() > 2 {
-        return Err(arity_err("assert", "1 atau 2", args.len()));
+        return Err(arity_err("assert", "1 or 2", args.len()));
     }
     if condition.is_truthy() {
         Ok(Value::Bool(true))
@@ -1568,15 +1570,15 @@ fn builtin_assert(args: &[Value]) -> Result<Value, Error> {
         Err(err(assertion_message(
             args,
             1,
-            format!("assert gagal: {} tidak benar", brief(condition)),
+            format!("assertion failed: {} is not true", brief(condition)),
         )?))
     }
 }
 
-/// `assert_eq(aktual, diharapkan[, pesan])` dan kebalikannya `assert_ne`.
+/// `assert_eq(actual, expected[, message])` and its inverse `assert_ne`.
 fn builtin_assert_eq(name: &str, args: &[Value], expect_equal: bool) -> Result<Value, Error> {
     if !(2..=3).contains(&args.len()) {
-        return Err(arity_err(name, "2 atau 3", args.len()));
+        return Err(arity_err(name, "2 or 3", args.len()));
     }
     let (actual, expected) = (&args[0], &args[1]);
     if values_equal(actual, expected) == expect_equal {
@@ -1584,13 +1586,13 @@ fn builtin_assert_eq(name: &str, args: &[Value], expect_equal: bool) -> Result<V
     } else {
         let default = if expect_equal {
             format!(
-                "assert gagal: diharapkan {}, didapat {}",
+                "assertion failed: expected {}, got {}",
                 brief(expected),
                 brief(actual)
             )
         } else {
             format!(
-                "assert gagal: diharapkan nilai yang berbeda dari {}",
+                "assertion failed: expected a value different from {}",
                 brief(expected)
             )
         };
@@ -1598,17 +1600,17 @@ fn builtin_assert_eq(name: &str, args: &[Value], expect_equal: bool) -> Result<V
     }
 }
 
-/// `assert_contains(wadah, dicari[, pesan])` — aturan kandungan sama
-/// dengan `contains`.
+/// `assert_contains(container, needle[, message])` — the containment
+/// rules are the same as `contains`.
 fn builtin_assert_contains(args: &[Value]) -> Result<Value, Error> {
     if !(2..=3).contains(&args.len()) {
-        return Err(arity_err("assert_contains", "2 atau 3", args.len()));
+        return Err(arity_err("assert_contains", "2 or 3", args.len()));
     }
     if contains(&args[0], &args[1])? {
         Ok(Value::Bool(true))
     } else {
         let default = format!(
-            "assert gagal: {} tidak mengandung {}",
+            "assertion failed: {} does not contain {}",
             brief(&args[0]),
             brief(&args[1])
         );
@@ -1617,7 +1619,7 @@ fn builtin_assert_contains(args: &[Value]) -> Result<Value, Error> {
 }
 
 // ---------------------------------------------------------------------------
-// Tes
+// Tests
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
@@ -1626,15 +1628,15 @@ mod tests {
 
     fn call(name: &str, args: &[Value]) -> Value {
         call_builtin(name, args)
-            .unwrap_or_else(|| panic!("{name} seharusnya builtin"))
-            .unwrap_or_else(|e| panic!("{name} seharusnya berhasil: {}", e.message()))
+            .unwrap_or_else(|| panic!("{name} should be a builtin"))
+            .unwrap_or_else(|e| panic!("{name} should succeed: {}", e.message()))
     }
 
     fn call_err(name: &str, args: &[Value]) -> String {
         match call_builtin(name, args) {
             Some(Err(e)) => e.message().to_string(),
-            Some(Ok(v)) => panic!("{name} seharusnya gagal, didapat {}", v.display()),
-            None => panic!("{name} seharusnya builtin"),
+            Some(Ok(v)) => panic!("{name} should fail, got {}", v.display()),
+            None => panic!("{name} should be a builtin"),
         }
     }
 
@@ -1660,9 +1662,9 @@ mod tests {
     }
 
     #[test]
-    fn nama_tak_dikenal_none_dan_nama_terurut() {
-        assert!(call_builtin("builtin_ngawur", &[]).is_none());
-        assert!(!is_builtin("builtin_ngawur"));
+    fn unknown_name_is_none_and_names_are_sorted() {
+        assert!(call_builtin("bogus_builtin", &[]).is_none());
+        assert!(!is_builtin("bogus_builtin"));
         let mut sorted = BUILTIN_NAMES.to_vec();
         sorted.sort_unstable();
         assert_eq!(sorted, BUILTIN_NAMES);
@@ -1676,21 +1678,21 @@ mod tests {
         assert_eq!(call("len", &[s("héllo")]), n(5.0));
         assert_eq!(call("len", &[list(vec![n(1.0), n(2.0)])]), n(2.0));
         assert_eq!(call("len", &[map(&[("a", n(1.0))])]), n(1.0));
-        assert!(call_err("len", &[n(3.0)]).contains("harus string, list, atau map"));
+        assert!(call_err("len", &[n(3.0)]).contains("must be string, list, or map"));
 
         assert_eq!(call("str", &[n(3.0)]), s("3"));
         assert_eq!(call("str", &[n(2.5)]), s("2.5"));
         assert_eq!(call("str", &[Value::Null]), s("null"));
         assert_eq!(call("str", &[Value::Bool(true)]), s("true"));
-        // Display inti: list mirip JSON dengan spasi sesudah koma.
+        // Core display: JSON-like list with a space after the comma.
         assert_eq!(call("str", &[list(vec![n(1.0), s("a")])]), s("[1, \"a\"]"));
 
         assert_eq!(call("num", &[s(" 42.5 ")]), n(42.5));
         assert_eq!(call("num", &[Value::Bool(true)]), n(1.0));
-        assert!(call_err("num", &[s("abc")]).contains("tidak bisa di-parse"));
-        assert!(call_err("num", &[Value::Null]).contains("harus angka"));
+        assert!(call_err("num", &[s("abc")]).contains("cannot be parsed"));
+        assert!(call_err("num", &[Value::Null]).contains("must be number"));
 
-        // Kebenaran mengikuti bahasa inti: list kosong dan "false" benar.
+        // Truthiness follows the core language: empty list and "false" are true.
         assert_eq!(call("bool", &[s("false")]), Value::Bool(true));
         assert_eq!(call("bool", &[s("")]), Value::Bool(false));
         assert_eq!(call("bool", &[n(0.0)]), Value::Bool(false));
@@ -1703,8 +1705,8 @@ mod tests {
     }
 
     #[test]
-    fn limits_pemanggil_diteruskan_ke_stdlib() {
-        // Batas kecil pemanggil menang atas konstanta default.
+    fn caller_limits_are_forwarded_to_stdlib() {
+        // Small caller limits win over the default constants.
         let limits = Limits {
             max_string_len: 4,
             max_collection_len: 2,
@@ -1723,21 +1725,21 @@ mod tests {
             ("regex_find_all", vec![s("aaa"), s("a")]),
         ] {
             let result = call_builtin_with_limits(name, &args, &limits)
-                .unwrap_or_else(|| panic!("{name} seharusnya builtin"));
-            assert!(result.is_err(), "{name} harus kena batas pemanggil");
+                .unwrap_or_else(|| panic!("{name} should be a builtin"));
+            assert!(result.is_err(), "{name} must hit the caller limit");
         }
-        // Angka non-finite tidak pernah menjadi nilai.
-        assert!(call_err("num", &[s("inf")]).contains("berhingga"));
-        assert!(call_err("num", &[s("NaN")]).contains("berhingga"));
-        assert!(call_err("json_parse", &[s("1e999")]).contains("berhingga"));
+        // Non-finite numbers never become values.
+        assert!(call_err("num", &[s("inf")]).contains("finite"));
+        assert!(call_err("num", &[s("NaN")]).contains("finite"));
+        assert!(call_err("json_parse", &[s("1e999")]).contains("finite"));
     }
 
     #[test]
-    fn print_log_test_set_var_bukan_builtin() {
-        // Efek keluar (log/test/set_var) harus sampai ke Host, jadi
-        // nama-nama ini tidak boleh ditangani builtin di sini.
+    fn print_log_test_set_var_are_not_builtins() {
+        // Outward effects (log/test/set_var) must reach the Host, so
+        // these names must not be handled as builtins here.
         for name in ["print", "log", "test", "set_var", "get_var"] {
-            assert!(!is_builtin(name), "{name} tidak boleh builtin");
+            assert!(!is_builtin(name), "{name} must not be a builtin");
             assert!(call_builtin(name, &[]).is_none());
         }
     }
@@ -1768,11 +1770,11 @@ mod tests {
         );
         assert_eq!(call("join", &[list(vec![s("a"), s("b")])]), s("ab"));
         assert_eq!(call("replace", &[s("aaa"), s("a"), s("bb")]), s("bbbbbb"));
-        assert!(call_err("replace", &[s("aaa"), s(""), s("b")]).contains("tidak boleh kosong"));
+        assert!(call_err("replace", &[s("aaa"), s(""), s("b")]).contains("must not be empty"));
     }
 
     #[test]
-    fn slice_string_dan_list() {
+    fn slice_string_and_list() {
         assert_eq!(call("slice", &[s("héllo"), n(1.0), n(3.0)]), s("él"));
         assert_eq!(call("slice", &[s("hello"), n(-2.0)]), s("lo"));
         assert_eq!(call("substring", &[s("hello"), n(3.0), n(1.0)]), s(""));
@@ -1784,7 +1786,7 @@ mod tests {
     }
 
     #[test]
-    fn builtin_koleksi() {
+    fn builtin_collections() {
         let m = map(&[("b", n(2.0)), ("a", n(1.0))]);
         assert_eq!(
             call("keys", std::slice::from_ref(&m)),
@@ -1802,7 +1804,7 @@ mod tests {
             call("contains", &[map(&[("a", n(1.0))]), s("a")]),
             Value::Bool(true)
         );
-        // push tidak mengubah argumennya.
+        // push does not mutate its argument.
         let original = list(vec![n(1.0)]);
         assert_eq!(
             call("push", &[original.clone(), n(2.0), n(3.0)]),
@@ -1810,11 +1812,11 @@ mod tests {
         );
         assert_eq!(original, list(vec![n(1.0)]));
         assert_eq!(call("pop", &[list(vec![n(1.0), n(2.0)])]), n(2.0));
-        assert!(call_err("pop", &[list(vec![])]).contains("list kosong"));
+        assert!(call_err("pop", &[list(vec![])]).contains("empty list"));
     }
 
     #[test]
-    fn range_dan_builtin_angka() {
+    fn range_and_number_builtins() {
         assert_eq!(call("range", &[n(3.0)]), list(vec![n(0.0), n(1.0), n(2.0)]));
         assert_eq!(
             call("range", &[n(1.0), n(7.0), n(2.0)]),
@@ -1825,8 +1827,8 @@ mod tests {
             list(vec![n(3.0), n(2.0), n(1.0)])
         );
         assert_eq!(call("range", &[n(0.0)]), list(vec![]));
-        assert!(call_err("range", &[n(0.0), n(3.0), n(0.0)]).contains("langkah"));
-        assert!(call_err("range", &[n(1e9)]).contains("melebihi batas"));
+        assert!(call_err("range", &[n(0.0), n(3.0), n(0.0)]).contains("step"));
+        assert!(call_err("range", &[n(1e9)]).contains("exceeding the"));
 
         assert_eq!(call("abs", &[n(-2.5)]), n(2.5));
         assert_eq!(call("floor", &[n(2.9)]), n(2.0));
@@ -1835,7 +1837,7 @@ mod tests {
         assert_eq!(call("round", &[n(-2.5)]), n(-3.0));
         assert_eq!(call("min", &[n(3.0), n(1.0), n(2.0)]), n(1.0));
         assert_eq!(call("max", &[list(vec![n(3.0), n(9.0)])]), n(9.0));
-        assert!(call_err("min", &[list(vec![])]).contains("tidak ada angka"));
+        assert!(call_err("min", &[list(vec![])]).contains("no numbers"));
         assert!(call_err("max", &[n(f64::NAN)]).contains("non-finite"));
     }
 
@@ -1853,12 +1855,12 @@ mod tests {
             call("json_stringify", &[map(&[("b", n(2.0)), ("a", s("x"))])]),
             s(r#"{"a":"x","b":2}"#)
         );
-        assert!(call_err("json_parse", &[s("{oops")]).contains("JSON tidak valid"));
-        assert!(call_err("json_parse", &[s("[1,]")]).contains("JSON tidak valid"));
-        assert!(call_err("json_parse", &[s("01")]).contains("sisa teks"));
+        assert!(call_err("json_parse", &[s("{oops")]).contains("invalid JSON"));
+        assert!(call_err("json_parse", &[s("[1,]")]).contains("invalid JSON"));
+        assert!(call_err("json_parse", &[s("01")]).contains("trailing text"));
         assert!(call_err("json_parse", &[s(r#""\ud800""#)]).contains("surrogate"));
-        assert!(call_err("json_stringify", &[n(f64::INFINITY)]).contains("tidak bisa dinyatakan"));
-        // Escape dan pasangan surrogate.
+        assert!(call_err("json_stringify", &[n(f64::INFINITY)]).contains("cannot be represented"));
+        // Escapes and surrogate pairs.
         assert_eq!(call("json_parse", &[s(r#""a\nbé""#)]), s("a\nbé"));
         assert_eq!(call("json_parse", &[s(r#""\ud83d\ude00""#)]), s("😀"));
         assert_eq!(call("json_parse", &[s("-1.5e2")]), n(-150.0));
@@ -1879,7 +1881,7 @@ mod tests {
         assert_eq!(call("json_get", &[parsed.clone(), s("a.b[0]")]), n(10.0));
         assert_eq!(call("json_get", &[parsed.clone(), s("user.id")]), n(42.0));
         assert_eq!(
-            call("json_get", &[parsed.clone(), s("$.hilang.dalam")]),
+            call("json_get", &[parsed.clone(), s("$.missing.inner")]),
             Value::Null
         );
         assert_eq!(
@@ -1887,25 +1889,25 @@ mod tests {
             Value::Null
         );
         assert_eq!(call("json_get", &[parsed.clone(), s("$")]), parsed);
-        // String JSON di-parse dalam perjalanan.
+        // A JSON string is parsed on the way in.
         assert_eq!(call("json_get", &[s(r#"{"a":1}"#), s("$.a")]), n(1.0));
         assert_eq!(
             call("json_get", &[map(&[("a b", n(7.0))]), s("$[\"a b\"]")]),
             n(7.0)
         );
-        assert!(call_err("json_get", &[map(&[]), s("$.a[")]).contains("tidak valid"));
-        assert!(call_err("json_get", &[map(&[]), s("$..a")]).contains("tidak valid"));
+        assert!(call_err("json_get", &[map(&[]), s("$.a[")]).contains("invalid path"));
+        assert!(call_err("json_get", &[map(&[]), s("$..a")]).contains("invalid path"));
     }
 
     #[test]
-    fn builtin_waktu() {
+    fn builtin_time() {
         let Value::Number(ms) = call("now_ms", &[]) else {
-            panic!("now_ms harus mengembalikan angka")
+            panic!("now_ms must return a number")
         };
-        assert!(ms > 1_700_000_000_000.0, "now_ms tampak salah: {ms}");
+        assert!(ms > 1_700_000_000_000.0, "now_ms looks wrong: {ms}");
 
         assert_eq!(call("date_format", &[n(0.0)]), s("1970-01-01 00:00:00"));
-        // 2024-02-29T12:34:56Z (hari kabisat).
+        // 2024-02-29T12:34:56Z (leap day).
         assert_eq!(
             call("date_format", &[n(1_709_210_096_000.0)]),
             s("2024-02-29 12:34:56")
@@ -1917,9 +1919,9 @@ mod tests {
             ),
             s("29/02/2024 12:34")
         );
-        // Satu detik sebelum epoch.
+        // One second before the epoch.
         assert_eq!(call("date_format", &[n(-1000.0)]), s("1969-12-31 23:59:59"));
-        assert!(call_err("date_format", &[n(1e18)]).contains("di luar rentang"));
+        assert!(call_err("date_format", &[n(1e18)]).contains("outside the supported range"));
     }
 
     #[test]
@@ -1932,7 +1934,7 @@ mod tests {
             call("regex_match", &[s("abc"), s(r"\d")]),
             Value::Bool(false)
         );
-        // Pengganti literal: "$1" tetap "$1".
+        // Literal replacement: "$1" stays "$1".
         assert_eq!(
             call("regex_replace", &[s("a1b2"), s(r"\d"), s("$1")]),
             s("a$1b$1")
@@ -1941,16 +1943,16 @@ mod tests {
             call("regex_find_all", &[s("a1 b22 c333"), s(r"\d+")]),
             list(vec![s("1"), s("22"), s("333")])
         );
-        assert!(call_err("regex_match", &[s("x"), s("(")]).contains("tidak valid"));
+        assert!(call_err("regex_match", &[s("x"), s("(")]).contains("invalid"));
     }
 
     #[test]
-    fn builtin_encoding_dan_kripto() {
+    fn builtin_encoding_and_crypto() {
         assert_eq!(
             call("sha256_hex", &[s("abc")]),
             s("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         );
-        // RFC 4231 kasus uji 2.
+        // RFC 4231 test case 2.
         assert_eq!(
             call(
                 "hmac_sha256_hex",
@@ -1958,7 +1960,7 @@ mod tests {
             ),
             s("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
         );
-        // Kunci lebih panjang dari blok 64 byte di-hash dulu.
+        // A key longer than the 64-byte block is hashed first.
         assert_eq!(
             call("hmac_sha256_hex", &[s(&"k".repeat(100)), s("msg")]),
             s("bd56a1782c2830e8abc6ed866a57a1230661e650b84c62f7ee3accc5fa5af491")
@@ -1969,9 +1971,9 @@ mod tests {
         assert_eq!(call("base64_encode", &[s("f")]), s("Zg=="));
         assert_eq!(call("base64_encode", &[s("fo")]), s("Zm8="));
         assert_eq!(call("base64_decode", &[s("aMOpbGxv")]), s("héllo"));
-        assert_eq!(call("base64_decode", &[s("Zg")]), s("f")); // tanpa padding
-        assert!(call_err("base64_decode", &[s("!!!")]).contains("tidak valid"));
-        assert!(call_err("base64_decode", &[s("Z")]).contains("tidak valid"));
+        assert_eq!(call("base64_decode", &[s("Zg")]), s("f")); // without padding
+        assert!(call_err("base64_decode", &[s("!!!")]).contains("invalid"));
+        assert!(call_err("base64_decode", &[s("Z")]).contains("invalid"));
 
         assert_eq!(
             call("url_encode", &[s("a b&c/dé")]),
@@ -1982,17 +1984,17 @@ mod tests {
             s("a b&c/dé")
         );
         assert_eq!(call("url_decode", &[s("a+b")]), s("a b"));
-        assert!(call_err("url_decode", &[s("%zz")]).contains("tidak valid"));
-        assert!(call_err("url_decode", &[s("%4")]).contains("tidak lengkap"));
+        assert!(call_err("url_decode", &[s("%zz")]).contains("invalid"));
+        assert!(call_err("url_decode", &[s("%4")]).contains("incomplete"));
 
         let Value::String(uuid) = call("uuid", &[]) else {
-            panic!("uuid harus mengembalikan string")
+            panic!("uuid must return a string")
         };
         assert_eq!(uuid.len(), 36);
         assert_eq!(uuid.matches('-').count(), 4);
         assert_ne!(uuid, call("uuid", &[]).display());
         let Value::String(random_id) = call("random_id", &[]) else {
-            panic!("random_id harus mengembalikan string")
+            panic!("random_id must return a string")
         };
         assert_eq!(random_id.len(), 32);
         assert!(random_id.chars().all(|c| c.is_ascii_hexdigit()));
@@ -2001,44 +2003,42 @@ mod tests {
     #[test]
     fn builtin_assertion() {
         assert_eq!(call("assert", &[Value::Bool(true)]), Value::Bool(true));
-        assert!(call_err("assert", &[n(0.0)]).contains("assert gagal"));
+        assert!(call_err("assert", &[n(0.0)]).contains("assertion failed"));
         assert_eq!(
-            call_err("assert", &[Value::Bool(false), s("khusus")]),
-            "khusus"
+            call_err("assert", &[Value::Bool(false), s("custom")]),
+            "custom"
         );
         assert_eq!(
             call("assert_eq", &[list(vec![n(1.0)]), list(vec![n(1.0)])]),
             Value::Bool(true)
         );
-        assert!(call_err("assert_eq", &[n(1.0), n(2.0)]).contains("diharapkan 2, didapat 1"));
+        assert!(call_err("assert_eq", &[n(1.0), n(2.0)]).contains("expected 2, got 1"));
         assert_eq!(call("assert_ne", &[n(1.0), n(2.0)]), Value::Bool(true));
-        assert!(call_err("assert_ne", &[s("a"), s("a")]).contains("berbeda dari"));
+        assert!(call_err("assert_ne", &[s("a"), s("a")]).contains("different from"));
         assert_eq!(
             call("assert_contains", &[s("hello"), s("ell")]),
             Value::Bool(true)
         );
-        assert!(call_err("assert_contains", &[s("hello"), s("z")]).contains("tidak mengandung"));
+        assert!(call_err("assert_contains", &[s("hello"), s("z")]).contains("does not contain"));
     }
 
     #[test]
-    fn batas_argumen_dan_ukuran() {
-        assert!(call_err("len", &[]).contains("butuh 1 argumen, diberikan 0"));
-        assert!(call_err("upper", &[s("a"), s("b")]).contains("butuh 1"));
-        assert!(call_err("now_ms", &[n(1.0)]).contains("butuh 0"));
-        assert!(call_err("push", &[list(vec![])]).contains("minimal 2"));
+    fn argument_and_size_limits() {
+        assert!(call_err("len", &[]).contains("needs 1 arguments, 0 given"));
+        assert!(call_err("upper", &[s("a"), s("b")]).contains("needs 1"));
+        assert!(call_err("now_ms", &[n(1.0)]).contains("needs 0"));
+        assert!(call_err("push", &[list(vec![])]).contains("at least 2"));
 
-        // replace() menolak membangun string melewati batas.
+        // replace() refuses to build a string past the limit.
         let big = "a".repeat(10_000);
         let replacement = "b".repeat(10_000);
-        assert!(
-            call_err("replace", &[s(&big), s("a"), s(&replacement)]).contains("melebihi batas")
-        );
-        // join() juga.
+        assert!(call_err("replace", &[s(&big), s("a"), s(&replacement)]).contains("exceeding the"));
+        // join() too.
         let items = list(vec![s(&"x".repeat(600_000)), s(&"y".repeat(600_000))]);
-        assert!(call_err("join", &[items]).contains("melebihi batas"));
-        // Error batas berkategori Limit.
+        assert!(call_err("join", &[items]).contains("exceeding the"));
+        // Limit errors have the Limit category.
         let Some(Err(e)) = call_builtin("range", &[n(1e9)]) else {
-            panic!("range raksasa harus error")
+            panic!("huge range must error")
         };
         assert_eq!(e.kind(), ErrorKind::Limit);
     }

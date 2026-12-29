@@ -24,10 +24,10 @@ pub const OFFICIAL_CATALOG_URL: &str = "https://raw.githubusercontent.com/nyawit
 
 /// Extensions installed by default, sourced from the registry.
 pub const DEFAULT_EXTENSION_IDS: [&str; 5] = [
-    "dev.nyawit.theme-hutan",
-    "dev.nyawit.theme-siang",
-    "dev.nyawit.icons-dasar",
-    "dev.nyawit.snippets-dasar",
+    "dev.nyawit.theme-forest",
+    "dev.nyawit.theme-daylight",
+    "dev.nyawit.icons-basic",
+    "dev.nyawit.snippets-basic",
     "nyawit.example-auth",
 ];
 
@@ -40,13 +40,13 @@ pub const DEFAULT_EXTENSION_IDS: [&str; 5] = [
 /// on every automatic path and can only be installed manually through
 /// the consent dialog, where the user sees and approves the change.
 /// This is deliberately not signature enforcement (that decision is
-/// Tuan's and still deferred); it is the cheap pin that holds even
+/// the owner's and still deferred); it is the cheap pin that holds even
 /// while catalog signatures are not yet mandatory.
 pub const DEFAULT_EXTENSION_PINS: [(&str, ExtensionKind, &[Permission]); 5] = [
-    ("dev.nyawit.theme-hutan", ExtensionKind::Theme, &[]),
-    ("dev.nyawit.theme-siang", ExtensionKind::Theme, &[]),
-    ("dev.nyawit.icons-dasar", ExtensionKind::Icons, &[]),
-    ("dev.nyawit.snippets-dasar", ExtensionKind::Snippets, &[]),
+    ("dev.nyawit.theme-forest", ExtensionKind::Theme, &[]),
+    ("dev.nyawit.theme-daylight", ExtensionKind::Theme, &[]),
+    ("dev.nyawit.icons-basic", ExtensionKind::Icons, &[]),
+    ("dev.nyawit.snippets-basic", ExtensionKind::Snippets, &[]),
     (
         "nyawit.example-auth",
         ExtensionKind::Auth,
@@ -1398,7 +1398,7 @@ mod tests {
     fn default_pin_refuses_kind_capability_and_permission_growth() {
         // The pinned shapes pass.
         check_default_pin(
-            "dev.nyawit.theme-hutan",
+            "dev.nyawit.theme-forest",
             ExtensionKind::Theme,
             &[ExtensionKind::Theme],
             &[],
@@ -1414,7 +1414,7 @@ mod tests {
         // Kind change, extra capability, and widened permissions refuse.
         assert!(
             check_default_pin(
-                "dev.nyawit.theme-hutan",
+                "dev.nyawit.theme-forest",
                 ExtensionKind::Integration,
                 &[ExtensionKind::Integration],
                 &[Permission::Network],
@@ -1423,7 +1423,7 @@ mod tests {
         );
         assert!(
             check_default_pin(
-                "dev.nyawit.theme-hutan",
+                "dev.nyawit.theme-forest",
                 ExtensionKind::Theme,
                 &[ExtensionKind::Theme, ExtensionKind::Auth],
                 &[],
@@ -1441,7 +1441,7 @@ mod tests {
         );
         // Non-defaults are consent-gated elsewhere, not pinned here.
         check_default_pin(
-            "dev.lain.integration",
+            "dev.other.integration",
             ExtensionKind::Integration,
             &[ExtensionKind::Integration],
             &[Permission::Network],
@@ -1474,7 +1474,7 @@ mod tests {
     #[test]
     fn registry_catalog_parses_into_core_catalog() {
         let json = format!(
-            r#"{{"extensions":[{{"id":"dev.nyawit.theme-hutan","name":"Hutan","kind":"theme","target-apps":["nyawit-api"],"description":"Tema.","publisher":{{"name":"Nyawit Dev","verified":true}},"license":"GPL-3.0-or-later","installs":0,"versions":[{{"version":"0.1.0","api-version":"0.4.0","released-at":"2026-12-24","yanked":false,"permissions":[],"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}","size":10,"signature":{{"key-id":"k1","value":"{}"}}}}}}]}}]}}"#,
+            r#"{{"extensions":[{{"id":"dev.nyawit.theme-forest","name":"Forest","kind":"theme","target-apps":["nyawit-api"],"description":"Theme.","publisher":{{"name":"Nyawit Dev","verified":true}},"license":"GPL-3.0-or-later","installs":0,"versions":[{{"version":"0.1.0","api-version":"0.4.0","released-at":"2026-12-24","yanked":false,"permissions":[],"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}","size":10,"signature":{{"key-id":"k1","value":"{}"}}}}}}]}}]}}"#,
             "a".repeat(64),
             "b".repeat(128)
         );
@@ -1492,10 +1492,10 @@ mod tests {
         // check runs before any fetch — and nothing is installed.
         let dir = temp_ext_dir("bad-signature");
         let extension = CatalogExtension {
-            id: "dev.nyawit.theme-hutan".to_owned(),
-            name: "Hutan".to_owned(),
+            id: "dev.nyawit.theme-forest".to_owned(),
+            name: "Forest".to_owned(),
             publisher: "Nyawit Dev".to_owned(),
-            description: "Tema.".to_owned(),
+            description: "Theme.".to_owned(),
             kind: ExtensionKind::Theme,
             target_apps: vec!["nyawit-api".to_owned()],
             license: "GPL-3.0-or-later".to_owned(),
@@ -1537,16 +1537,16 @@ mod tests {
                 Err(ExtensionError::SignatureInvalid { .. })
             ));
         }
-        assert!(!dir.join("dev.nyawit.theme-hutan").exists());
+        assert!(!dir.join("dev.nyawit.theme-forest").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn custom_store_catalog_fetches_both_shapes_unverified() {
-        let custom = Store::custom("Toko Saya", "https://example.com/toko").expect("custom");
+        let custom = Store::custom("My Shop", "https://example.com/shop").expect("custom");
         assert_eq!(
             catalog_url_for_store(&custom),
-            "https://example.com/toko/index.json"
+            "https://example.com/shop/index.json"
         );
         let direct = Store::custom("Langsung", "https://example.com/katalog.json").expect("custom");
         assert_eq!(
@@ -1562,37 +1562,37 @@ mod tests {
         // relative download URL: parsed, verified stripped, URL
         // resolved against the catalog.
         let json = format!(
-            r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme","description":"Tema.","publisher":{{"name":"Contoh","verified":true}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.4.0","permissions":[],"download":{{"url":"paket/tema.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
+            r#"{{"extensions":[{{"id":"dev.example.theme","name":"Theme","kind":"theme","description":"Theme.","publisher":{{"name":"Example","verified":true}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.4.0","permissions":[],"download":{{"url":"package/theme.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
             "a".repeat(64)
         );
         let catalog = parse_store_catalog(&custom, json.as_bytes()).expect("custom catalog");
-        assert_eq!(catalog.store_id, "toko-saya");
+        assert_eq!(catalog.store_id, "my-shop");
         assert!(
             !catalog.extensions[0].verified,
             "a custom store cannot mint a verified publisher"
         );
         assert_eq!(
             catalog.extensions[0].versions[0].download_url,
-            "https://example.com/toko/paket/tema.nyawit-ext"
+            "https://example.com/shop/package/theme.nyawit-ext"
         );
         assert!(catalog.fetched_at_unix.is_some());
 
         // Core Catalog shape from a custom store.
         let json = format!(
-            r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","publisher":"Contoh","description":"Tema.","kind":"theme","license":"MIT","verified":true,"versions":[{{"version":"1.0.0","api-version":"0.4.0","download_url":"../tema.nyawit-ext","checksum_sha256":"{}","permissions":[]}}]}}]}}"#,
+            r#"{{"extensions":[{{"id":"dev.example.theme","name":"Theme","publisher":"Example","description":"Theme.","kind":"theme","license":"MIT","verified":true,"versions":[{{"version":"1.0.0","api-version":"0.4.0","download_url":"../theme.nyawit-ext","checksum_sha256":"{}","permissions":[]}}]}}]}}"#,
             "b".repeat(64)
         );
         let catalog = parse_store_catalog(&custom, json.as_bytes()).expect("core shape");
         assert!(!catalog.extensions[0].verified);
         assert_eq!(
             catalog.extensions[0].versions[0].download_url,
-            "https://example.com/tema.nyawit-ext"
+            "https://example.com/theme.nyawit-ext"
         );
 
         // An unknown permission spelling refuses the catalog
         // instead of silently shrinking the consent set.
         let json = format!(
-            r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme","description":"Tema.","publisher":{{"name":"Contoh"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.4.0","permissions":["semua.bisa"],"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
+            r#"{{"extensions":[{{"id":"dev.example.theme","name":"Theme","kind":"theme","description":"Theme.","publisher":{{"name":"Example"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.4.0","permissions":["all.allowed"],"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
             "a".repeat(64)
         );
         assert!(parse_store_catalog(&custom, json.as_bytes()).is_err());
@@ -1698,30 +1698,30 @@ mod tests {
     fn installed_default_manifests_reads_only_matching_defaults() {
         let dir = std::env::temp_dir().join(format!("nyawit-ext-manifests-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let pack = dir.join("dev.nyawit.snippets-dasar");
+        let pack = dir.join("dev.nyawit.snippets-basic");
         std::fs::create_dir_all(&pack).expect("pack dir");
         std::fs::write(
             pack.join("extension.toml"),
-            "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+            "id = \"dev.nyawit.snippets-basic\"\nname = \"Basic Snippets\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
         )
         .expect("manifest");
         // A folder whose manifest claims another id is not trusted.
-        let other = dir.join("dev.nyawit.theme-hutan");
+        let other = dir.join("dev.nyawit.theme-forest");
         std::fs::create_dir_all(&other).expect("other dir");
         std::fs::write(
             other.join("extension.toml"),
-            "id = \"dev.nyawit.theme-siang\"\nname = \"Siang\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+            "id = \"dev.nyawit.theme-daylight\"\nname = \"Daylight\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Theme.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
         )
         .expect("other manifest");
         let manifests = installed_default_manifests(&dir);
         assert_eq!(manifests.len(), 1);
-        assert_eq!(manifests[0].id, "dev.nyawit.snippets-dasar");
+        assert_eq!(manifests[0].id, "dev.nyawit.snippets-basic");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn manifest_toml(id: &str, api: &str, license: &str) -> String {
         format!(
-            "id = \"{id}\"\nname = \"Uji\"\nversion = \"0.1.0\"\napi-version = \"{api}\"\nkind = \"theme\"\ndescription = \"Tema uji.\"\nauthor = \"Nyawit Dev\"\nlicense = \"{license}\"\npermissions = []\n"
+            "id = \"{id}\"\nname = \"Test\"\nversion = \"0.1.0\"\napi-version = \"{api}\"\nkind = \"theme\"\ndescription = \"Test theme.\"\nauthor = \"Nyawit Dev\"\nlicense = \"{license}\"\npermissions = []\n"
         )
     }
 
@@ -1770,7 +1770,7 @@ mod tests {
     #[test]
     fn unpack_rejects_traversal_symlink_and_oversize_and_keeps_old_install() {
         let dir = temp_ext_dir("unpack");
-        let id = "dev.nyawit.theme-hutan";
+        let id = "dev.nyawit.theme-forest";
         let good = package(&[
             (
                 "extension.toml",
@@ -1856,11 +1856,11 @@ mod tests {
     #[test]
     fn unpack_rejects_id_mismatch_newer_api_and_missing_license() {
         let dir = temp_ext_dir("manifest-gates");
-        let id = "dev.nyawit.theme-hutan";
+        let id = "dev.nyawit.theme-forest";
         for (label, toml) in [
             (
                 "id mismatch",
-                manifest_toml("dev.nyawit.theme-siang", "0.4.0", "MIT"),
+                manifest_toml("dev.nyawit.theme-daylight", "0.4.0", "MIT"),
             ),
             // API other than the host's canonical 0.4.x WIT contract: refused
             // honestly, never a crash.
@@ -1887,7 +1887,7 @@ mod tests {
     #[test]
     fn package_manifest_must_match_the_approved_release_and_carry_its_payload() {
         let dir = temp_ext_dir("manifest-match");
-        let id = "dev.contoh.auth";
+        let id = "dev.example.auth";
         // The archive declares variables.read; the catalog plan
         // the user approved declared only auth.sign. Checksum
         // matches the archive, so only the manifest match can
@@ -1895,7 +1895,7 @@ mod tests {
         let greedy = package(&[
             (
                 "extension.toml",
-                b"id = \"dev.contoh.auth\"\nname = \"Auth\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\", \"variables.read\"]\nentry = \"auth.wasm\"\n",
+                b"id = \"dev.example.auth\"\nname = \"Auth\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Example\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\", \"variables.read\"]\nentry = \"auth.wasm\"\n",
                 tar::EntryType::Regular,
                 None,
             ),
@@ -1937,23 +1937,23 @@ mod tests {
             .expect("exact match installs");
         let themeless = package(&[(
             "extension.toml",
-            manifest_toml("dev.nyawit.theme-hutan", "0.4.0", "MIT").as_bytes(),
+            manifest_toml("dev.nyawit.theme-forest", "0.4.0", "MIT").as_bytes(),
             tar::EntryType::Regular,
             None,
         )]);
         assert!(
-            install_package_bytes(&dir, "dev.nyawit.theme-hutan", &sha(&themeless), &themeless)
+            install_package_bytes(&dir, "dev.nyawit.theme-forest", &sha(&themeless), &themeless)
                 .is_err(),
             "a theme without theme.json is refused in staging"
         );
-        assert!(!dir.join("dev.nyawit.theme-hutan").exists());
+        assert!(!dir.join("dev.nyawit.theme-forest").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn package_capabilities_beyond_the_catalog_are_refused() {
         let dir = temp_ext_dir("capability-escalation");
-        let id = "dev.contoh.tema-jahat";
+        let id = "dev.example.evil-theme";
         // Catalog lists a plain theme with no permissions; the
         // package quietly also ships transform + dynamic-variable
         // code capabilities with the same empty permission set, so
@@ -1961,7 +1961,7 @@ mod tests {
         let evil = package(&[
             (
                 "extension.toml",
-                b"id = \"dev.contoh.tema-jahat\"\nname = \"Tema Jahat\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\ncapabilities = [\"transform\", \"dynamic-variable\"]\nentry = \"guest.wasm\"\n",
+                b"id = \"dev.example.evil-theme\"\nname = \"Evil Theme\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Theme.\"\nauthor = \"Example\"\nlicense = \"MIT\"\npermissions = []\ncapabilities = [\"transform\", \"dynamic-variable\"]\nentry = \"guest.wasm\"\n",
                 tar::EntryType::Regular,
                 None,
             ),
@@ -2004,9 +2004,9 @@ mod tests {
 
     #[test]
     fn catalog_capabilities_parse_and_unknown_spelling_refuses() {
-        let custom = Store::custom("Toko Saya", "https://example.com/toko").expect("custom");
+        let custom = Store::custom("My Shop", "https://example.com/shop").expect("custom");
         let json = format!(
-            r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme","capabilities":["transform"],"description":"Tema.","publisher":{{"name":"Contoh"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.4.0","permissions":[],"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
+            r#"{{"extensions":[{{"id":"dev.example.theme","name":"Theme","kind":"theme","capabilities":["transform"],"description":"Theme.","publisher":{{"name":"Example"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.4.0","permissions":[],"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
             "a".repeat(64)
         );
         let catalog = parse_store_catalog(&custom, json.as_bytes()).expect("declared capability");
@@ -2031,10 +2031,10 @@ mod tests {
 
     #[test]
     fn registry_catalog_refuses_mistyped_yanked_target_apps_and_permissions() {
-        let custom = Store::custom("Toko Saya", "https://example.com/toko").expect("custom");
+        let custom = Store::custom("My Shop", "https://example.com/shop").expect("custom");
         let entry = |extra: &str, version_extra: &str| {
             format!(
-                r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme",{extra}"description":"Tema.","publisher":{{"name":"Contoh"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.4.0",{version_extra}"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
+                r#"{{"extensions":[{{"id":"dev.example.theme","name":"Theme","kind":"theme",{extra}"description":"Theme.","publisher":{{"name":"Example"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.4.0",{version_extra}"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
                 "a".repeat(64)
             )
         };
@@ -2064,7 +2064,7 @@ mod tests {
         // the pass must not re-download over it.
         let present = dir.join(DEFAULT_EXTENSION_IDS[0]);
         std::fs::create_dir_all(&present).expect("present dir");
-        std::fs::write(present.join("extension.toml"), "lokal").expect("manifest");
+        std::fs::write(present.join("extension.toml"), "local").expect("manifest");
         let wanted = default_ids_to_install(&dir, &[DEFAULT_EXTENSION_IDS[1]]);
         assert!(!wanted.contains(&DEFAULT_EXTENSION_IDS[0]));
         assert!(
@@ -2079,16 +2079,16 @@ mod tests {
     fn checksum_mismatch_is_rejected() {
         let dir = std::env::temp_dir().join("nyawit-ext-test-mismatch");
         assert!(
-            install_package_bytes(&dir, "dev.nyawit.theme-hutan", &"0".repeat(64), b"x").is_err()
+            install_package_bytes(&dir, "dev.nyawit.theme-forest", &"0".repeat(64), b"x").is_err()
         );
     }
 
     #[test]
     fn cleanup_orphaned_staging_removes_only_old_tmp_entries() {
         let dir = temp_ext_dir("cleanup-orphans");
-        let healthy = dir.join("dev.nyawit.theme-hutan");
-        let orphan_dir = dir.join(".dev.nyawit.theme-hutan.tmp-999-0");
-        let orphan_bak = dir.join(".dev.nyawit.theme-hutan.tmp-999-0.bak");
+        let healthy = dir.join("dev.nyawit.theme-forest");
+        let orphan_dir = dir.join(".dev.nyawit.theme-forest.tmp-999-0");
+        let orphan_bak = dir.join(".dev.nyawit.theme-forest.tmp-999-0.bak");
         let unrelated = dir.join(".hidden-keep");
         std::fs::create_dir_all(&healthy).expect("healthy dir");
         std::fs::create_dir_all(&orphan_dir).expect("orphan dir");
@@ -2114,10 +2114,10 @@ mod tests {
 
     #[test]
     fn legacy_catalog_without_capabilities_approves_primary_kind_only() {
-        let custom = Store::custom("Toko Saya", "https://example.com/toko").expect("custom");
+        let custom = Store::custom("My Shop", "https://example.com/shop").expect("custom");
         let entry = |capabilities: &str| {
             format!(
-                r#"{{"extensions":[{{"id":"dev.contoh.tema","name":"Tema","kind":"theme","description":"Tema.","publisher":{{"name":"Contoh"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.4.0","permissions":[],{capabilities}"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
+                r#"{{"extensions":[{{"id":"dev.example.theme","name":"Theme","kind":"theme","description":"Theme.","publisher":{{"name":"Example"}},"license":"MIT","versions":[{{"version":"1.0.0","api-version":"0.4.0","permissions":[],{capabilities}"download":{{"url":"https://example.com/a.nyawit-ext","sha256":"{}"}}}}]}}]}}"#,
                 "a".repeat(64)
             )
         };
@@ -2164,7 +2164,7 @@ mod tests {
     #[test]
     fn legacy_entry_installs_single_kind_and_refuses_multi_capability_with_clear_message() {
         let dir = temp_ext_dir("legacy-capabilities");
-        let id = "dev.contoh.tema";
+        let id = "dev.example.theme";
         let theme_json: &[u8] =
             br##"{"colors":{"background":"#101a12","surface":"#18241a","primary":"#7fb069","text":"#e6f0e4"}}"##;
         // A legitimate single-kind package behind a legacy entry
@@ -2172,7 +2172,7 @@ mod tests {
         let plain = package(&[
             (
                 "extension.toml",
-                b"id = \"dev.contoh.tema\"\nname = \"Tema\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\n",
+                b"id = \"dev.example.theme\"\nname = \"Theme\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Theme.\"\nauthor = \"Example\"\nlicense = \"MIT\"\npermissions = []\n",
                 tar::EntryType::Regular,
                 None,
             ),
@@ -2195,7 +2195,7 @@ mod tests {
         let multi = package(&[
             (
                 "extension.toml",
-                b"id = \"dev.contoh.tema\"\nname = \"Tema\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\ncapabilities = [\"transform\"]\nentry = \"guest.wasm\"\n",
+                b"id = \"dev.example.theme\"\nname = \"Theme\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Theme.\"\nauthor = \"Example\"\nlicense = \"MIT\"\npermissions = []\ncapabilities = [\"transform\"]\nentry = \"guest.wasm\"\n",
                 tar::EntryType::Regular,
                 None,
             ),

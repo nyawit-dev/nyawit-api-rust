@@ -1,11 +1,11 @@
-//! Pohon sintaks abstrak hasil parser.
+//! The abstract syntax tree produced by the parser.
 //!
-//! Setiap node membawa [`Span`] (baris/kolom 1-based) agar error runtime
-//! bisa menunjuk posisi yang tepat di sumber.
+//! Every node carries a [`Span`] (1-based line/column) so runtime
+//! errors can point at the exact position in the source.
 
 use std::rc::Rc;
 
-/// Posisi 1-based di sumber skrip.
+/// A 1-based position in the script source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
     pub line: usize,
@@ -18,7 +18,7 @@ impl Span {
     }
 }
 
-/// Operator unary.
+/// Unary operator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnOp {
     /// `-x`
@@ -29,8 +29,8 @@ pub enum UnOp {
     Pos,
 }
 
-/// Operator biner, dari yang paling longgar ikatannya di parser:
-/// `||`, `&&`, kesetaraan, perbandingan, penjumlahan, perkalian.
+/// Binary operator, from loosest binding in the parser:
+/// `||`, `&&`, equality, comparison, addition, multiplication.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinOp {
     Add,
@@ -49,7 +49,7 @@ pub enum BinOp {
 }
 
 impl BinOp {
-    /// Simbol operator untuk pesan error.
+    /// Operator symbol for error messages.
     pub fn symbol(self) -> &'static str {
         match self {
             BinOp::Add => "+",
@@ -69,19 +69,19 @@ impl BinOp {
     }
 }
 
-/// Definisi fungsi: deklarasi `fn nama(...) { ... }` maupun ekspresi
-/// fungsi anonim `fn(...) { ... }`.
+/// Function definition: a `fn name(...) { ... }` declaration or an
+/// anonymous function expression `fn(...) { ... }`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnDef {
-    /// `None` untuk fungsi anonim.
+    /// `None` for anonymous functions.
     pub name: Option<String>,
     pub params: Vec<String>,
-    /// Badan fungsi dibagi bersama (`Rc`): membuat closure — termasuk
-    /// di dalam loop — tidak menyalin seluruh AST badannya.
+    /// The function body is shared (`Rc`): creating a closure — including
+    /// inside a loop — does not copy the whole body AST.
     pub body: Rc<Vec<Stmt>>,
 }
 
-/// Ekspresi beserta posisinya.
+/// An expression with its position.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Expr {
     pub kind: ExprKind,
@@ -95,15 +95,15 @@ pub enum ExprKind {
     Number(f64),
     String(String),
     List(Vec<Expr>),
-    /// Pasangan kunci-nilai; kunci sudah menjadi string saat parse
-    /// (dari literal string atau identifier).
+    /// Key-value pairs; keys are already strings at parse time
+    /// (from a string literal or an identifier).
     Map(Vec<(String, Expr)>),
     Ident(String),
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
-    /// Panggilan. Callee biasanya identifier atau rantai member
-    /// (`obj.metode(...)`) yang diteruskan ke builtin/host sebagai nama
-    /// bertitik; callee lain harus bernilai fungsi pengguna.
+    /// A call. The callee is usually an identifier or a member chain
+    /// (`obj.method(...)`) forwarded to the builtin/host as a dotted
+    /// name; any other callee must evaluate to a user function.
     Call {
         callee: Box<Expr>,
         args: Vec<Expr>,
@@ -116,11 +116,11 @@ pub enum ExprKind {
         target: Box<Expr>,
         name: String,
     },
-    /// Ekspresi fungsi anonim (closure).
+    /// An anonymous function expression (closure).
     Fn(FnDef),
 }
 
-/// Statement beserta posisinya.
+/// A statement with its position.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stmt {
     pub kind: StmtKind,
@@ -129,23 +129,23 @@ pub struct Stmt {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum StmtKind {
-    /// `let nama = expr;` — `init` `None` berarti `null`.
+    /// `let name = expr;` — `init` of `None` means `null`.
     Let {
         name: String,
         init: Option<Expr>,
     },
-    /// `target = expr;` atau bentuk majemuk `target += expr;` dan
-    /// sejenisnya (`op` terisi). Target harus identifier, indeks, atau
-    /// member yang berakar pada identifier.
+    /// `target = expr;` or a compound form like `target += expr;`
+    /// (`op` set). The target must be an identifier, index, or member
+    /// rooted at an identifier.
     Assign {
         target: Expr,
         op: Option<BinOp>,
         value: Expr,
     },
-    /// Deklarasi fungsi bernama di scope saat ini.
+    /// A named function declaration in the current scope.
     FnDecl(FnDef),
-    /// `if`/`else if` berantai: daftar (kondisi, badan), lalu `else`
-    /// opsional.
+    /// Chained `if`/`else if`: a list of (condition, body), then an
+    /// optional `else`.
     If {
         branches: Vec<(Expr, Vec<Stmt>)>,
         else_body: Option<Vec<Stmt>>,
@@ -154,19 +154,19 @@ pub enum StmtKind {
         cond: Expr,
         body: Vec<Stmt>,
     },
-    /// `for nama in expr { ... }`.
+    /// `for name in expr { ... }`.
     For {
         var: String,
         iterable: Expr,
         body: Vec<Stmt>,
     },
-    /// `return expr;` — `None` berarti mengembalikan `null`.
+    /// `return expr;` — `None` means returning `null`.
     Return(Option<Expr>),
     Break,
     Continue,
-    /// Blok telanjang `{ ... }` dengan scope sendiri.
+    /// A bare block `{ ... }` with its own scope.
     Block(Vec<Stmt>),
-    /// Ekspresi sebagai statement; nilainya (juga lewat blok/`if`)
-    /// menjadi hasil program bila tidak ada `return` tingkat teratas.
+    /// An expression as a statement; its value (also through a block/`if`)
+    /// becomes the program result when there is no top-level `return`.
     Expr(Expr),
 }

@@ -879,7 +879,7 @@ mod tests {
         let root = dir.path().join("ws");
         create(&root, "WS").unwrap();
         let mut manifest = read_manifest(&root).unwrap();
-        for name in ["satu", "dua"] {
+        for name in ["one", "two"] {
             manifest.collections.push(WorkspaceCollectionRef {
                 name: name.to_owned(),
                 path: root.join("collections").join(name),
@@ -889,18 +889,18 @@ mod tests {
         write_manifest(&root, &manifest).unwrap();
 
         // By relative path, as a manifest entry resolves.
-        assert!(remove_collection(&root, Path::new("collections/satu")).unwrap());
+        assert!(remove_collection(&root, Path::new("collections/one")).unwrap());
         let back = read_manifest(&root).unwrap();
         assert_eq!(
             back.collections
                 .iter()
                 .map(|c| c.name.as_str())
                 .collect::<Vec<_>>(),
-            ["dua"],
+            ["two"],
             "only the deleted collection leaves the manifest"
         );
         // Already gone (or never listed): no rewrite, no error.
-        assert!(!remove_collection(&root, Path::new("collections/satu")).unwrap());
+        assert!(!remove_collection(&root, Path::new("collections/one")).unwrap());
         assert!(!remove_collection(&root, &root.join("collections/nope")).unwrap());
     }
 

@@ -1,7 +1,8 @@
 name: CI — Nyawit API iced
 
-# Quality gate for master only (Tuan's decision, 2026-12-22): development
-# pushes run no CI — Tuan tests those himself — but nothing lands on
+# Quality gate for master only (the owner's decision, 2026-12-22):
+# development pushes run no CI — the owner tests those himself — but
+# nothing lands on
 # master, and no release is cut from it, without this gate green. The
 # workflow file itself is developed on development; it only ever fires
 # for master pushes and pull requests targeting master. There is no
@@ -16,8 +17,8 @@ on:
 permissions:
   contents: read
 
-# Push beruntun ke ref yang sama membatalkan run lama agar job macOS
-# yang antre tidak berebut runner langka dengan run yang sudah basi.
+# A newer push to the same ref cancels the older run so queued macOS
+# jobs do not compete for the scarce runner with a run that is stale.
 # Master itself is never cancelled: a cancelled master run would leave
 # the gate verdict unknown for code that already landed.
 concurrency:

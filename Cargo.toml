@@ -37,8 +37,8 @@ nyawit-update = { path = "crates/nyawit-update" }
 # Bruno/Postman JavaScript is not run.
 nyawit-engine = { path = "crates/nyawit-engine" }
 # The blocking HTTP client behind `send_request` in scripts.
-# rustls-no-provider: provider-nya aws-lc yang sama dengan reqwest/tonic,
-# dipasang eksplisit di nyawit-script; feature "rustls" menarik ring.
+# rustls-no-provider: its provider is the same aws-lc as reqwest/tonic,
+# installed explicitly in nyawit-script; the "rustls" feature pulls ring.
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "platform-verifier", "json"] }
 
 # nyawit-http decodes response bodies itself, so the wire headers and size
@@ -46,13 +46,14 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 # Environment secrets at rest (AES-256-GCM; already in the tree transitively).
 aes-gcm = "0.11"
 async-compression = { version = "0.4", features = ["tokio", "gzip", "zlib", "brotli", "zstd"] }
-base64 = "0.23" # reqwest/tonic masih 0.22
+base64 = "0.23" # reqwest/tonic still on 0.22
 bytes = "1"
 dirs = "7"
 flate2 = "1"
 futures-util = "0.3"
-# Remote Git lewat CLI git (clone/fetch/push), libgit2 hanya operasi lokal:
-# tanpa https/ssh/vendored-openssl, stack OpenSSL tidak ikut ter-build.
+# Remote Git via the git CLI (clone/fetch/push), libgit2 for local
+# operations only: no https/ssh/vendored-openssl, so the OpenSSL
+# stack is not built in.
 git2 = { version = "0.22", default-features = false, features = ["vendored-libgit2"] }
 hmac = "0.13"
 md-5 = "0.11"
@@ -163,11 +164,12 @@ iced = { version = "0.14", features = ["tokio", "advanced", "image-without-codec
 iced_core = "0.14"
 # Glyph advances for label overflow prediction (see ui/tree_label.rs)
 ttf-parser = "0.25"
-# Editor buatan Nyawit Dev sendiri (library komponen + highlight registry +
-# tema Hutan), dipakai adapter iced untuk script dan response viewer.
+# Nyawit Dev's own editor (component library + highlight registry +
+# Forest theme), used by the iced adapter for scripts and the response viewer.
 nyawit-editor = { version = "0.4.0", features = ["tree-sitter-all"] }
-# Komponen katalog Nyawit Dev (model framework-agnostic); grafik lane
-# Log Git digambar adapter iced dari model GitLogGraph di sini.
+# Nyawit Dev's component catalog (framework-agnostic models); the Git
+# Log lane graph is drawn by the iced adapter from the GitLogGraph
+# model here.
 nyawit-components = "0.4.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
 

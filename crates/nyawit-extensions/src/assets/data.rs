@@ -29,11 +29,11 @@ use crate::error::{ExtensionError, Result};
 use crate::manifest::{ExtensionKind, Manifest, valid_extension_id};
 
 /// The default dark theme from the registry.
-pub const THEME_HUTAN_ID: &str = "dev.nyawit.theme-hutan";
+pub const THEME_FOREST_ID: &str = "dev.nyawit.theme-forest";
 /// The default light theme from the registry.
-pub const THEME_SIANG_ID: &str = "dev.nyawit.theme-siang";
+pub const THEME_DAYLIGHT_ID: &str = "dev.nyawit.theme-daylight";
 /// The default icon pack from the registry.
-pub const ICONS_DASAR_ID: &str = "dev.nyawit.icons-dasar";
+pub const ICONS_BASIC_ID: &str = "dev.nyawit.icons-basic";
 
 const MAX_PAYLOAD_BYTES: usize = 256 * 1024;
 const MAX_ICONS: usize = 256;
@@ -672,24 +672,24 @@ fn invalid(message: &str) -> ExtensionError {
 mod tests {
     use super::*;
 
-    const HUTAN: &[u8] = br##"{"dark":true,"colors":{
+    const FOREST: &[u8] = br##"{"dark":true,"colors":{
         "background":"#101a12","error":"#e26d5c","on_primary":"#0c1409",
         "primary":"#7fb069","secondary":"#d9a441","success":"#8fce6e",
         "surface":"#18241a","surface_variant":"#22301f","text":"#e6f0e4",
         "text_muted":"#9db89a","warning":"#e3b341"}}"##;
 
-    const DASAR: &[u8] = br#"{"view_box":"0 0 24 24","icons":[
+    const BASIC: &[u8] = br#"{"view_box":"0 0 24 24","icons":[
         {"name":"folder","path":"M3 5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"},
         {"name":"send","path":"M22 2 11 13M22 2l-7 20-4-9-9-4z"}]}"#;
 
     #[test]
     fn parses_the_default_theme_and_icon_pack_shapes() {
-        let theme = parse_theme(HUTAN).expect("hutan theme parses");
+        let theme = parse_theme(FOREST).expect("forest theme parses");
         assert!(theme.dark);
         assert_eq!(theme.color("primary"), Some((0x7f, 0xb0, 0x69)));
         assert_eq!(theme.color("missing"), None);
 
-        let pack = parse_icons(DASAR).expect("dasar icons parse");
+        let pack = parse_icons(BASIC).expect("basic icons parse");
         assert_eq!(pack.view_box, "0 0 24 24");
         assert!(pack.icon("folder").is_some());
         assert!(pack.icon("leaf").is_none());
@@ -721,20 +721,20 @@ mod tests {
     #[test]
     fn load_checks_the_manifest_kind_and_id() {
         let dir = std::env::temp_dir().join(format!("nyawit-data-test-{}", std::process::id()));
-        let ext = dir.join(THEME_HUTAN_ID);
+        let ext = dir.join(THEME_FOREST_ID);
         std::fs::create_dir_all(&ext).expect("mkdir");
         std::fs::write(
             ext.join("extension.toml"),
-            "id = \"dev.nyawit.theme-hutan\"\nname = \"Hutan\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+            "id = \"dev.nyawit.theme-forest\"\nname = \"Forest\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Theme.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
         )
         .expect("manifest");
-        std::fs::write(ext.join("theme.json"), HUTAN).expect("theme");
-        let (manifest, theme) = load_theme(&dir, THEME_HUTAN_ID).expect("loads");
-        assert_eq!(manifest.name, "Hutan");
+        std::fs::write(ext.join("theme.json"), FOREST).expect("theme");
+        let (manifest, theme) = load_theme(&dir, THEME_FOREST_ID).expect("loads");
+        assert_eq!(manifest.name, "Forest");
         assert!(theme.dark);
         // The same folder is not an icon pack, and a traversing id
         // never reaches the filesystem.
-        assert!(load_icons(&dir, THEME_HUTAN_ID).is_err());
+        assert!(load_icons(&dir, THEME_FOREST_ID).is_err());
         assert!(load_theme(&dir, "../etc").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -786,26 +786,26 @@ mod tests {
 
         let dir = std::env::temp_dir().join(format!("nyawit-bundle-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let ext = dir.join("dev.contoh.family");
+        let ext = dir.join("dev.example.family");
         std::fs::create_dir_all(&ext).expect("mkdir");
         std::fs::write(
             ext.join("extension.toml"),
-            "id = \"dev.contoh.family\"\nname = \"Family\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ncapabilities = [\"icons\", \"component\"]\ndescription = \"Multi family.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [\"ui.component\"]\n",
+            "id = \"dev.example.family\"\nname = \"Family\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ncapabilities = [\"icons\", \"component\"]\ndescription = \"Multi family.\"\nauthor = \"Example\"\nlicense = \"MIT\"\npermissions = [\"ui.component\"]\n",
         )
         .expect("manifest");
         std::fs::write(ext.join("theme.json"), theme_bundle).expect("themes");
         std::fs::write(ext.join("icons.json"), icon_bundle).expect("icons");
         std::fs::write(ext.join("components.json"), style_bundle).expect("styles");
 
-        let loaded_themes = load_all_themes(&dir, "dev.contoh.family").expect("load themes");
+        let loaded_themes = load_all_themes(&dir, "dev.example.family").expect("load themes");
         assert_eq!(loaded_themes.len(), 2);
         assert_eq!(loaded_themes[0].1, "theme.json#midnight-dark");
         assert_eq!(loaded_themes[1].1, "theme.json#day-light");
-        let loaded_icons = load_all_icon_packs(&dir, "dev.contoh.family").expect("load icons");
+        let loaded_icons = load_all_icon_packs(&dir, "dev.example.family").expect("load icons");
         assert_eq!(loaded_icons.len(), 2);
         assert_eq!(loaded_icons[0].1, "icons.json#outline");
         let loaded_styles =
-            load_all_component_styles(&dir, "dev.contoh.family").expect("load styles");
+            load_all_component_styles(&dir, "dev.example.family").expect("load styles");
         assert_eq!(loaded_styles.len(), 2);
         assert_eq!(loaded_styles[1].1, "components.json#pill");
         let _ = std::fs::remove_dir_all(&dir);

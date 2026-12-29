@@ -29,7 +29,7 @@ const DEFAULT_SIZE: f32 = crate::ui::theme::ICON_LG;
 /// optional legacy alias) before falling back to its built-in Lucide glyph or
 /// inline vector path.
 pub const ALL_ICON_NAMES: &[&str] = &[
-    // Core 12 (shipped by default packs such as Ikon Dasar)
+    // Core 12 (shipped by default packs such as Basic Icons)
     "folder",
     "folder_open",
     "file",

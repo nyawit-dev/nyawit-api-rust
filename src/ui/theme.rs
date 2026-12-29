@@ -394,7 +394,7 @@ pub const THEMES: &[ThemeSpec] = &[
         accent_text: Some(Color::from_rgb(0.427, 0.157, 0.851)), // #6d28d9
     },
     ThemeSpec {
-        name: "Hutan Malam",
+        name: "Forest Night",
         dark: true,
         background: Color::from_rgb(0.043, 0.082, 0.071),
         surface: Color::from_rgb(0.067, 0.129, 0.106),
@@ -770,7 +770,7 @@ static EXTENSION_THEME: std::sync::RwLock<Option<&'static ExtensionTheme>> =
 fn spec_from_payload(name: &'static str, payload: &nyawit_extensions::ThemePayload) -> ThemeSpec {
     let base = THEMES
         .iter()
-        .find(|spec| spec.name == if payload.dark { "Hutan Malam" } else { "Light" })
+        .find(|spec| spec.name == if payload.dark { "Forest Night" } else { "Light" })
         .copied()
         .unwrap_or(THEMES[0]);
     let color = |role: &str, fallback: Color| {
@@ -1274,26 +1274,26 @@ pub(crate) mod contrast_tests {
         let _guard = EXTENSION_THEME_TEST_MUTEX
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let hutan = nyawit_extensions::parse_theme(
+        let dark_payload = nyawit_extensions::parse_theme(
             br##"{"dark":true,"colors":{"background":"#101a12","surface":"#18241a","surface_variant":"#22301f","primary":"#7fb069","text":"#e6f0e4","text_muted":"#9db89a"}}"##,
         )
-        .expect("hutan payload");
+        .expect("dark payload");
         Palette::set_theme_idx(0);
-        Palette::set_extension_theme(nyawit_extensions::THEME_HUTAN_ID, "Hutan", &hutan);
+        Palette::set_extension_theme(nyawit_extensions::THEME_FOREST_ID, "Forest", &dark_payload);
         assert_eq!(
             Palette::extension_theme_id().as_deref(),
-            Some(nyawit_extensions::THEME_HUTAN_ID)
+            Some(nyawit_extensions::THEME_FOREST_ID)
         );
         assert!(Palette::is_dark());
         assert_eq!(Palette::tokens().canvas, Color::from_rgb8(0x18, 0x24, 0x1a));
         assert_eq!(Palette::accent(), Color::from_rgb8(0x7f, 0xb0, 0x69));
         assert_eq!(Palette::text(), Color::from_rgb8(0xe6, 0xf0, 0xe4));
 
-        let siang = nyawit_extensions::parse_theme(
+        let light_payload = nyawit_extensions::parse_theme(
             br##"{"dark":false,"colors":{"background":"#f6f8f3","surface":"#ffffff","surface_variant":"#e7eee1","primary":"#3d7a34","text":"#1b261a","text_muted":"#5c6e5a"}}"##,
         )
-        .expect("siang payload");
-        Palette::set_extension_theme(nyawit_extensions::THEME_SIANG_ID, "Siang", &siang);
+        .expect("light payload");
+        Palette::set_extension_theme(nyawit_extensions::THEME_DAYLIGHT_ID, "Daylight", &light_payload);
         assert!(!Palette::is_dark());
         assert_eq!(Palette::tokens().canvas, Color::WHITE);
         assert!(contrast(Palette::text(), Palette::tokens().canvas) >= 4.5);

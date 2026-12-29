@@ -198,7 +198,10 @@ fn copy(state: &mut AppState) -> Task<Message> {
         return Task::none();
     };
     let name = hover.name.clone();
-    state.status_message = Some(format!("Variabel {{{{{name}}}}} disalin"));
+    state.status_message = Some(crate::i18n::tr_format(
+        "Variable {{{name}}} copied",
+        &[("name", name)],
+    ));
     iced::clipboard::write::<Message>(value)
 }
 
@@ -212,17 +215,19 @@ fn save(state: &mut AppState) -> Task<Message> {
     let settings = state.variable_settings(hover.collection_id.as_deref());
     let resolved = settings.resolve(&hover.name);
     let result = match &resolved.source {
-        VariableSource::Dynamic => Err("Variabel dinamis tidak bisa diedit".to_owned()),
+        VariableSource::Dynamic => {
+            Err(crate::i18n::tr("Dynamic variables can't be edited").to_owned())
+        }
         VariableSource::Environment { id, name, kind } => {
             save_to_environment(state, id, &hover.name, &hover.draft)
                 .map(|()| source_status(*kind, name))
         }
         VariableSource::Collection { id, name } => {
             save_to_collection(state, id, &hover.name, &hover.draft)
-                .map(|()| format!("Collection · {name}"))
+                .map(|()| crate::i18n::tr_format("Collection · {name}", &[("name", name.clone())]))
         }
         VariableSource::ProcessEnv => save_to_process_env(state, &hover.name, &hover.draft)
-            .map(|()| "process.env · .env workspace".to_owned()),
+            .map(|()| crate::i18n::tr("process.env · workspace .env").to_owned()),
         VariableSource::Unknown => {
             let target = create_target(state);
             let label = state
@@ -234,7 +239,7 @@ fn save(state: &mut AppState) -> Task<Message> {
                     |env| env.name.clone(),
                 );
             save_to_environment(state, &target, &hover.name, &hover.draft)
-                .map(|()| format!("Environment · {label}"))
+                .map(|()| crate::i18n::tr_format("Environment · {name}", &[("name", label)]))
         }
     };
     match result {
@@ -248,9 +253,9 @@ fn save(state: &mut AppState) -> Task<Message> {
                 current.pinned = true;
                 current.seq += 1;
             }
-            state.status_message = Some(format!(
-                "Variabel {{{{{}}}}} disimpan ke {source}",
-                hover.name
+            state.status_message = Some(crate::i18n::tr_format(
+                "Variable {{{name}}} saved to {source}",
+                &[("name", hover.name.clone()), ("source", source)],
             ));
         }
         Err(error) => {
@@ -262,9 +267,16 @@ fn save(state: &mut AppState) -> Task<Message> {
 
 fn source_status(kind: VariableEnvironmentKind, name: &str) -> String {
     match kind {
-        VariableEnvironmentKind::Active => format!("Environment aktif · {name}"),
-        VariableEnvironmentKind::Folder => format!("Environment collection · {name}"),
-        VariableEnvironmentKind::Global => format!("Global · {name}"),
+        VariableEnvironmentKind::Active => {
+            crate::i18n::tr_format("Active environment · {name}", &[("name", name.to_owned())])
+        }
+        VariableEnvironmentKind::Folder => crate::i18n::tr_format(
+            "Collection environment · {name}",
+            &[("name", name.to_owned())],
+        ),
+        VariableEnvironmentKind::Global => {
+            crate::i18n::tr_format("Global · {name}", &[("name", name.to_owned())])
+        }
     }
 }
 
@@ -304,7 +316,7 @@ fn save_to_environment(
     value: &str,
 ) -> Result<(), String> {
     let Some(env) = state.environments.iter_mut().find(|env| env.id == env_id) else {
-        return Err("Environment sumber variabel tidak ditemukan".to_owned());
+        return Err(crate::i18n::tr("The variable's source environment was not found").to_owned());
     };
     env.variables.insert(name.to_owned(), value.to_owned());
     env.var_meta.entry(name.to_owned()).or_default().enabled = true;
@@ -325,7 +337,7 @@ fn save_to_collection(
         .iter_mut()
         .find(|collection| collection.id == collection_id)
     else {
-        return Err("Collection sumber variabel tidak ditemukan".to_owned());
+        return Err(crate::i18n::tr("The variable's source collection was not found").to_owned());
     };
     collection
         .variables
@@ -336,11 +348,16 @@ fn save_to_collection(
     if let Some(root) = state.folder_collections.get(collection_id).cloned() {
         if crate::services::vcs::has_conflicts(&root) {
             state.status_message = Some(
-                "Variabel collection disimpan, tetapi file folder tidak ditulis karena ada konflik merge"
-                    .to_owned(),
+                crate::i18n::tr(
+                    "Collection variable saved, but the folder file was not written because of a merge conflict",
+                )
+                .to_owned(),
             );
         } else if let Err(error) = crate::app::boot::write_folder_collection(state, collection_id) {
-            return Err(format!("Couldn't save the collection file: {error}"));
+            return Err(crate::i18n::tr_format(
+                "Couldn't save the collection file: {error}",
+                &[("error", error.to_string())],
+            ));
         }
     }
     Ok(())
@@ -350,15 +367,25 @@ fn save_to_process_env(state: &mut AppState, name: &str, value: &str) -> Result<
     let key = name
         .strip_prefix("process.env.")
         .filter(|key| !key.is_empty() && !key.contains(['=', '\n', '\r']))
-        .ok_or_else(|| "Nama process.env tidak valid".to_owned())?;
+        .ok_or_else(|| crate::i18n::tr("Invalid process.env name").to_owned())?;
     let path = state.workspace_dir.join(".env");
     let existing = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(format!("Couldn't read .env: {error}")),
+        Err(error) => {
+            return Err(crate::i18n::tr_format(
+                "Couldn't read .env: {error}",
+                &[("error", error.to_string())],
+            ));
+        }
     };
     let updated = rewrite_dotenv(&existing, key, value)?;
-    std::fs::write(&path, updated).map_err(|error| format!("Couldn't save .env: {error}"))?;
+    std::fs::write(&path, updated).map_err(|error| {
+        crate::i18n::tr_format(
+            "Couldn't save .env: {error}",
+            &[("error", error.to_string())],
+        )
+    })?;
     state.process_env.insert(key.to_owned(), value.to_owned());
     state
         .watch_generation
@@ -406,7 +433,7 @@ fn rewrite_dotenv(text: &str, key: &str, value: &str) -> Result<String, String> 
 
 fn render_dotenv_value(value: &str) -> Result<String, String> {
     if value.contains(['\n', '\r']) {
-        return Err("Nilai process.env tidak boleh mengandung baris baru".to_owned());
+        return Err(crate::i18n::tr("A process.env value must not contain a newline").to_owned());
     }
     if value.is_empty() {
         return Ok(String::new());
@@ -423,7 +450,7 @@ fn render_dotenv_value(value: &str) -> Result<String, String> {
     if !value.contains('"') {
         return Ok(format!("\"{value}\""));
     }
-    Err("Nilai process.env mengandung kutip tunggal dan ganda sekaligus".to_owned())
+    Err(crate::i18n::tr("A process.env value contains both single and double quotes").to_owned())
 }
 
 #[cfg(test)]

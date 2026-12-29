@@ -29,7 +29,7 @@ fn every_sample_collection_file_round_trips() {
             }
         }
     }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Sampel");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Sample");
     let mut files = Vec::new();
     collect(&root, &mut files);
     assert!(files.len() > 50, "the sample corpus is present");
@@ -114,7 +114,7 @@ fn strings_that_look_like_other_scalars_round_trip() {
         "lead": " leading",
         "empty": "",
         "multi": "line one\nline two",
-        "unicode": "sawit 🌴 hutan",
+        "unicode": "palm 🌴 forest",
         "star": "*alias",
         "amp": "&anchor",
     });

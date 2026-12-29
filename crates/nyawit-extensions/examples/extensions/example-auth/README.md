@@ -1,12 +1,13 @@
 # Example Auth
 
-Contoh ekstensi `auth` Nyawit: guest core-WASM (tanpa WASI) yang menambah
-header `X-Nyawit-Signature` (hash FNV-1a dari `method + "\n" + url`) dan,
-bila variabel non-secret `key_id` tersedia lewat import `env.get_variable`,
-header `X-Nyawit-Key-Id`. Header request yang sudah ada dipertahankan.
+Example Nyawit `auth` extension: a core-WASM guest (no WASI) that adds an
+`X-Nyawit-Signature` header (an FNV-1a hash of `method + "\n" + url`) and,
+when the non-secret `key_id` variable is available through the
+`env.get_variable` import, an `X-Nyawit-Key-Id` header. Existing request
+headers are preserved.
 
-Kontrak guest lengkap ada di `src/host.rs` crate `nyawit-extensions` dan di
-`wit/since_v0.1.0/nyawit.wit`.
+The full guest contract is in `src/host.rs` of the `nyawit-extensions`
+crate and in `wit/since_v0.1.0/nyawit.wit`.
 
 ## Build
 
@@ -16,19 +17,21 @@ cargo build --release --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/release/example_auth.wasm .
 ```
 
-`example_auth.wasm` hasil build disertakan di folder ini dan dipakai tes
-crate `nyawit-extensions` (`tests/extensions.rs`) sebagai guest sungguhan;
-bangun ulang dan salin lagi bila `src/lib.rs` berubah.
+The built `example_auth.wasm` is included in this folder and used by the
+`nyawit-extensions` crate tests (`tests/extensions.rs`) as a real guest;
+rebuild and copy it again whenever `src/lib.rs` changes.
 
-## Izin dan secret
+## Permissions and secrets
 
-Manifest (`extension.toml`) menyatakan `id = "nyawit.example-auth"`,
-`kind = "auth"`, `author`, `license = "MIT"` (file `LICENSE` disertakan),
-`entry = "example_auth.wasm"`, dan izin `auth.sign` + `variables.read`.
-Host hanya memuat guest ini bila user menyetujui (grant) kedua izin itu.
+The manifest (`extension.toml`) declares `id = "nyawit.example-auth"`,
+`kind = "auth"`, `author`, `license = "MIT"` (the `LICENSE` file is
+included), `entry = "example_auth.wasm"`, and the `auth.sign` +
+`variables.read` permissions. The host only loads this guest when the
+user grants both of those permissions.
 
-Request yang dilihat guest sudah ter-redaksi: nilai header kredensial
-(`Authorization`, `Cookie`, dll.), parameter query mirip token, password
-userinfo URL, dan setiap kemunculan nilai secret diganti placeholder
-`{{redacted}}`. Tanda tangan dihitung dari method dan URL ter-redaksi itu.
-Variabel secret tidak pernah bisa dibaca lewat `env.get_variable`.
+The request the guest sees is already redacted: credential header values
+(`Authorization`, `Cookie`, etc.), token-like query parameters, the URL
+userinfo password, and every occurrence of a secret value are replaced
+with the `{{redacted}}` placeholder. The signature is computed from the
+method and that redacted URL. Secret variables can never be read through
+`env.get_variable`.

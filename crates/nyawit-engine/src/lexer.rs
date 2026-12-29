@@ -1,18 +1,19 @@
-//! Lexer: mengubah sumber menjadi daftar token berposisi.
+//! Lexer: turns source into a list of positioned tokens.
 //!
-//! Komentar `//` sampai akhir baris dan `/* ... */` (tidak bersarang)
-//! dilewati. Baris baru tidak signifikan: titik koma opsional dan parser
-//! yang menentukan akhir statement dari struktur ekspresi.
+//! `//` comments to end of line and `/* ... */` comments (not nested)
+//! are skipped. Newlines are not significant: semicolons are optional
+//! and the parser decides where a statement ends from the expression
+//! structure.
 
 use crate::error::Error;
 
-/// Jenis token.
+/// Token kind.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     Ident(String),
     Number(f64),
     String(String),
-    // Kata kunci
+    // Keywords
     Let,
     Fn,
     If,
@@ -26,7 +27,7 @@ pub enum TokenKind {
     True,
     False,
     Null,
-    // Simbol
+    // Symbols
     Plus,
     Minus,
     Star,
@@ -61,11 +62,11 @@ pub enum TokenKind {
 }
 
 impl TokenKind {
-    /// Uraian singkat untuk pesan error parser.
+    /// Short description for parser error messages.
     pub fn describe(&self) -> String {
         match self {
             TokenKind::Ident(name) => format!("identifier '{name}'"),
-            TokenKind::Number(n) => format!("angka {n}"),
+            TokenKind::Number(n) => format!("number {n}"),
             TokenKind::String(_) => "string".to_string(),
             TokenKind::Let => "'let'".to_string(),
             TokenKind::Fn => "'fn'".to_string(),
@@ -110,13 +111,13 @@ impl TokenKind {
             TokenKind::Semicolon => "';'".to_string(),
             TokenKind::Colon => "':'".to_string(),
             TokenKind::Dot => "'.'".to_string(),
-            TokenKind::Eof => "akhir sumber".to_string(),
+            TokenKind::Eof => "end of source".to_string(),
         }
     }
 }
 
-/// Token beserta posisi awalnya (baris/kolom 1-based, kolom dalam
-/// karakter Unicode).
+/// A token with its start position (1-based line/column, column in
+/// Unicode characters).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Token {
     pub kind: TokenKind,
@@ -130,7 +131,7 @@ struct Lexer<'a> {
     column: usize,
 }
 
-/// Tokenisasi seluruh sumber. Token terakhir selalu [`TokenKind::Eof`].
+/// Tokenize the whole source. The last token is always [`TokenKind::Eof`].
 pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
     let mut lexer = Lexer {
         chars: source.chars().peekable(),
@@ -165,7 +166,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
                     TokenKind::AndAnd
                 } else {
                     return Err(Error::lex(
-                        "karakter '&' tidak dikenal; maksudnya '&&'?",
+                        "unknown character '&'; did you mean '&&'?",
                         line,
                         column,
                     ));
@@ -176,7 +177,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
                     TokenKind::OrOr
                 } else {
                     return Err(Error::lex(
-                        "karakter '|' tidak dikenal; maksudnya '||'?",
+                        "unknown character '|'; did you mean '||'?",
                         line,
                         column,
                     ));
@@ -211,7 +212,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
             }
             other => {
                 return Err(Error::lex(
-                    format!("karakter '{other}' tidak dikenal"),
+                    format!("unknown character '{other}'"),
                     line,
                     column,
                 ));
@@ -276,8 +277,8 @@ impl Lexer<'_> {
                     self.bump();
                 }
                 Some('/') => {
-                    // Perlu intip dua karakter: kloning iterator murah
-                    // karena hanya penunjuk ke sisa string.
+                    // Need to peek two characters: cloning the iterator is
+                    // cheap because it is just a pointer into the rest.
                     let mut lookahead = self.chars.clone();
                     lookahead.next();
                     match lookahead.next() {
@@ -304,7 +305,7 @@ impl Lexer<'_> {
                             }
                             if !closed {
                                 return Err(Error::lex(
-                                    "komentar '/*' tidak ditutup dengan '*/'",
+                                    "comment '/*' is not closed with '*/'",
                                     line,
                                     column,
                                 ));
@@ -319,7 +320,7 @@ impl Lexer<'_> {
     }
 
     fn number(&mut self, first: char, line: usize, column: usize) -> Result<f64, Error> {
-        // Heksadesimal 0x...
+        // Hexadecimal 0x...
         if first == '0' && matches!(self.peek(), Some('x' | 'X')) {
             self.bump();
             let mut text = String::new();
@@ -335,13 +336,13 @@ impl Lexer<'_> {
             }
             if text.is_empty() {
                 return Err(Error::lex(
-                    "angka heksadesimal '0x' tanpa digit",
+                    "hexadecimal number '0x' has no digits",
                     line,
                     column,
                 ));
             }
             let value = u64::from_str_radix(&text, 16)
-                .map_err(|_| Error::lex("angka heksadesimal terlalu besar", line, column))?;
+                .map_err(|_| Error::lex("hexadecimal number too large", line, column))?;
             return Ok(value as f64);
         }
 
@@ -358,9 +359,9 @@ impl Lexer<'_> {
                     self.bump();
                 }
                 '.' if !seen_dot => {
-                    // Jangan telan '.' milik member access, mis. `1.foo`
-                    // tidak valid, tetapi `1..` juga bukan angka; titik
-                    // hanya bagian angka bila diikuti digit.
+                    // Do not swallow the '.' of a member access, e.g. `1.foo`
+                    // is invalid, but `1..` is not a number either; the dot
+                    // is part of the number only when followed by a digit.
                     let mut lookahead = self.chars.clone();
                     lookahead.next();
                     if lookahead.next().is_some_and(|n| n.is_ascii_digit()) {
@@ -378,7 +379,7 @@ impl Lexer<'_> {
                         text.push(self.bump().expect("peeked"));
                     }
                     if !self.peek().is_some_and(|n| n.is_ascii_digit()) {
-                        return Err(Error::lex("eksponen angka tidak lengkap", line, column));
+                        return Err(Error::lex("incomplete number exponent", line, column));
                     }
                     while let Some(d) = self.peek() {
                         if d.is_ascii_digit() {
@@ -395,12 +396,12 @@ impl Lexer<'_> {
         }
         let value = text
             .parse::<f64>()
-            .map_err(|_| Error::lex(format!("angka '{text}' tidak valid"), line, column))?;
-        // Kebijakan angka non-finite: bahasa ini tidak punya inf/NaN.
-        // Literal yang meluap (1e999) adalah error, bukan diam-diam inf.
+            .map_err(|_| Error::lex(format!("invalid number '{text}'"), line, column))?;
+        // Non-finite number policy: this language has no inf/NaN.
+        // An overflowing literal (1e999) is an error, not a silent inf.
         if !value.is_finite() {
             return Err(Error::lex(
-                format!("angka '{text}' di luar rentang angka berhingga"),
+                format!("number '{text}' is outside the finite number range"),
                 line,
                 column,
             ));
@@ -412,13 +413,13 @@ impl Lexer<'_> {
         let mut out = String::new();
         loop {
             let Some(ch) = self.bump() else {
-                return Err(Error::lex("string tidak ditutup", line, column));
+                return Err(Error::lex("unterminated string", line, column));
             };
             match ch {
                 c if c == quote => return Ok(out),
                 '\n' => {
                     return Err(Error::lex(
-                        "string tidak boleh mengandung baris baru mentah; gunakan \\n",
+                        "string may not contain a raw newline; use \\n",
                         line,
                         column,
                     ));
@@ -427,7 +428,7 @@ impl Lexer<'_> {
                     let esc_line = self.line;
                     let esc_column = self.column;
                     let Some(esc) = self.bump() else {
-                        return Err(Error::lex("string tidak ditutup", line, column));
+                        return Err(Error::lex("unterminated string", line, column));
                     };
                     match esc {
                         'n' => out.push('\n'),
@@ -441,7 +442,7 @@ impl Lexer<'_> {
                         'x' => {
                             let code = self.hex_digits(2, esc_line, esc_column)?;
                             let ch = char::from_u32(code).ok_or_else(|| {
-                                Error::lex("escape \\x tidak valid", esc_line, esc_column)
+                                Error::lex("invalid \\x escape", esc_line, esc_column)
                             })?;
                             out.push(ch);
                         }
@@ -460,7 +461,7 @@ impl Lexer<'_> {
                                                 })
                                                 .ok_or_else(|| {
                                                     Error::lex(
-                                                        "escape \\u{...} terlalu besar",
+                                                        "\\u{...} escape too large",
                                                         esc_line,
                                                         esc_column,
                                                     )
@@ -469,7 +470,7 @@ impl Lexer<'_> {
                                         }
                                         _ => {
                                             return Err(Error::lex(
-                                                "escape \\u{...} tidak valid",
+                                                "invalid \\u{...} escape",
                                                 esc_line,
                                                 esc_column,
                                             ));
@@ -478,7 +479,7 @@ impl Lexer<'_> {
                                 }
                                 if digits == 0 {
                                     return Err(Error::lex(
-                                        "escape \\u{} kosong",
+                                        "empty \\u{} escape",
                                         esc_line,
                                         esc_column,
                                     ));
@@ -489,7 +490,7 @@ impl Lexer<'_> {
                             };
                             let ch = char::from_u32(code).ok_or_else(|| {
                                 Error::lex(
-                                    "escape \\u bukan karakter Unicode valid",
+                                    "\\u escape is not a valid Unicode character",
                                     esc_line,
                                     esc_column,
                                 )
@@ -498,7 +499,7 @@ impl Lexer<'_> {
                         }
                         other => {
                             return Err(Error::lex(
-                                format!("escape '\\{other}' tidak dikenal"),
+                                format!("unknown escape '\\{other}'"),
                                 esc_line,
                                 esc_column,
                             ));
@@ -518,11 +519,7 @@ impl Lexer<'_> {
                     value = value * 16 + c.to_digit(16).expect("hex");
                 }
                 _ => {
-                    return Err(Error::lex(
-                        "escape heksadesimal tidak lengkap",
-                        line,
-                        column,
-                    ));
+                    return Err(Error::lex("incomplete hexadecimal escape", line, column));
                 }
             }
         }
@@ -545,7 +542,7 @@ mod tests {
     #[test]
     fn tokens_and_comments() {
         assert_eq!(
-            kinds("let x = 1; // komentar\n/* blok */ x += 2.5e2"),
+            kinds("let x = 1; // comment\n/* block */ x += 2.5e2"),
             vec![
                 TokenKind::Let,
                 TokenKind::Ident("x".to_string()),
@@ -574,9 +571,9 @@ mod tests {
 
     #[test]
     fn lex_errors_have_position() {
-        let err = lex("let x = \"abc").expect_err("harus gagal");
+        let err = lex("let x = \"abc").expect_err("must fail");
         assert_eq!(err.line(), Some(1));
-        assert!(lex("/* tidak ditutup").is_err());
+        assert!(lex("/* not closed").is_err());
         assert!(lex("a & b").is_err());
         assert!(lex(r#""\q""#).is_err());
     }

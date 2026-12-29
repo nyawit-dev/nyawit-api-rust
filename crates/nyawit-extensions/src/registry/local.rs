@@ -279,7 +279,7 @@ mod tests {
         std::fs::write(
             dir.join("extension.toml"),
             format!(
-                "id = \"{id}\"\nname = \"Lokal Uji\"\nversion = \"{version}\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Tema lokal.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = []\n"
+                "id = \"{id}\"\nname = \"Local Test\"\nversion = \"{version}\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Local theme.\"\nauthor = \"Developer\"\nlicense = \"MIT\"\npermissions = []\n"
             ),
         )
         .expect("manifest");
@@ -294,13 +294,13 @@ mod tests {
         let second = root.join("dev-b");
         write_extension(
             &first,
-            "dev.contoh.tema",
+            "dev.example.theme",
             "1.0.0",
             "{\"colors\":{\"background\":\"#101a12\",\"surface\":\"#18241a\",\"primary\":\"#7fb069\",\"text\":\"#e6f0e4\"}}",
         );
         write_extension(
             &second,
-            "dev.contoh.tema",
+            "dev.example.theme",
             "2.0.0",
             "{\"colors\":{\"background\":\"#f6f8f3\",\"surface\":\"#ffffff\",\"primary\":\"#3d7a34\",\"text\":\"#1b261a\"}}",
         );
@@ -310,7 +310,7 @@ mod tests {
         // Same id again (the dev override): payload replaced.
         let manifest = install_local_extension(&extensions, &second).expect("override install");
         assert_eq!(manifest.version, "2.0.0");
-        let installed = extensions.join("dev.contoh.tema");
+        let installed = extensions.join("dev.example.theme");
         assert_eq!(
             std::fs::read_to_string(installed.join("theme.json")).expect("payload"),
             "{\"colors\":{\"background\":\"#f6f8f3\",\"surface\":\"#ffffff\",\"primary\":\"#3d7a34\",\"text\":\"#1b261a\"}}"
@@ -335,7 +335,7 @@ mod tests {
         let source = root.join("dev");
         write_extension(
             &source,
-            "dev.contoh.tema",
+            "dev.example.theme",
             "1.0.0",
             "{\"colors\":{\"background\":\"#101a12\",\"surface\":\"#18241a\",\"primary\":\"#7fb069\",\"text\":\"#e6f0e4\"}}",
         );
@@ -349,7 +349,7 @@ mod tests {
             assert!(install_local_extension(&extensions, &source).is_err());
             assert!(
                 extensions
-                    .join("dev.contoh.tema")
+                    .join("dev.example.theme")
                     .join("theme.json")
                     .is_file(),
                 "previous install survives a refused override"
@@ -359,7 +359,7 @@ mod tests {
 
         // Installing from inside the extensions directory (or a
         // folder containing it) is refused.
-        let inside = extensions.join("dev.contoh.tema");
+        let inside = extensions.join("dev.example.theme");
         assert!(install_local_extension(&extensions, &inside).is_err());
         assert!(install_local_extension(&extensions, &root).is_err());
 
@@ -372,7 +372,7 @@ mod tests {
         std::fs::create_dir_all(&no_entry).expect("dir");
         std::fs::write(
             no_entry.join("extension.toml"),
-            "id = \"dev.contoh.auth\"\nname = \"Auth\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\"]\nentry = \"auth.wasm\"\n",
+            "id = \"dev.example.auth\"\nname = \"Auth\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Developer\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\"]\nentry = \"auth.wasm\"\n",
         )
         .expect("manifest");
         assert!(inspect_local_extension(&no_entry).is_err());
@@ -386,7 +386,7 @@ mod tests {
         let source = root.join("dev");
         write_extension(
             &source,
-            "dev.contoh.tema",
+            "dev.example.theme",
             "1.0.0",
             "{\"colors\":{\"background\":\"#101a12\",\"surface\":\"#18241a\",\"primary\":\"#7fb069\",\"text\":\"#e6f0e4\"}}",
         );
@@ -399,7 +399,7 @@ mod tests {
         // that was approved stays exactly as it was.
         write_extension(
             &source,
-            "dev.contoh.tema",
+            "dev.example.theme",
             "2.0.0",
             "{\"colors\":{\"background\":\"#f6f8f3\",\"surface\":\"#ffffff\",\"primary\":\"#3d7a34\",\"text\":\"#1b261a\"}}",
         );
@@ -408,7 +408,7 @@ mod tests {
             "a changed manifest must not land under the old approval"
         );
         assert_eq!(
-            std::fs::read_to_string(extensions.join("dev.contoh.tema").join("theme.json"))
+            std::fs::read_to_string(extensions.join("dev.example.theme").join("theme.json"))
                 .expect("previous payload"),
             "{\"colors\":{\"background\":\"#101a12\",\"surface\":\"#18241a\",\"primary\":\"#7fb069\",\"text\":\"#e6f0e4\"}}"
         );
@@ -431,7 +431,7 @@ mod tests {
         let source = root.join("dev");
         write_extension(
             &source,
-            "dev.contoh.tema",
+            "dev.example.theme",
             "1.0.0",
             "{\"colors\":{\"background\":\"#101a12\",\"surface\":\"#18241a\",\"primary\":\"#7fb069\",\"text\":\"#e6f0e4\"}}",
         );
@@ -439,7 +439,7 @@ mod tests {
         std::fs::write(source.join(".git").join("config"), "secret-ish").expect("git config");
         install_local_extension(&extensions, &source).expect("install");
         assert!(
-            !extensions.join("dev.contoh.tema").join(".git").exists(),
+            !extensions.join("dev.example.theme").join(".git").exists(),
             ".git is never copied into an install"
         );
         let _ = std::fs::remove_dir_all(&root);

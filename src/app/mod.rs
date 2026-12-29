@@ -1229,9 +1229,9 @@ pub fn run() -> iced::Result {
     .font(include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice())
     .font(include_bytes!("../../assets/fonts/NotoSans-Regular.ttf").as_slice())
     .font(include_bytes!("../../assets/fonts/NotoSans-Medium.ttf").as_slice());
-    // Font terbundel library komponen 0.4.0 (Inter + JetBrains Mono
-    // lengkap dengan bobot/miringnya), supaya permukaan editor dan
-    // komponen katalog sama di semua mesin.
+    // The component library's bundled fonts (Inter + JetBrains Mono
+    // with their full weights/italics), so editor surfaces and the
+    // component catalog look the same on every machine.
     let app = nyawit_components::fonts::BUNDLED_FONTS
         .iter()
         .filter(|font| font.is_available())

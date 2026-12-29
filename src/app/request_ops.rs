@@ -2577,8 +2577,8 @@ mod tests {
                 id: "env".into(),
                 name: "env".into(),
                 variables: [
-                    ("token".to_owned(), "token-rahasia-123".to_owned()),
-                    ("key_id".to_owned(), "kunci-123".to_owned()),
+                    ("token".to_owned(), "secret-token-123".to_owned()),
+                    ("key_id".to_owned(), "key-123".to_owned()),
                 ]
                 .into(),
                 is_active: true,
@@ -2623,7 +2623,7 @@ mod tests {
             assert_eq!(tab.response.as_ref().and_then(|r| r.error.clone()), None);
             let wire = server.join().unwrap().to_ascii_lowercase();
             assert!(
-                wire.contains("authorization: bearer token-rahasia-123"),
+                wire.contains("authorization: bearer secret-token-123"),
                 "the real credential goes out, never the placeholder: {wire}"
             );
             assert!(!wire.contains("{{redacted}}"), "{wire}");
@@ -2633,7 +2633,7 @@ mod tests {
                 "signature header present iff switched on: {wire}"
             );
             assert_eq!(
-                wire.contains("x-nyawit-key-id: kunci-123"),
+                wire.contains("x-nyawit-key-id: key-123"),
                 enabled,
                 "non-secret variable read iff switched on: {wire}"
             );
@@ -2652,12 +2652,12 @@ mod tests {
             let dir = TempDir::new("ext-auth-redacted");
             let state = crate::app::scratch_state(dir.path().to_path_buf());
             let mut model = state.tabs.active_tab().to_request();
-            model.url = "https://{{folder_secret}}:sandi@contoh.id/api\
+            model.url = "https://{{folder_secret}}:password@example.id/api\
                          ?x={{folder_secret}}#access_token={{process.env.API_KEY}}"
                 .to_owned();
             model.auth.active = nyawit_core::domain::model::AuthKind::ApiKey;
             model.auth.api_key = nyawit_core::domain::model::ApiKeyAuth {
-                name: "tanda".to_owned(),
+                name: "marker".to_owned(),
                 value: api_key.to_owned(),
                 location: nyawit_core::domain::request::ApiKeyLocation::Query,
             };
@@ -2711,8 +2711,8 @@ mod tests {
                 .map(|row| row.value.clone())
                 .expect("signature header merged")
         };
-        let first = sign("folder secret&1", "proses-1", "kunci api&1");
-        let second = sign("lain sama sekali&2", "proses-2", "kunci api&2");
+        let first = sign("folder secret&1", "process-1", "api key&1");
+        let second = sign("completely different&2", "process-2", "api key&2");
         assert_eq!(
             first, second,
             "the guest signed the redacted form, not any secret"
@@ -2727,7 +2727,7 @@ mod tests {
         let dir = TempDir::new("ext-auth-stale-grant");
         let state = crate::app::scratch_state(dir.path().to_path_buf());
         let mut model = state.tabs.active_tab().to_request();
-        model.url = "https://contoh.id/api".to_owned();
+        model.url = "https://example.id/api".to_owned();
         let enabled: std::collections::BTreeMap<String, bool> =
             [(nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(), true)]
                 .into_iter()
@@ -2764,11 +2764,11 @@ mod tests {
         let state = crate::app::scratch_state(dir.path().to_path_buf());
         let mut model = state.tabs.active_tab().to_request();
         let resolved: std::collections::BTreeMap<String, String> =
-            [("X-Own".to_owned(), "{{belum-ada}}".to_owned())]
+            [("X-Own".to_owned(), "{{not-yet-there}}".to_owned())]
                 .into_iter()
                 .collect();
         let echo: std::collections::BTreeMap<String, String> =
-            [("x-own".to_owned(), "{{belum-ada}}".to_owned())]
+            [("x-own".to_owned(), "{{not-yet-there}}".to_owned())]
                 .into_iter()
                 .collect();
         merge_guest_headers(&mut model, &resolved, echo).expect("echo is exempt");
@@ -2824,7 +2824,7 @@ mod tests {
             .extension_ui
             .installed
             .register(nyawit_extensions::InstalledExtension {
-                id: "dev.contoh.auth".to_owned(),
+                id: "dev.example.auth".to_owned(),
                 name: "Auth".to_owned(),
                 kind: nyawit_extensions::ExtensionKind::Auth,
                 version: nyawit_extensions::Version::new(1, 0, 0),
@@ -2842,7 +2842,7 @@ mod tests {
         // path must see it as broken, never silently unsigned.
         let broken = state.broken_capability_extensions(nyawit_extensions::ExtensionKind::Auth);
         assert_eq!(broken.len(), 1, "{broken:?}");
-        assert_eq!(broken[0].0, "dev.contoh.auth");
+        assert_eq!(broken[0].0, "dev.example.auth");
         assert!(state.active_auth_extensions().is_empty());
 
         // Safe mode: nothing counts as broken (the user asked for
@@ -2857,7 +2857,7 @@ mod tests {
             !state
                 .extension_ui
                 .installed
-                .effective_enabled("dev.contoh.auth")
+                .effective_enabled("dev.example.auth")
         );
     }
 

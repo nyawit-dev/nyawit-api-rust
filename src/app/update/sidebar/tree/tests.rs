@@ -891,7 +891,7 @@ fn always_open_and_ctrl_shift_click_open_new_tabs() {
     assert_eq!(state.tabs.tabs.len(), 3, "Ctrl+Shift+click: new tab");
 }
 
-/// Kelompok 1 kehilangan data: a folder created empty, a request
+/// Group 1 data loss: a folder created empty, a request
 /// created inside it, and a cloned request must all reach disk at
 /// once and survive a restart — a row that only lives in memory, or
 /// a save the scoped write silently skips, is data loss.

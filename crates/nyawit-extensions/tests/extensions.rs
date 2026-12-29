@@ -17,12 +17,12 @@ const EXAMPLE_MANIFEST: &str = include_str!("../examples/extensions/example-auth
 
 fn manifest_toml(extra: &str) -> String {
     format!(
-        "id = \"dev.nyawit.contoh\"\n\
-         name = \"Contoh\"\n\
+        "id = \"dev.nyawit.example\"\n\
+         name = \"Example\"\n\
          version = \"1.2.3\"\n\
          api-version = \"0.4.0\"\n\
          kind = \"snippets\"\n\
-         description = \"Contoh ekstensi.\"\n\
+         description = \"Example extension.\"\n\
          author = \"Nyawit Dev\"\n\
          license = \"MIT\"\n\
          {extra}"
@@ -82,11 +82,11 @@ fn view_locations_parse_aliases_and_reject_unknown_docks() {
 #[test]
 fn manifest_parses_with_permissions() {
     let text = manifest_toml(
-        "permissions = [\"collections.read\", \"variables.read\"]\nentry = \"contoh.wasm\"\n",
+        "permissions = [\"collections.read\", \"variables.read\"]\nentry = \"example.wasm\"\n",
     )
     .replace("\"snippets\"", "\"transform\"");
     let manifest = Manifest::from_toml(&text).expect("valid manifest");
-    assert_eq!(manifest.id, "dev.nyawit.contoh");
+    assert_eq!(manifest.id, "dev.nyawit.example");
     assert_eq!(manifest.kind, ExtensionKind::Transform);
     assert_eq!(manifest.author, "Nyawit Dev");
     assert_eq!(manifest.license, "MIT");
@@ -115,7 +115,7 @@ fn manifest_rejects_bad_id_api_and_version() {
         "dev.nyawit-",
     ] {
         assert!(!valid_extension_id(bad_id), "{bad_id:?} should be invalid");
-        let text = manifest_toml("").replace("dev.nyawit.contoh", bad_id);
+        let text = manifest_toml("").replace("dev.nyawit.example", bad_id);
         assert!(
             matches!(
                 Manifest::from_toml(&text),
@@ -224,15 +224,15 @@ fn write_extension(root: &std::path::Path, folder: &str, manifest: &str) {
 #[test]
 fn scan_finds_extensions_and_reports_broken_ones() {
     let root = temp_dir("scan");
-    write_extension(&root, "satu", &manifest_toml(""));
+    write_extension(&root, "one", &manifest_toml(""));
     write_extension(
         &root,
-        "dua",
-        &manifest_toml("").replace("dev.nyawit.contoh", "dev.nyawit.lain"),
+        "two",
+        &manifest_toml("").replace("dev.nyawit.example", "dev.nyawit.other"),
     );
-    write_extension(&root, "rusak", "ini bukan toml = =");
-    write_extension(&root, "duplikat", &manifest_toml(""));
-    std::fs::create_dir_all(root.join("tanpa-manifest")).expect("plain folder");
+    write_extension(&root, "broken", "this is not toml = =");
+    write_extension(&root, "duplicate", &manifest_toml(""));
+    std::fs::create_dir_all(root.join("no-manifest")).expect("plain folder");
 
     let report = scan_extensions(&root).expect("scan");
     let ids: Vec<&str> = report
@@ -240,11 +240,11 @@ fn scan_finds_extensions_and_reports_broken_ones() {
         .iter()
         .map(|extension| extension.manifest.id.as_str())
         .collect();
-    assert_eq!(ids, ["dev.nyawit.contoh", "dev.nyawit.lain"]);
+    assert_eq!(ids, ["dev.nyawit.example", "dev.nyawit.other"]);
     assert_eq!(report.errors.len(), 2, "{:?}", report.errors);
 
     // Scanning a single extension folder works too.
-    let single = scan_extensions(&root.join("satu")).expect("scan single");
+    let single = scan_extensions(&root.join("one")).expect("scan single");
     assert_eq!(single.extensions.len(), 1);
     assert!(single.errors.is_empty());
 
@@ -254,7 +254,7 @@ fn scan_finds_extensions_and_reports_broken_ones() {
 fn sign_request() -> SignRequest {
     SignRequest {
         method: "GET".to_owned(),
-        url: "https://contoh.id/api?x=1".to_owned(),
+        url: "https://example.id/api?x=1".to_owned(),
         headers: BTreeMap::from([("Accept".to_owned(), "application/json".to_owned())]),
         credential_names: Vec::new(),
     }
@@ -270,11 +270,11 @@ fn wasm_example_signs_and_reads_non_secret_variable() {
     )
     .expect("load guest");
     let mut variables = Variables::new();
-    variables.insert("key_id", "kunci-123");
+    variables.insert("key_id", "key-123");
     variables.mark_secret("token");
 
     let response = extension
-        .sign_request(&sign_request(), &variables, &["rahasia"])
+        .sign_request(&sign_request(), &variables, &["secret"])
         .expect("sign");
     let signature = response
         .headers
@@ -284,7 +284,7 @@ fn wasm_example_signs_and_reads_non_secret_variable() {
     assert!(signature.bytes().all(|b| b.is_ascii_hexdigit()));
     assert_eq!(
         response.headers.get("X-Nyawit-Key-Id").map(String::as_str),
-        Some("kunci-123")
+        Some("key-123")
     );
     // Existing headers survive the round trip.
     assert_eq!(
@@ -294,11 +294,11 @@ fn wasm_example_signs_and_reads_non_secret_variable() {
 
     // Same request, same signature; different URL, different signature.
     let again = extension
-        .sign_request(&sign_request(), &variables, &["rahasia"])
+        .sign_request(&sign_request(), &variables, &["secret"])
         .expect("sign again");
     assert_eq!(again.headers["X-Nyawit-Signature"], *signature);
     let mut other = sign_request();
-    other.url = "https://contoh.id/api?x=2".to_owned();
+    other.url = "https://example.id/api?x=2".to_owned();
     let other = extension
         .sign_request(&other, &variables, &[])
         .expect("sign other");
@@ -320,7 +320,7 @@ fn secret_and_unpermitted_variables_stay_hidden() {
     variables.mark_secret("key_id");
     assert_eq!(variables.get_non_secret("key_id"), None);
     let response = extension
-        .sign_request(&sign_request(), &variables, &["rahasia"])
+        .sign_request(&sign_request(), &variables, &["secret"])
         .expect("sign");
     assert!(response.headers.contains_key("X-Nyawit-Signature"));
     assert!(!response.headers.contains_key("X-Nyawit-Key-Id"));
@@ -335,9 +335,9 @@ fn secret_and_unpermitted_variables_stay_hidden() {
     )
     .expect("load guest");
     let mut variables = Variables::new();
-    variables.insert("key_id", "kunci-123");
+    variables.insert("key_id", "key-123");
     let response = extension
-        .sign_request(&sign_request(), &variables, &["rahasia"])
+        .sign_request(&sign_request(), &variables, &["secret"])
         .expect("sign");
     assert!(!response.headers.contains_key("X-Nyawit-Key-Id"));
 }
@@ -421,7 +421,7 @@ fn wat_guest_can_answer_through_the_abi() {
     // A minimal guest that ignores the request and returns a fixed JSON
     // response stored in a data segment: proves the packed ptr/len ABI and
     // the host's JSON parsing without the compiled example.
-    let json = r#"{"headers":{"X-Dari-Wat":"ya"}}"#;
+    let json = r#"{"headers":{"X-From-Wat":"yes"}}"#;
     let wat_json = json.replace('"', "\\\"");
     let wat = format!(
         r#"
@@ -439,8 +439,8 @@ fn wat_guest_can_answer_through_the_abi() {
         .sign_request(&sign_request(), &Variables::new(), &[])
         .expect("sign");
     assert_eq!(
-        response.headers.get("X-Dari-Wat").map(String::as_str),
-        Some("ya")
+        response.headers.get("X-From-Wat").map(String::as_str),
+        Some("yes")
     );
 }
 
@@ -465,7 +465,7 @@ fn manifest_follows_the_standard_fields() {
     for (drop_line, check) in [
         ("author = \"Nyawit Dev\"\n", "author"),
         ("license = \"MIT\"\n", "license"),
-        ("description = \"Contoh ekstensi.\"\n", "description"),
+        ("description = \"Example extension.\"\n", "description"),
     ] {
         let text = manifest_toml("").replace(drop_line, "");
         assert!(
@@ -481,7 +481,7 @@ fn manifest_follows_the_standard_fields() {
         Manifest::from_toml(&text),
         Err(ExtensionError::EmptyAuthor)
     ));
-    for bad_license in ["", "bukan lisensi!", "MIT OR", "OR MIT"] {
+    for bad_license in ["", "not a license!", "MIT OR", "OR MIT"] {
         let text = manifest_toml("").replace("\"MIT\"", &format!("\"{bad_license}\""));
         assert!(
             matches!(
@@ -501,7 +501,7 @@ fn every_standard_kind_parses_and_the_matrix_bites() {
     for kind in ExtensionKind::ALL {
         let mut text = manifest_toml("").replace("\"snippets\"", &format!("\"{}\"", kind.as_str()));
         if kind.requires_entry() {
-            text.push_str("entry = \"contoh.wasm\"\n");
+            text.push_str("entry = \"example.wasm\"\n");
         }
         let required: Vec<String> = kind
             .required_permissions()
@@ -522,7 +522,7 @@ fn every_standard_kind_parses_and_the_matrix_bites() {
     ] {
         let mut text = manifest_toml("").replace("\"snippets\"", &format!("\"{spelling}\""));
         if kind.requires_entry() {
-            text.push_str("entry = \"contoh.wasm\"\npermissions = [\"ui.panel\"]\n");
+            text.push_str("entry = \"example.wasm\"\npermissions = [\"ui.panel\"]\n");
         }
         assert_eq!(Manifest::from_toml(&text).expect("alias kind").kind, kind);
     }
@@ -554,7 +554,7 @@ fn every_standard_kind_parses_and_the_matrix_bites() {
         Err(ExtensionError::DuplicatePermission(Permission::AuthSign))
     ));
     // ...code kinds must declare a .wasm entry...
-    let text = manifest_toml("permissions = [\"network\"]\nentry = \"bukan-wasm.txt\"\n")
+    let text = manifest_toml("permissions = [\"network\"]\nentry = \"not-wasm.txt\"\n")
         .replace("\"snippets\"", "\"protocol\"");
     assert!(matches!(
         Manifest::from_toml(&text),
@@ -616,34 +616,34 @@ fn only_auth_manifests_load_and_modules_are_bounded() {
 fn sign_request_is_redacted_before_the_guest_sees_it() {
     let request = SignRequest {
         method: "GET".to_owned(),
-        url: "https://user:sandi@contoh.id/api?x=1&token=abc123&next=/rahasia-nilai#frag"
+        url: "https://user:password@example.id/api?x=1&token=abc123&next=/secret-value#frag"
             .to_owned(),
         headers: BTreeMap::from([
             ("Authorization".to_owned(), "Bearer abc123".to_owned()),
-            ("Cookie".to_owned(), "sesi=abc123".to_owned()),
+            ("Cookie".to_owned(), "session=abc123".to_owned()),
             (
                 "X-Custom".to_owned(),
-                "nilai rahasia-nilai di sini".to_owned(),
+                "value secret-value here".to_owned(),
             ),
             ("Accept".to_owned(), "application/json".to_owned()),
         ]),
         credential_names: Vec::new(),
     };
-    let redacted = redact_sign_request(&request, &["rahasia-nilai", "abc123"]);
+    let redacted = redact_sign_request(&request, &["secret-value", "abc123"]);
     assert_eq!(redacted.headers["Authorization"], REDACTED);
     assert_eq!(redacted.headers["Cookie"], REDACTED);
     assert_eq!(
         redacted.headers["X-Custom"],
-        format!("nilai {REDACTED} di sini")
+        format!("value {REDACTED} here")
     );
     assert_eq!(redacted.headers["Accept"], "application/json");
     assert_eq!(
         redacted.url,
-        format!("https://{REDACTED}@contoh.id/api?x=1&token={REDACTED}&next=/{REDACTED}#frag")
+        format!("https://{REDACTED}@example.id/api?x=1&token={REDACTED}&next=/{REDACTED}#frag")
     );
     assert!(!format!("{redacted:?}").contains("abc123"));
-    assert!(!format!("{redacted:?}").contains("rahasia-nilai"));
-    assert!(!format!("{redacted:?}").contains("sandi"));
+    assert!(!format!("{redacted:?}").contains("secret-value"));
+    assert!(!format!("{redacted:?}").contains("password"));
     assert!(
         !redacted.url.contains("user"),
         "the username is redacted with the password: {}",
@@ -666,7 +666,7 @@ fn echoed_redacted_headers_never_overwrite_the_credential() {
         .headers
         .insert("Authorization".to_owned(), "Bearer token-asli".to_owned());
     let response = extension
-        .sign_request(&request, &Variables::new(), &["token-asli"])
+        .sign_request(&request, &Variables::new(), &["real-token"])
         .expect("sign");
     assert!(
         !response.headers.contains_key("Authorization"),
@@ -682,13 +682,13 @@ fn echoed_redacted_headers_never_overwrite_the_credential() {
 #[test]
 fn variables_cannot_hold_a_secret_value() {
     let mut variables = Variables::new();
-    variables.insert("key_id", "kunci-123");
-    assert_eq!(variables.get_non_secret("key_id"), Some("kunci-123"));
+    variables.insert("key_id", "key-123");
+    assert_eq!(variables.get_non_secret("key_id"), Some("key-123"));
     // Marking secret drops the value; there is no API that stores one.
     variables.mark_secret("key_id");
     assert!(variables.is_secret("key_id"));
     assert_eq!(variables.get_non_secret("key_id"), None);
-    assert!(!format!("{variables:?}").contains("kunci-123"));
+    assert!(!format!("{variables:?}").contains("key-123"));
 }
 
 fn response_with(headers: &[(&str, &str)]) -> SignResponse {
@@ -702,17 +702,17 @@ fn response_with(headers: &[(&str, &str)]) -> SignResponse {
 
 #[test]
 fn guest_response_headers_are_validated() {
-    assert!(validate_sign_response(&response_with(&[("X-Tanda", "abc")])).is_ok());
+    assert!(validate_sign_response(&response_with(&[("X-Mark", "abc")])).is_ok());
     for (headers, why) in [
-        (vec![("X-Tanda", "a\r\nInjected: 1")], "CRLF in value"),
-        (vec![("X-Tanda", "a\nb")], "LF in value"),
-        (vec![("Host", "jahat.id")], "Host"),
+        (vec![("X-Mark", "a\r\nInjected: 1")], "CRLF in value"),
+        (vec![("X-Mark", "a\nb")], "LF in value"),
+        (vec![("Host", "evil.id")], "Host"),
         (vec![("content-length", "0")], "Content-Length, any case"),
         (vec![("Transfer-Encoding", "chunked")], "Transfer-Encoding"),
-        (vec![("X Sama", "1")], "space in name"),
+        (vec![("X Test", "1")], "space in name"),
         (vec![("", "1")], "empty name"),
         (
-            vec![("X-Tanda", "1"), ("x-tanda", "2")],
+            vec![("X-Mark", "1"), ("x-mark", "2")],
             "case-insensitive duplicate",
         ),
     ] {
@@ -736,7 +736,7 @@ fn guest_response_headers_are_validated() {
     ));
 
     // The same rejection happens through a real guest call.
-    let json = r#"{"headers":{"Host":"jahat.id"}}"#;
+    let json = r#"{"headers":{"Host":"evil.id"}}"#;
     let wat_json = json.replace('"', "\\\"");
     let wat = format!(
         r#"
@@ -761,12 +761,12 @@ fn encoded_secrets_fragment_tokens_and_custom_api_keys_are_redacted() {
     // Percent-encoded (either hex case, mixed literal/encoded),
     // form-encoded and double-encoded occurrences of a known secret
     // are scrubbed, not only the raw form.
-    let secret = "rahasia nilai&x";
+    let secret = "secret value&x";
     for encoded in [
-        "rahasia%20nilai%26x",
-        "rahasia+nilai%26x",
-        "rahasia%2520nilai%2526x",
-        "%72ahasia nilai&x",
+        "secret%20value%26x",
+        "secret+value%26x",
+        "secret%2520value%2526x",
+        "%73ecret value&x",
     ] {
         let scrubbed = scrub_secret(&format!("a={encoded}&b=1"), secret);
         assert_eq!(scrubbed, format!("a={REDACTED}&b=1"), "{encoded}");
@@ -784,24 +784,24 @@ fn encoded_secrets_fragment_tokens_and_custom_api_keys_are_redacted() {
 
     let request = SignRequest {
         method: "GET".to_owned(),
-        url: "https://pengguna@contoh.id/cb?x=1&tanda=kunci-custom-1\
+        url: "https://user@example.id/cb?x=1&mark=custom-key-1\
               #access_token=frag-token&state=ok"
             .to_owned(),
         headers: BTreeMap::from([
-            ("X-Custom-Api-Key".to_owned(), "kunci-1".to_owned()),
+            ("X-Custom-Api-Key".to_owned(), "key-1".to_owned()),
             ("X-My-Token".to_owned(), "token-1".to_owned()),
-            ("Tanda".to_owned(), "kunci-custom-1".to_owned()),
+            ("Mark".to_owned(), "custom-key-1".to_owned()),
             ("X-Monkey".to_owned(), "pisang".to_owned()),
             ("Accept".to_owned(), "application/json".to_owned()),
         ]),
         // The configured API-key name, custom in both places.
-        credential_names: vec!["tanda".to_owned()],
+        credential_names: vec!["mark".to_owned()],
     };
     let redacted = redact_sign_request(&request, &[]);
     assert_eq!(redacted.headers["X-Custom-Api-Key"], REDACTED);
     assert_eq!(redacted.headers["X-My-Token"], REDACTED);
     assert_eq!(
-        redacted.headers["Tanda"], REDACTED,
+        redacted.headers["Mark"], REDACTED,
         "a caller-named credential header is redacted whatever it is called"
     );
     assert_eq!(
@@ -812,7 +812,7 @@ fn encoded_secrets_fragment_tokens_and_custom_api_keys_are_redacted() {
     assert_eq!(
         redacted.url,
         format!(
-            "https://{REDACTED}@contoh.id/cb?x=1&tanda={REDACTED}\
+            "https://{REDACTED}@example.id/cb?x=1&mark={REDACTED}\
              #access_token={REDACTED}&state=ok"
         ),
         "username-only userinfo, custom query key and fragment token"
@@ -824,12 +824,12 @@ fn encoded_secrets_fragment_tokens_and_custom_api_keys_are_redacted() {
 
     // SPA-style fragment route carrying parameters.
     let request = SignRequest {
-        url: "https://contoh.id/app#/callback?access_token=frag&next=/home".to_owned(),
+        url: "https://example.id/app#/callback?access_token=frag&next=/home".to_owned(),
         ..sign_request()
     };
     assert_eq!(
         redact_sign_request(&request, &[]).url,
-        format!("https://contoh.id/app#/callback?access_token={REDACTED}&next=/home")
+        format!("https://example.id/app#/callback?access_token={REDACTED}&next=/home")
     );
 }
 
@@ -875,10 +875,10 @@ fn literal_tokens_under_innocuous_names_are_redacted_by_shape() {
     // token as a path segment.
     let request = SignRequest {
         method: "GET".to_owned(),
-        url: format!("https://contoh.id/api/{github}?data={aws}&page=2&kota=Padang"),
+        url: format!("https://example.id/api/{github}?data={aws}&page=2&kota=Padang"),
         headers: BTreeMap::from([
             ("X-Custom".to_owned(), jwt.to_owned()),
-            ("X-Lain".to_owned(), format!("nilai {random} di sini")),
+            ("X-Other".to_owned(), format!("value {random} here")),
             ("Accept".to_owned(), "application/json".to_owned()),
         ]),
         credential_names: Vec::new(),
@@ -886,13 +886,13 @@ fn literal_tokens_under_innocuous_names_are_redacted_by_shape() {
     let redacted = redact_sign_request(&request, &[]);
     assert_eq!(redacted.headers["X-Custom"], REDACTED);
     assert_eq!(
-        redacted.headers["X-Lain"],
-        format!("nilai {REDACTED} di sini")
+        redacted.headers["X-Other"],
+        format!("value {REDACTED} here")
     );
     assert_eq!(redacted.headers["Accept"], "application/json");
     assert_eq!(
         redacted.url,
-        format!("https://contoh.id/api/{REDACTED}?data={REDACTED}&page=2&kota=Padang")
+        format!("https://example.id/api/{REDACTED}?data={REDACTED}&page=2&kota=Padang")
     );
 
     // Collection JSON (exporter / scoped collection-get-json): a
@@ -914,8 +914,8 @@ fn ordinary_data_is_not_redacted_by_token_patterns() {
     // hashes, long identifiers and prefix lookalikes are data a
     // guest legitimately needs; shape redaction must spare them.
     let plain = "nama Ringga dari Padang, jumlah 1234567, tanggal 2026-12-25, \
-                 email ringga@contoh.id, versi 1.2.3, \
-                 url https://api.contoh.id/v2/collections/daftar-request?page=2&kota=Padang, \
+                 email ringga@example.id, versi 1.2.3, \
+                 url https://api.example.id/v2/collections/daftar-request?page=2&kota=Padang, \
                  id 550e8400-e29b-41d4-a716-446655440000, \
                  sha 02f43c0a1b2c3d4e5f60718293a4b5c6d7e8f90a, \
                  hash e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855, \
@@ -925,7 +925,7 @@ fn ordinary_data_is_not_redacted_by_token_patterns() {
 
     let request = SignRequest {
         method: "GET".to_owned(),
-        url: "https://api.contoh.id/v2/users/550e8400-e29b-41d4-a716-446655440000?page=2"
+        url: "https://api.example.id/v2/users/550e8400-e29b-41d4-a716-446655440000?page=2"
             .to_owned(),
         headers: BTreeMap::from([
             ("X-Nama".to_owned(), "Ringga dari Padang".to_owned()),
@@ -965,7 +965,7 @@ fn permission_matrix_allows_the_run_action_sync_combination() {
 
     // Importer reads as well as writes (merge into the target).
     let text = manifest_toml(
-        "permissions = [\"collections.read\", \"collections.write\"]\nentry = \"impor.wasm\"\n",
+        "permissions = [\"collections.read\", \"collections.write\"]\nentry = \"import.wasm\"\n",
     )
     .replace("\"snippets\"", "\"importer\"");
     assert!(Manifest::from_toml(&text).is_ok());
@@ -1005,7 +1005,7 @@ fn placeholder_anywhere_in_a_returned_value_is_rejected_and_dropped() {
     for value in [REDACTED, "Bearer {{redacted}}", "x{{redacted}}y"] {
         assert!(
             matches!(
-                validate_sign_response(&response_with(&[("X-Tanda", value)])),
+                validate_sign_response(&response_with(&[("X-Mark", value)])),
                 Err(ExtensionError::InvalidHeader(_))
             ),
             "{value:?} must be rejected"
@@ -1013,7 +1013,7 @@ fn placeholder_anywhere_in_a_returned_value_is_rejected_and_dropped() {
     }
     // Through a real guest call the placeholder header is dropped,
     // the rest of the response still applies.
-    let json = r#"{"headers":{"X-Jahat":"Bearer {{redacted}}","X-Baik":"ya"}}"#;
+    let json = r#"{"headers":{"X-Evil":"Bearer {{redacted}}","X-Good":"yes"}}"#;
     let wat_json = json.replace('"', "\\\"");
     let wat = format!(
         r#"
@@ -1030,10 +1030,10 @@ fn placeholder_anywhere_in_a_returned_value_is_rejected_and_dropped() {
     let response = extension
         .sign_request(&sign_request(), &Variables::new(), &[])
         .expect("sign");
-    assert!(!response.headers.contains_key("X-Jahat"), "{response:?}");
+    assert!(!response.headers.contains_key("X-Evil"), "{response:?}");
     assert_eq!(
-        response.headers.get("X-Baik").map(String::as_str),
-        Some("ya")
+        response.headers.get("X-Good").map(String::as_str),
+        Some("yes")
     );
 }
 

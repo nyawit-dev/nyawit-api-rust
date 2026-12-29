@@ -117,10 +117,10 @@ mod tests {
             br##"{"button_radius":14,"padding_scale":1.2,"colors":{"button_bg":"#224466"}}"##,
         )
         .expect("parse");
-        set_component_style("dev.contoh.pill", &payload);
+        set_component_style("dev.example.pill", &payload);
         assert_eq!(
             active_component_style_id().as_deref(),
-            Some("dev.contoh.pill")
+            Some("dev.example.pill")
         );
         let snap = active();
         assert_eq!(snap.button_radius, Some(14.0));

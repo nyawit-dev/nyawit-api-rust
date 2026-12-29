@@ -400,12 +400,12 @@ mod tests {
         // the rest of the session (tabs, settings) still loads,
         // and the corrupt field falls back to its default.
         for extension_fields in [
-            r#""extension_ui": "rusak""#,
+            r#""extension_ui": "broken""#,
             r#""extension_ui": {"stores": 42, "installed": [1, 2]}"#,
-            r#""extension_enabled": {"nyawit.example-auth": "ya"}"#,
+            r#""extension_enabled": {"nyawit.example-auth": "yes"}"#,
             r#""extension_grants": {"nyawit.example-auth": "auth.sign"}"#,
             r#""extension_ui": 42, "extension_enabled": [true],
-               "extension_grants": "rusak""#,
+               "extension_grants": "broken""#,
         ] {
             let json = format!(
                 r#"{{"tabs": [], "theme_idx": 3, "horizontal_layout": true,

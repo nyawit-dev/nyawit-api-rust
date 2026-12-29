@@ -1045,7 +1045,7 @@ mod tests {
         let _ = crate::app::update::update(
             &mut state,
             Message::Sidebar(crate::message::SidebarMsg::ExtensionToggled(
-                "dev.nyawit.theme-hutan".into(),
+                "dev.nyawit.theme-forest".into(),
             )),
         );
         assert!(state.extension_enabled.is_empty());

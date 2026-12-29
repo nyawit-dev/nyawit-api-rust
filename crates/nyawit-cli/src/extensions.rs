@@ -433,7 +433,7 @@ mod tests {
         let mut registry = InstalledRegistry::new();
         registry
             .register(nyawit_extensions::InstalledExtension {
-                id: "dev.contoh.auth".to_owned(),
+                id: "dev.example.auth".to_owned(),
                 name: "Auth".to_owned(),
                 kind: ExtensionKind::Auth,
                 version: nyawit_extensions::Version::new(1, 0, 0),

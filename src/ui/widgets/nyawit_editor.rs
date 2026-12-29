@@ -1,14 +1,14 @@
-//! Adapter iced untuk editor buatan Nyawit Dev (`nyawit-editor`):
-//! `EditorState` library (buffer, multi-kursor, undo transaksional,
-//! highlight registry) menjadi sumber kebenaran, widget ini hanya
-//! menerjemahkan input iced menjadi `Action` library dan menggambar
-//! baris yang terlihat dari state tersebut.
+//! The iced adapter for Nyawit Dev's own editor (`nyawit-editor`):
+//! the library `EditorState` (buffer, multi-cursor, transactional
+//! undo, highlight registry) is the source of truth; this widget
+//! only translates iced input into library `Action`s and draws the
+//! visible lines from that state.
 //!
-//! Dipakai untuk editor body (JSON/text/GraphQL + variabelnya, nilai
-//! form yang diperluas), editor script (pre-request + test), dan
-//! viewer response — satu gaya editor di mana-mana. Temanya dibangun
-//! dari token tema aplikasi yang aktif, bukan tema library sendiri,
-/// jadi body dan response selalu mengikuti tema aplikasi.
+//! Used for the body editor (JSON/text/GraphQL plus its variables,
+//! expanded form values), the script editor (pre-request + test),
+//! and the response viewer — one editor style everywhere. Its theme
+//! is built from the active app theme tokens, not the library's own
+/// theme, so body and response always follow the app theme.
 use iced::advanced::widget::{self, Tree, Widget};
 use iced::advanced::{Clipboard, Layout, Shell, layout, mouse, renderer, text};
 use iced::keyboard::{Key, Modifiers, key::Named};
@@ -20,17 +20,17 @@ use crate::ui::request::variables::VariableSettings;
 use crate::ui::theme::{EDITOR_LINE_HEIGHT, GUTTER_WIDTH, MONO, Palette, TEXT_MD, Tokens};
 
 const PADDING: f32 = 8.0;
-/// Inset atas baris pertama, supaya teks tidak menempel tepi panel.
+/// Top inset of the first line, so text does not hug the panel edge.
 const TOP_PADDING: f32 = 6.0;
-/// Lebar zona chevron folding di tepi kanan gutter.
+/// Width of the folding-chevron zone at the gutter's right edge.
 const FOLD_ZONE: f32 = 16.0;
-/// Tab berhenti tiap kelipatan kolom visual ini.
+/// Tabs stop at every multiple of this visual column.
 const TAB_STOP: usize = 4;
 
-/// Lebar satu karakter pada `TEXT_MD`, diukur dari advance glyph font
-/// monospace yang dibundel (bukan aproksimasi), supaya kursor, seleksi,
-/// dan pemetaan klik tepat di karakter. Jatuh ke 0,6 em bila font gagal
-/// di-parse.
+/// The width of one character at `TEXT_MD`, measured from the bundled
+/// monospace font's glyph advance (not approximated), so the cursor,
+/// selection, and click mapping land exactly on characters. Falls
+/// back to 0.6 em when the font fails to parse.
 fn char_width() -> f32 {
     static WIDTH: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
     *WIDTH.get_or_init(|| {
@@ -47,10 +47,10 @@ fn char_width() -> f32 {
     })
 }
 
-/// Lebar sel satu karakter di grid monospace: 0 untuk combining
-/// mark/ZWJ/variation selector, 2 untuk CJK/fullwidth/emoji lebar,
-/// 1 selainnya. Tanpa ini kursor/seleksi/klik meleset sesudah teks
-/// CJK atau emoji (semua char dianggap 1 kolom).
+/// The cell width of one character in the monospace grid: 0 for
+/// combining marks/ZWJ/variation selectors, 2 for CJK/fullwidth/wide
+/// emoji, 1 otherwise. Without this the cursor/selection/clicks drift
+/// after CJK or emoji text (every char assumed 1 column).
 fn char_cells(c: char) -> usize {
     let cp = c as u32;
     if cp < 0x20 || (0x7f..0xa0).contains(&cp) {
@@ -78,8 +78,8 @@ fn char_cells(c: char) -> usize {
     1
 }
 
-/// Kolom visual teks `prefix`: tab melompat ke kelipatan [`TAB_STOP`]
-/// berikutnya, karakter lain selebar [`char_cells`]-nya.
+/// The visual column of the text `prefix`: a tab jumps to the next
+/// [`TAB_STOP`] multiple, other characters are [`char_cells`] wide.
 fn visual_col(prefix: &str) -> usize {
     let mut col = 0usize;
     for c in prefix.chars() {
@@ -92,7 +92,7 @@ fn visual_col(prefix: &str) -> usize {
     col
 }
 
-/// Teks dengan tab diperluas sesuai kolom visual awalnya.
+/// Text with tabs expanded according to its starting visual column.
 fn expand_tabs(text: &str, start_col: usize) -> String {
     let mut out = String::with_capacity(text.len());
     let mut col = start_col;
@@ -109,13 +109,13 @@ fn expand_tabs(text: &str, start_col: usize) -> String {
     out
 }
 
-/// Potong teks segmen (tab sudah diekspansi) ke jendela kolom
-/// terlihat `[first_col, end_col)`. Segmen yang digambar utuh dari
-/// posisi tergeser mendatar menimpa gutter/nomor baris karena clip
-/// renderer teks tidak menahan glif di luar clip; jadi yang
-/// digambar hanya potongan terlihat. Karakter lebar terpotong tepi
-/// diganti spasi selebar sisa terlihatnya; tanda gabung tanpa
-/// karakter dasar terlihat dibuang.
+/// Clip segment text (tabs already expanded) to the visible column
+/// window `[first_col, end_col)`. A segment drawn whole from a
+/// horizontally shifted position overlaps the gutter/line numbers
+/// because the text renderer's clip does not hold back glyphs
+/// outside the clip, so only the visible slice is drawn. A wide
+/// character cut by the edge becomes spaces as wide as its visible
+/// remainder; a combining mark with no visible base is dropped.
 fn clip_segment_to_columns(
     expanded: &str,
     start_col: usize,
@@ -162,9 +162,9 @@ fn clip_segment_to_columns(
     (out, out_start)
 }
 
-/// Hitungan klik beruntun: klik berikutnya dalam 400 ms dan
-/// berdekatan menaikkan hitungan 1 → 2 → 3 → 1 (klik tunggal,
-/// dobel klik blok kata, triple klik blok baris).
+/// Consecutive-click count: a following click within 400 ms and
+/// nearby raises the count 1 → 2 → 3 → 1 (single click, double-click
+/// word block, triple-click line block).
 fn next_click_count(
     previous: Option<(std::time::Instant, Point, u8)>,
     now: std::time::Instant,
@@ -182,7 +182,7 @@ fn next_click_count(
     }
 }
 
-/// Indeks karakter pada kolom visual `target` di `line` (batas terdekat).
+/// The character index at visual column `target` in `line` (nearest boundary).
 fn char_index_at_visual_col(line: &str, target: f32) -> usize {
     let mut col = 0usize;
     for (index, c) in line.chars().enumerate() {
@@ -199,89 +199,89 @@ fn char_index_at_visual_col(line: &str, target: f32) -> usize {
     line.chars().count()
 }
 
-/// Y atas baris tampilan `row` di dalam area widget. `fill_text` iced
-/// memakai posisi sebagai jangkar: `align_y: Center` menggeser teks naik
-/// setengah tinggi baris (baris pertama terpotong), jadi semua teks
-/// digambar `align_y: Top` pada Y ini.
+/// The top Y of display row `row` inside the widget area. iced's
+/// `fill_text` uses the position as an anchor: `align_y: Center`
+/// shifts text up by half the line height (the first line gets cut),
+/// so all text is drawn `align_y: Top` at this Y.
 fn row_top(area_y: f32, row: usize, scroll_y: f32) -> f32 {
     area_y + TOP_PADDING + row as f32 * EDITOR_LINE_HEIGHT - scroll_y
 }
 
-/// Lebar gutter nomor baris (minimal `GUTTER_WIDTH`), otomatis melebar
-/// untuk dokumen 4+ digit supaya nomor tidak pernah bertabrakan dengan chevron lipat.
+/// Line-number gutter width (at least `GUTTER_WIDTH`), widening
+/// automatically for 4+-digit documents so numbers never collide with the fold chevron.
 fn gutter_width(line_count: usize) -> f32 {
     let digits = line_count.max(1).to_string().len();
     let needed = (digits.max(3) as f32) * (char_width() * 0.92) + FOLD_ZONE + 14.0;
     GUTTER_WIDTH.max(needed)
 }
 
-/// X jangkar kanan nomor baris untuk lebar gutter `gw`: `align_x: Right`
-/// berarti teks berakhir di dalam gutter (sebelum zona chevron + margin).
+/// The right-anchor X of a line number for gutter width `gw`:
+/// `align_x: Right` means the text ends inside the gutter (before the chevron zone + margin).
 fn number_anchor_x_for(area_x: f32, gw: f32) -> f32 {
     area_x + gw - FOLD_ZONE - 4.0
 }
 
-/// X jangkar kanan nomor baris: `align_x: Right` berarti teks berakhir di
-/// X ini, jadi harus di dalam gutter (sebelum zona chevron), bukan di
-/// kiri area.
+/// The right-anchor X of a line number: `align_x: Right` means the
+/// text ends at this X, so it must be inside the gutter (before the
+/// chevron zone), not at the area's left.
 #[cfg_attr(not(test), allow(dead_code))]
 fn number_anchor_x(area_x: f32) -> f32 {
     number_anchor_x_for(area_x, GUTTER_WIDTH)
 }
 
-/// Pesan editor Nyawit, sejajar kosakata widget lama sebatas yang dipakai
-/// permukaan script/response.
+/// Nyawit editor messages, matching the old widget's vocabulary as
+/// far as the script/response surfaces use it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Msg {
-    /// Action library (gerak, edit, undo, seleksi, komentar, find).
+    /// A library action (move, edit, undo, selection, comment, find).
     Action(Action),
-    /// Sisipkan teks tempel; string kosong berarti "baca clipboard dulu"
-    /// (Ctrl+V), hasilnya kembali sebagai `Paste(teks)`.
+    /// Insert pasted text; an empty string means "read the clipboard
+    /// first" (Ctrl+V), and the result comes back as `Paste(text)`.
     Paste(String),
-    /// Salin seleksi ke clipboard.
+    /// Copy the selection to the clipboard.
     Copy,
-    /// Potong seleksi ke clipboard.
+    /// Cut the selection to the clipboard.
     Cut,
-    /// Klik pada offset byte; `extend` untuk Shift+klik, `count`
-    /// hitungan klik beruntun (2 = blok kata, 3 = blok baris).
+    /// A click at a byte offset; `extend` for Shift+click, `count`
+    /// the consecutive-click count (2 = word block, 3 = line block).
     Click {
         offset: usize,
         extend: bool,
         count: u8,
     },
-    /// Seret seleksi ke offset byte.
+    /// Drag the selection to a byte offset.
     Drag { offset: usize },
-    /// Lepas tombol mouse.
+    /// Release the mouse button.
     Release,
-    /// Klik chevron gutter: lipat/buka wilayah di baris ini.
+    /// A gutter-chevron click: fold/unfold the region on this line.
     ToggleFold { line: usize },
-    /// Gulir vertikal/horizontal dalam piksel.
+    /// Scroll vertically/horizontally, in pixels.
     Scrolled { dx: f32, dy: f32 },
-    /// Lompat langsung ke posisi scroll absolut (dari klik/drag scrollbar).
+    /// Jump straight to an absolute scroll position (scrollbar click/drag).
     ScrollTo { x: Option<f32>, y: Option<f32> },
-    /// Ukuran viewport terakhir dari layout (untuk reveal kursor).
+    /// The latest viewport size from layout (for cursor reveal).
     Viewport { width: f32, height: f32 },
-    /// Editor mendapat fokus keyboard.
+    /// The editor gained keyboard focus.
     FocusGained,
-    /// Editor kehilangan fokus keyboard.
+    /// The editor lost keyboard focus.
     FocusLost,
-    /// Ctrl/Cmd+F: buka find bar aplikasi (response) / find library.
+    /// Ctrl/Cmd+F: open the app find bar (response) / library find.
     OpenSearch,
-    /// Escape: tutup find bar aplikasi.
+    /// Escape: close the app find bar.
     CloseSearch,
     /// IME composition in progress (preedit), drawn at the cursor
     /// but not yet in the buffer.
     ImePreedit(String),
     /// IME committed text: insert it like typed text.
     ImeCommit(String),
-    /// F3 / Ctrl+G: kecocokan berikutnya.
+    /// F3 / Ctrl+G: next match.
     FindNext,
-    /// Shift+F3: kecocokan sebelumnya.
+    /// Shift+F3: previous match.
     FindPrevious,
 }
 
 impl Msg {
-    /// Apakah pesan ini mengubah isi buffer.
+    /// Whether this message changes the buffer contents.
     pub fn edits_content(&self) -> bool {
         match self {
             Msg::Paste(text) => !text.is_empty(),
@@ -309,7 +309,7 @@ impl Msg {
         }
     }
 
-    /// Apakah pesan ini hanya melacak pointer/fokus/gulir.
+    /// Whether this message only tracks pointer/focus/scroll.
     pub fn is_pointer_only(&self) -> bool {
         matches!(
             self,
@@ -325,17 +325,17 @@ impl Msg {
     }
 }
 
-/// Bahasa library dari nama sintaks lama aplikasi.
+/// The library language for the app's legacy syntax name.
 ///
-/// Batas registri syntax: `nyawit-editor` 0.4.0 hanya mengenal
-/// bahasa tetap (Rust/JSON/Kotlin/TypeScript/JavaScript/Python/
-/// Markdown/YAML/TOML/teks polos) dan tidak menyediakan registrasi
-/// bahasa custom, jadi belum ada grammar khusus nyawit-engine.
-/// Sintaks `"nyawit"` untuk editor script dipetakan ke grammar
-/// JavaScript terdekat (string, komentar `//`/`/* */`, angka, dan
-/// kata kunci bersama seperti `let`/`if`/`for`/`while`/`return`
-/// ter-highlight; `fn` dan builtin nyawit tidak). Ini hanya
-/// pewarnaan: bahasa yang dijalankan tetap nyawit-engine.
+/// Syntax-registry limit: `nyawit-editor` 0.4.0 only knows fixed
+/// languages (Rust/JSON/Kotlin/TypeScript/JavaScript/Python/
+/// Markdown/YAML/TOML/plain text) and offers no custom-language
+/// registration, so there is no dedicated nyawit-engine grammar yet.
+/// The `"nyawit"` syntax for the script editor maps to the nearest
+/// JavaScript grammar (strings, `//`/`/* */` comments, numbers, and
+/// shared keywords such as `let`/`if`/`for`/`while`/`return` are
+/// highlighted; `fn` and the nyawit builtins are not). This is only
+/// colouring: the language that runs is still nyawit-engine.
 pub fn language_for(syntax: &str) -> Language {
     match syntax {
         "json" => Language::Json,
@@ -362,16 +362,15 @@ fn from_iced(color: Color) -> nyawit_editor::Color {
 
 /// The library theme built from the app's active theme tokens, so
 /// every editor surface (body, script, response) reads as one app
-/// instead of the library's own Hutan palette. Syntax colours are
+/// instead of the library's own built-in palette. Syntax colours are
 /// the app's own code colours; the error red is the calm red an
 /// unresolved variable takes.
 fn app_theme() -> Theme {
     let t: &'static Tokens = Palette::tokens();
-    let mut theme = if t.dark {
-        Theme::hutan_malam()
-    } else {
-        Theme::hutan_siang()
-    };
+    // Every colour field is overwritten from the app tokens below;
+    // the library default only supplies density, font choice, and
+    // reduced-motion, which its dark and light built-ins share.
+    let mut theme = Theme::default();
     "Nyawit API".clone_into(&mut theme.name);
     theme.is_dark = t.dark;
     theme.background = from_iced(t.canvas);
@@ -433,15 +432,15 @@ pub struct VariableLine {
     pub char_width: f32,
 }
 
-/// Editor Nyawit yang hidup di state tab: state library + fokus + gulir.
+/// The Nyawit editor living in tab state: library state + focus + scroll.
 pub struct NyawitEditor {
     state: EditorState,
     spans: Vec<HighlightSpan>,
-    /// Baris yang terlihat menurut lipatan (cache untuk `view` &self).
+    /// Lines visible under folding (a cache for `view` &self).
     visible: Vec<usize>,
-    /// Wilayah lipat (baris awal, baris akhir) yang tersedia.
+    /// The available fold regions (start line, end line).
     fold_ranges: Vec<(usize, usize)>,
-    /// Baris awal wilayah yang sedang dilipat.
+    /// Start lines of the regions currently folded.
     folded: std::collections::BTreeSet<usize>,
     read_only: bool,
     syntax: String,
@@ -487,7 +486,7 @@ impl NyawitEditor {
         editor
     }
 
-    /// Perbarui cache lipatan dari state library.
+    /// Refresh the fold cache from the library state.
     fn refresh_folds(&mut self) {
         self.visible = self.state.visible_lines();
         let folds = self.state.fold_state();
@@ -502,8 +501,8 @@ impl NyawitEditor {
         self.folded = folds.folded_lines().collect();
     }
 
-    /// Baris tampilan (row) untuk baris dokumen `line`; baris tersembunyi
-    /// lipatan memetakan ke kepala lipatannya.
+    /// The display row for document line `line`; a fold-hidden line
+    /// maps to its fold head.
     fn row_of_line(&self, line: usize) -> usize {
         match self.visible.binary_search(&line) {
             Ok(row) => row,
@@ -628,7 +627,7 @@ impl NyawitEditor {
         self.focused = true;
     }
 
-    /// Baris dan kolom karakter (bukan byte) kursor primer.
+    /// The primary cursor's line and character (not byte) column.
     pub fn cursor_position(&self) -> (usize, usize) {
         let pos = self.state.cursor_position();
         let line = self.line_slice(pos.line).map_or_default(|(_, text)| text);
@@ -638,8 +637,8 @@ impl NyawitEditor {
         (pos.line, col)
     }
 
-    /// Pilih `chars` karakter dari (`line`, `col` karakter) dan gulir
-    /// sampai terlihat; dipakai reveal hasil find response.
+    /// Select `chars` characters from (`line`, character `col`) and
+    /// scroll until visible; used to reveal response find results.
     pub fn select_range(&mut self, line: usize, col: usize, chars: usize) {
         match self.line_slice(line) {
             Some((start, text)) => {
@@ -657,14 +656,14 @@ impl NyawitEditor {
         self.reveal_cursor();
     }
 
-    /// Sinkronkan tema editor dengan tema aplikasi yang aktif.
+    /// Sync the editor theme with the active app theme.
     pub fn sync_theme(&mut self) {
         self.state.set_theme(app_theme());
         self.refresh_spans();
     }
 
-    /// Ganti bahasa highlight mengikuti nama sintaks lama aplikasi;
-    /// no-op bila sama, supaya aman dipanggil tiap ketikan.
+    /// Change the highlight language to follow the app's legacy syntax
+    /// name; a no-op when unchanged, so it is safe on every keystroke.
     #[cfg(test)]
     pub fn syntax(&self) -> &str {
         &self.syntax
@@ -680,9 +679,9 @@ impl NyawitEditor {
         }
     }
 
-    /// Apakah buffer berbentuk struktural (diawali `{`/`[` dan
-    /// diakhiri pasangan penutupnya) — penanda JSON untuk sniffing
-    /// sintaks body, tanpa menyalin seluruh buffer.
+    /// Whether the buffer is structural in shape (starts with `{`/`[`
+    /// and ends with its closing pair) — a JSON marker for body-syntax
+    /// sniffing, without copying the whole buffer.
     pub fn looks_structural(&self) -> bool {
         let rope = self.state.buffer().rope();
         let first = rope
@@ -701,7 +700,7 @@ impl NyawitEditor {
         )
     }
 
-    /// Posisi kursor relatif widget, untuk jangkar popup completion.
+    /// The cursor position relative to the widget, anchoring the completion popup.
     pub fn cursor_screen_position(&self) -> Option<Point> {
         let (line, col) = self.cursor_position();
         let line_text = self.line_slice(line).map_or_default(|(_, text)| text);
@@ -713,12 +712,12 @@ impl NyawitEditor {
         ))
     }
 
-    /// Tab menyisipkan tab sungguhan, bukan empat spasi.
+    /// Tab inserts a real tab, not four spaces.
     pub fn set_indent_tabs(&mut self, tabs: bool) {
         self.indent_tabs = tabs;
     }
 
-    /// Terapkan satu pesan; task yang kembali hanya untuk clipboard.
+    /// Apply one message; the returned task is only for the clipboard.
     pub fn update(&mut self, msg: &Msg) -> Task<Msg> {
         match msg {
             Msg::FocusGained => self.focused = true,
@@ -770,8 +769,8 @@ impl NyawitEditor {
                     self.state.set_selection(Selection::new(anchor, offset));
                 } else {
                     self.state.set_selection(Selection::cursor(offset));
-                    // Dobel klik memblok kata utuh, triple klik
-                    // memblok baris, memakai batas kata library.
+                    // Double-click blocks the whole word, triple-click
+                    // blocks the line, using the library's word bounds.
                     match count {
                         2 => {
                             self.state.apply(Action::SelectWord);
@@ -1067,7 +1066,7 @@ impl EditorWidget<'_> {
         Some((track, thumb, max_x))
     }
 
-    /// Baris dokumen pada titik Y (memperhitungkan inset atas + lipatan).
+    /// The document line at point Y (accounting for top inset + folding).
     fn line_at_y(&self, area: Rectangle, y: f32) -> usize {
         let row = (((y - area.y - TOP_PADDING + self.editor.scroll_y) / EDITOR_LINE_HEIGHT)
             .floor()
@@ -1080,7 +1079,7 @@ impl EditorWidget<'_> {
         }
     }
 
-    /// Offset byte dari titik di dalam area widget.
+    /// The byte offset of a point inside the widget area.
     fn offset_at(&self, area: Rectangle, point: Point) -> usize {
         let line = self.line_at_y(area, point.y);
         let gw = self.gw();
@@ -1095,7 +1094,7 @@ impl EditorWidget<'_> {
         }
     }
 
-    /// Baris lipat bila titik mengenai chevron gutter-nya.
+    /// The fold line when a point hits its gutter chevron.
     fn fold_at(&self, area: Rectangle, point: Point) -> Option<usize> {
         let gw = self.gw();
         if point.x < area.x + gw - FOLD_ZONE - 2.0 || point.x > area.x + gw {
@@ -1239,9 +1238,9 @@ where
             let start = *start;
             let index = *index;
             let y = row_top(area.y, *row, editor.scroll_y);
-            // Baris di luar area widget tidak digambar: baris
-            // terbawah tadinya bocor menimpa footer/komentar di
-            // bawah panel editor.
+            // Lines outside the widget area are not drawn: the bottom
+            // line used to leak over the footer/comments below the
+            // editor panel.
             if y + EDITOR_LINE_HEIGHT <= area.y || y >= area.y + area.height {
                 continue;
             }
@@ -1272,16 +1271,16 @@ where
             }
 
             let content_x = area.x + gw + PADDING - editor.scroll_x;
-            // Jendela kolom terlihat: segmen teks di luar ini tidak digambar
-            // sama sekali, supaya glif yang tergeser mendatar tidak pernah
-            // bocor ke gutter/nomor baris pada renderer mana pun.
+            // The visible column window: text segments outside it are not
+            // drawn at all, so horizontally shifted glyphs never leak
+            // into the gutter/line numbers on any renderer.
             let first_col = (editor.scroll_x / cw).ceil().max(0.0) as usize;
             let end_col =
                 ((editor.scroll_x + (area.width - gw - PADDING).max(0.0)) / cw).ceil() as usize + 1;
-            // Latar seleksi pada baris ini (dipotong ke `code_clip`).
-            // Jika seleksi melintasi akhir baris (multi-baris), perpanjang
-            // selebar 1 sel agar baris kosong dan jeda baris tetap terlihat
-            // terseleksi menyatu seperti di VS Code.
+            // The selection background on this line (clipped to `code_clip`).
+            // When the selection crosses the line end (multi-line), extend it
+            // by 1 cell so empty lines and line breaks still read as one
+            // continuous selection, as in VS Code.
             let line_end = start + line.len();
             let crosses_newline = selection.start < selection.end
                 && selection.start <= line_end
@@ -1317,7 +1316,7 @@ where
                 }
             }
 
-            // Segmen teks per span highlight; sisanya warna foreground.
+            // Text segments per highlight span; the rest foreground-coloured.
             let mut segments: Vec<(usize, usize, Color)> = Vec::new();
             let mut covered = start;
             let span_from = editor.spans.partition_point(|span| span.range.end <= start);
@@ -1370,8 +1369,8 @@ where
                     code_clip,
                 );
             }
-            // Penanda wilayah terlipat di ujung baris kepala, hanya
-            // bila ujungnya masih di dalam area kode.
+            // The folded-region marker at the head line's end, only when
+            // that end is still inside the code area.
             if editor.folded.contains(&index) {
                 let marker_x = content_x + visual_col(line) as f32 * cw;
                 if marker_x >= code_clip.x && marker_x < code_clip.x + code_clip.width {
@@ -1780,8 +1779,8 @@ where
                     }
                     mouse::ScrollDelta::Pixels { x, y } => (-x, -y),
                 };
-                // Shift+roda menggulir mendatar (macOS menukar sumbu
-                // roda saat Shift, jadi dx yang membawa gerakan).
+                // Shift+wheel scrolls horizontally (macOS swaps the
+                // wheel axis under Shift, so dx carries the motion).
                 let (dx, dy) = if state.modifiers.shift() {
                     (if raw_dx != 0.0 { raw_dx } else { raw_dy }, 0.0)
                 } else {
@@ -1833,7 +1832,7 @@ fn command_letter(
     }
 }
 
-/// Terjemahan tombol keyboard menjadi pesan editor.
+/// Translation of keyboard keys into editor messages.
 fn key_message(
     key: &Key,
     physical: iced::keyboard::key::Physical,
@@ -1992,22 +1991,22 @@ mod tests {
     #[test]
     fn double_click_blocks_word_and_triple_click_blocks_line() {
         let mut editor =
-            NyawitEditor::new("{\"title\": \"Batam news\"}\n{\"id\": 19}", "json", true);
+            NyawitEditor::new("{\"title\": \"Harbor news\"}\n{\"id\": 19}", "json", true);
         let _ = editor.update(&Msg::Click {
             offset: 12,
             extend: false,
             count: 2,
         });
-        assert_eq!(editor.state.selected_text(), "Batam");
+        assert_eq!(editor.state.selected_text(), "Harbor");
         let _ = editor.update(&Msg::Click {
             offset: 12,
             extend: false,
             count: 3,
         });
-        // Blok baris menyertakan newline-nya, seperti editor lazim.
+        // The line block includes its newline, as in typical editors.
         assert_eq!(
             editor.state.selected_text(),
-            "{\"title\": \"Batam news\"}\n"
+            "{\"title\": \"Harbor news\"}\n"
         );
     }
 
@@ -2027,9 +2026,9 @@ mod tests {
 
     #[test]
     fn segments_clip_to_visible_columns_when_scrolled_sideways() {
-        // Regresi screenshot Tuan: baris JSON panjang tergeser
-        // mendatar menimpa gutter/nomor baris. Hanya potongan
-        // jendela kolom terlihat yang boleh digambar.
+        // Regression from the owner's screenshot: a long JSON line
+        // shifted horizontally over the gutter/line numbers. Only
+        // the visible column window slice may be drawn.
         let text = "0123456789".repeat(30);
         let (clipped, start) = clip_segment_to_columns(&text, 0, 250, 290);
         assert_eq!(start, 250);
@@ -2056,8 +2055,8 @@ mod tests {
         assert!(!json.spans.is_empty());
         let js = NyawitEditor::new("const x = 1; // hi", "js", false);
         assert!(!js.spans.is_empty());
-        // Editor script memakai sintaks nyawit (highlight terdekat
-        // dari registri library; lihat language_for).
+        // The script editor uses the nyawit syntax (the nearest
+        // highlight from the library registry; see language_for).
         let nyawit = NyawitEditor::new(
             "let x = 1; // hi\ntest(\"ok\", response.status == 200);",
             "nyawit",
@@ -2068,10 +2067,10 @@ mod tests {
 
     #[test]
     fn anchors_keep_numbers_in_gutter_and_first_row_below_top() {
-        // Nomor berakhir di dalam gutter, sebelum zona chevron.
+        // Numbers end inside the gutter, before the chevron zone.
         assert!(number_anchor_x(100.0) < 100.0 + GUTTER_WIDTH - FOLD_ZONE);
         assert!(number_anchor_x(100.0) > 100.0);
-        // Baris pertama mulai di bawah tepi atas, bukan terpotong.
+        // The first line starts below the top edge, not cut off.
         assert_eq!(row_top(50.0, 0, 0.0), 50.0 + TOP_PADDING);
         assert_eq!(
             row_top(50.0, 2, 0.0) - row_top(50.0, 1, 0.0),
@@ -2081,7 +2080,7 @@ mod tests {
 
     #[test]
     fn char_width_is_the_bundled_mono_advance() {
-        // JetBrains Mono: advance 0,6 em persis pada TEXT_MD.
+        // JetBrains Mono: exactly a 0.6 em advance at TEXT_MD.
         assert!((char_width() - TEXT_MD * 0.6).abs() < 0.01);
     }
 
@@ -2246,7 +2245,7 @@ mod tests {
                 None,
             )],
         ];
-        for ch in "{\"text\": \"halo-grpc\"}".chars() {
+        for ch in "{\"text\": \"hello-grpc\"}".chars() {
             frames.push(vec![key(
                 Key::Character(ch.to_string().into()),
                 Physical::Unidentified(iced::keyboard::key::NativeCode::Unidentified),
@@ -2278,7 +2277,7 @@ mod tests {
             }
         }
         assert!(editor.focused, "click must focus the editor");
-        assert_eq!(editor.content(), "{\"text\": \"halo-grpc\"}");
+        assert_eq!(editor.content(), "{\"text\": \"hello-grpc\"}");
     }
 
     #[test]

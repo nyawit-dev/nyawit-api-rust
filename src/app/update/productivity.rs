@@ -163,7 +163,7 @@ pub(super) fn handle(state: &mut AppState, msg: ProductivityMsg) -> Task<Message
             if let Some(row) = find(state, &key) {
                 let name = row.request.name.clone();
                 state.productivity.chain.push(ChainStep::new(key, name));
-                state.productivity.note = Some("Ditambahkan ke chain.".into());
+                state.productivity.note = Some(crate::i18n::tr("Added to the chain.").to_owned());
             }
             Task::none()
         }
@@ -179,7 +179,10 @@ pub(super) fn handle(state: &mut AppState, msg: ProductivityMsg) -> Task<Message
                 state.productivity.chain.push(ChainStep::new(key, name));
                 added += 1;
             }
-            state.productivity.note = Some(format!("{added} request ditambahkan ke chain."));
+            state.productivity.note = Some(crate::i18n::tr_format(
+                "{added} requests added to the chain.",
+                &[("added", added.to_string())],
+            ));
             Task::none()
         }
         ProductivityMsg::ChainStepEnabled(index, on) => {
@@ -226,9 +229,12 @@ pub(super) fn handle(state: &mut AppState, msg: ProductivityMsg) -> Task<Message
         ProductivityMsg::ChainFinished(outcomes) => {
             state.productivity.chain_running = false;
             let passed = outcomes.iter().filter(|o| o.passed).count();
-            state.status_message = Some(format!(
-                "Chain selesai: {passed}/{} langkah berhasil",
-                outcomes.len()
+            state.status_message = Some(crate::i18n::tr_format(
+                "Chain finished: {passed}/{total} steps passed",
+                &[
+                    ("passed", passed.to_string()),
+                    ("total", outcomes.len().to_string()),
+                ],
             ));
             state.productivity.chain_outcomes = outcomes;
             Task::none()
@@ -261,7 +267,10 @@ pub(super) fn handle(state: &mut AppState, msg: ProductivityMsg) -> Task<Message
             url.push_str(&format!("{{{{{token}}}}}"));
             tab.set_url(url);
             tab.modified = true;
-            state.productivity.note = Some(format!("{{{{{token}}}}} disisipkan ke URL tab aktif."));
+            state.productivity.note = Some(crate::i18n::tr_format(
+                "{{{token}}} inserted into the active tab's URL.",
+                &[("token", token)],
+            ));
             Task::none()
         }
     }
@@ -277,7 +286,8 @@ fn split_tags(text: &str) -> Vec<String> {
 fn apply_bulk(state: &mut AppState) {
     let selected = state.productivity.selected.clone();
     if selected.is_empty() {
-        state.productivity.note = Some("Pilih minimal satu request dulu.".into());
+        state.productivity.note =
+            Some(crate::i18n::tr("Select at least one request first.").to_owned());
         return;
     }
     let method = {
@@ -288,8 +298,9 @@ fn apply_bulk(state: &mut AppState) {
             match HttpMethod::from_str(&text) {
                 Ok(method) => Some(method),
                 Err(_) => {
-                    state.productivity.note = Some(format!(
-                        "Method {text:?} tidak dikenal (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS)."
+                    state.productivity.note = Some(crate::i18n::tr_format(
+                        "Unknown method {method} (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS).",
+                        &[("method", format!("{text:?}"))],
                     ));
                     return;
                 }
@@ -307,7 +318,8 @@ fn apply_bulk(state: &mut AppState) {
         method,
     };
     if edit.is_empty() {
-        state.productivity.note = Some("Isi minimal satu perubahan bulk edit.".into());
+        state.productivity.note =
+            Some(crate::i18n::tr("Fill in at least one bulk-edit change.").to_owned());
         return;
     }
     let clean_tabs: HashSet<String> = state
@@ -329,7 +341,7 @@ fn apply_bulk(state: &mut AppState) {
         }
     }
     if changed.is_empty() {
-        state.productivity.note = Some("Tidak ada request yang berubah.".into());
+        state.productivity.note = Some(crate::i18n::tr("No requests changed.").to_owned());
         return;
     }
     let count = changed.len();
@@ -356,8 +368,14 @@ fn apply_bulk(state: &mut AppState) {
             }
         }
     }
-    state.status_message = Some(format!("Bulk edit: {count} request diperbarui"));
-    state.productivity.note = Some(format!("{count} request diperbarui dan disimpan."));
+    state.status_message = Some(crate::i18n::tr_format(
+        "Bulk edit: {count} requests updated",
+        &[("count", count.to_string())],
+    ));
+    state.productivity.note = Some(crate::i18n::tr_format(
+        "{count} requests updated and saved.",
+        &[("count", count.to_string())],
+    ));
 }
 
 /// Runs enabled chain steps in order. Each step resolves with its
@@ -385,7 +403,10 @@ fn run_chain(state: &mut AppState) -> Task<Message> {
     let client = match state.http() {
         Ok(client) => client.clone(),
         Err(error) => {
-            state.productivity.note = Some(format!("HTTP client gagal disiapkan: {error}"));
+            state.productivity.note = Some(crate::i18n::tr_format(
+                "Couldn't prepare the HTTP client: {error}",
+                &[("error", error.to_string())],
+            ));
             return Task::none();
         }
     };
@@ -438,7 +459,10 @@ fn run_chain(state: &mut AppState) -> Task<Message> {
                 let mut note = String::new();
                 let mut passed = response.error.is_none() && run.pre_request.error.is_none();
                 if let Some(error) = &run.pre_request.error {
-                    note = format!("Script gagal: {error}");
+                    note = crate::i18n::tr_format(
+                        "Script failed: {error}",
+                        &[("error", error.to_string())],
+                    );
                 } else if let Some(error) = &response.error {
                     error.clone_into(&mut note);
                 }
@@ -461,9 +485,12 @@ fn run_chain(state: &mut AppState) -> Task<Message> {
                         }
                         None => {
                             passed = false;
-                            note = format!(
-                                "Ekstraksi {var} dari {:?} tidak ditemukan; chain berhenti.",
-                                step.extract_path
+                            note = crate::i18n::tr_format(
+                                "Extraction of {var} from {path} not found; chain stopped.",
+                                &[
+                                    ("var", var.to_owned()),
+                                    ("path", format!("{:?}", step.extract_path)),
+                                ],
                             );
                         }
                     }

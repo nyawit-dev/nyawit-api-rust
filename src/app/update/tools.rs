@@ -544,7 +544,7 @@ mod tests {
         let scratch = TempDir::new("tools-shots");
         let mut state = open(&scratch, ToolsTab::Jwt);
         // Seed a collection with requests for the OpenAPI tab.
-        let collection = crate::domain::collection::Collection::new("Toko Sawit API".into());
+        let collection = crate::domain::collection::Collection::new("Palm Shop API".into());
         let collection_id = collection.id.clone();
         state.collections.push(collection);
         let mut requests = Vec::new();
@@ -580,7 +580,7 @@ mod tests {
         let _ = handle(&mut state, ToolsMsg::JwtSecretChanged("secret".into()));
         let _ = handle(
             &mut state,
-            ToolsMsg::Base64InputChanged("halo, dunia".into()),
+            ToolsMsg::Base64InputChanged("hello, world".into()),
         );
         let _ = handle(
             &mut state,

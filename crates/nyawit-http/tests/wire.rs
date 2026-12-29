@@ -318,12 +318,12 @@ async fn text_only_form_data_is_still_multipart() {
 async fn multipart_mixes_text_and_several_files_and_skips_unchecked() {
     let (url, server) = serve_once(ok());
     let mut req = post(format!("{url}/booking"), BodyType::FormData);
-    let mut off = field("promo", "SAWIT10");
+    let mut off = field("promo", "PALM10");
     off.enabled = false;
     req.form_data_fields = vec![
         field("name", "Ringga"),
         off,
-        file("photo", "sawit.jpg", b"jpeg-bytes", "image/jpeg"),
+        file("photo", "palm.jpg", b"jpeg-bytes", "image/jpeg"),
         file("receipt", "receipt.pdf", b"pdf-bytes", "application/pdf"),
     ];
 
@@ -333,21 +333,21 @@ async fn multipart_mixes_text_and_several_files_and_skips_unchecked() {
     let body = wire.body_text();
     assert!(body.contains("name=\"name\"\r\n\r\nRingga\r\n"), "{body}");
     assert!(
-        body.contains("filename=\"sawit.jpg\"") && body.contains("jpeg-bytes"),
+        body.contains("filename=\"palm.jpg\"") && body.contains("jpeg-bytes"),
         "{body}"
     );
     assert!(
         body.contains("filename=\"receipt.pdf\"") && body.contains("pdf-bytes"),
         "{body}"
     );
-    assert!(!body.contains("SAWIT10"), "unchecked row not sent: {body}");
+    assert!(!body.contains("PALM10"), "unchecked row not sent: {body}");
 }
 
 #[tokio::test]
 async fn urlencoded_bodies_are_urlencoded_and_skip_unchecked() {
     let (url, server) = serve_once(ok());
     let mut req = post(format!("{url}/login"), BodyType::UrlEncoded);
-    let mut off = field("promo", "SAWIT10");
+    let mut off = field("promo", "PALM10");
     off.enabled = false;
     req.form_data_fields = vec![field("conta", "sync_dep_1"), off, field("modulo", "SYNC")];
 
@@ -365,7 +365,7 @@ async fn raw_json_comments_are_stripped_before_sending() {
     let (url, server) = serve_once(ok());
     let mut req = post(url, BodyType::Raw(RawBodyType::Json));
     req.body =
-        "{\n  // the promo\n  \"code\": \"SAWIT//10\", /* note */ \"url\": \"https://x/y\"\n}"
+        "{\n  // the promo\n  \"code\": \"PALM//10\", /* note */ \"url\": \"https://x/y\"\n}"
             .to_owned();
 
     send_to_test_server(&req).await;
@@ -374,13 +374,13 @@ async fn raw_json_comments_are_stripped_before_sending() {
     let body = wire.body_text();
     assert!(!body.contains("the promo"), "{body}");
     assert!(!body.contains("note"), "{body}");
-    assert!(body.contains("\"SAWIT//10\""), "string kept whole: {body}");
+    assert!(body.contains("\"PALM//10\""), "string kept whole: {body}");
     assert!(
         body.contains("\"https://x/y\""),
         "string kept whole: {body}"
     );
     let parsed: serde_json::Value = serde_json::from_str(&body).expect("valid JSON on the wire");
-    assert_eq!(parsed["code"], "SAWIT//10");
+    assert_eq!(parsed["code"], "PALM//10");
 }
 
 #[tokio::test]

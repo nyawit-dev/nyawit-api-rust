@@ -2830,8 +2830,8 @@ mod import_guard_tests {
     /// A big markdown doc as a form value: brackets, newlines, tabs, well
     /// past any sane input size.
     fn big_markdown() -> String {
-        let para = "# Title\n\nSome **bold** text\twith tabs and [links](https://x.test/y).\n\n- item 1\n- item 2\n";
-        para.repeat(20_000) // ~2 MB
+        let paragraph = "# Title\n\nSome **bold** text\twith tabs and [links](https://x.test/y).\n\n- item 1\n- item 2\n";
+        paragraph.repeat(20_000) // ~2 MB
     }
 
     #[test]

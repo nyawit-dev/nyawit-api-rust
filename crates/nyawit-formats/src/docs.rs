@@ -1125,7 +1125,7 @@ mod tests {
             },
         ];
 
-        let mut collection = Collection::new("Toko API".into());
+        let mut collection = Collection::new("Shop API".into());
         collection.id = "c1".into();
         collection.variables = BTreeMap::from([
             ("baseUrl".to_owned(), "https://api.example.test".to_owned()),
@@ -1193,7 +1193,7 @@ mod tests {
         let (collections, envs) = synthetic();
         let html = generate(&collections, &envs);
         for expected in [
-            "<title>Toko API — API Documentation</title>",
+            "<title>Shop API — API Documentation</title>",
             "users",
             "admin",
             "List &lt;Users&gt; &amp; Co",
@@ -1294,14 +1294,14 @@ mod tests {
 
     #[test]
     fn docs_tags_and_tag_filter_render_like_bruno() {
-        let mut collection = Collection::new("Toko".into());
+        let mut collection = Collection::new("Shop".into());
         collection.id = "c1".into();
-        collection.docs = "# Koleksi Toko\n\n<script>alert(1)</script>".into();
+        collection.docs = "# Shop Collection\n\n<script>alert(1)</script>".into();
         collection.tags = vec!["audit".into()];
         let mut req =
             SavedRequest::new_in_group("c1".into(), Some("g1".into()), "Get Users".into(), 0);
         req.url = "https://x.io/users".into();
-        req.docs = "## Catatan\n\n- item **penting**".into();
+        req.docs = "## Notes\n\n- **important** item".into();
         req.tags = vec!["smoke".into(), "regression".into()];
         let mut other =
             SavedRequest::new_in_group("c1".into(), Some("g1".into()), "Other".into(), 1);
@@ -1325,10 +1325,10 @@ mod tests {
             }],
         };
         let html = generate(std::slice::from_ref(&ic), &[]);
-        assert!(html.contains("Koleksi Toko"), "{html}");
+        assert!(html.contains("Shop Collection"), "{html}");
         assert!(html.contains("Folder users"));
-        assert!(html.contains("Catatan"));
-        assert!(html.contains("<strong>penting</strong>"));
+        assert!(html.contains("Notes"));
+        assert!(html.contains("<strong>important</strong>"));
         assert!(html.contains("smoke") && html.contains("folder-tag"));
         assert!(!html.contains("<script>alert"), "raw HTML escaped");
 
@@ -1347,11 +1347,11 @@ mod tests {
             &["regression".to_owned()],
         );
         assert!(!excluded.contains("Get Users"));
-        assert!(excluded.contains("Koleksi Toko"), "collection docs stay");
+        assert!(excluded.contains("Shop Collection"), "collection docs stay");
         let wrong_case =
             generate_filtered(std::slice::from_ref(&ic), &[], &["SMOKE".to_owned()], &[]);
         assert!(!wrong_case.contains("Get Users"));
-        assert!(wrong_case.contains("Koleksi Toko"));
+        assert!(wrong_case.contains("Shop Collection"));
         assert!(
             !wrong_case.contains("Folder users"),
             "emptied folder dropped"

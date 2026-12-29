@@ -22,6 +22,7 @@ use crate::domain::collection::{Collection, SavedRequest};
 use crate::domain::group::{Group, ImportedGroup};
 use crate::domain::request::{BodyType, KeyValue, RawBodyType};
 use crate::domain::response::HttpResponse;
+use crate::i18n::t;
 use crate::jobs::JobKind;
 use crate::message::{
     AppMsg, ImportMsg, Message, PaletteMsg, RequestMsg, RequestTab, ResponseMsg, SettingsMsg,
@@ -1542,7 +1543,7 @@ fn graphql_subscription_screenshots() {
             "subscription OnPrice($symbol: String!) {\n  priceUpdated(symbol: $symbol) {\n    symbol\n    price\n    tick\n  }\n}"
                 .to_owned(),
         );
-        tab.graphql_variables_editor = make_nyawit_editor("{\n  \"symbol\": \"SAWIT\"\n}", "json");
+        tab.graphql_variables_editor = make_nyawit_editor("{\n  \"symbol\": \"PALM\"\n}", "json");
     }
     std::fs::create_dir_all(&dir).unwrap();
     let shoot = |frames: &mut Frames, state: &AppState, name: &str| {
@@ -1569,7 +1570,7 @@ fn graphql_subscription_screenshots() {
             tab.gql_sub.feed.push(
                 GqlFeedKind::Next,
                 &format!(
-                    "{{\n  \"data\": {{\n    \"priceUpdated\": {{\n      \"symbol\": \"SAWIT\",\n      \"price\": {},\n      \"tick\": {tick}\n    }}\n  }}\n}}",
+                    "{{\n  \"data\": {{\n    \"priceUpdated\": {{\n      \"symbol\": \"PALM\",\n      \"price\": {},\n      \"tick\": {tick}\n    }}\n  }}\n}}",
                     1000 + tick * 25
                 ),
             );
@@ -1686,18 +1687,18 @@ fn response_tools_shots() {
 
     let current = r#"{
   "data": [
-    {"id": 1, "name": "Sawit Emas", "price": 8.95, "stock": 120, "active": true},
-    {"id": 2, "name": "Batu Bara", "price": 12.99, "stock": 45, "active": true},
-    {"id": 3, "name": "Karet Alam", "price": 8.99, "stock": 0, "active": false},
-    {"id": 4, "name": "Kopi Robusta", "price": 21.50, "stock": 78, "active": true}
+    {"id": 1, "name": "Golden Palm", "price": 8.95, "stock": 120, "active": true},
+    {"id": 2, "name": "Coal", "price": 12.99, "stock": 45, "active": true},
+    {"id": 3, "name": "Natural Rubber", "price": 8.99, "stock": 0, "active": false},
+    {"id": 4, "name": "Robusta Coffee", "price": 21.50, "stock": 78, "active": true}
   ],
   "total": 4
 }"#;
     let example_body = r#"{
   "data": [
-    {"id": 1, "name": "Sawit Emas", "price": 7.95, "stock": 140, "active": true},
-    {"id": 2, "name": "Batu Bara", "price": 12.99, "stock": 45, "active": true},
-    {"id": 3, "name": "Karet Alam", "price": 8.99, "stock": 12, "active": true}
+    {"id": 1, "name": "Golden Palm", "price": 7.95, "stock": 140, "active": true},
+    {"id": 2, "name": "Coal", "price": 12.99, "stock": 45, "active": true},
+    {"id": 3, "name": "Natural Rubber", "price": 8.99, "stock": 12, "active": true}
   ],
   "total": 3
 }"#;
@@ -1944,22 +1945,22 @@ fn body_screenshots() {
                 mime_type: None,
             };
         let mut photo = field("f3", "photo", "", FormFieldType::File, true);
-        photo.file_name = Some("sawit.jpg".to_owned());
-        photo.file_path = Some("/home/tuan/Pictures/sawit.jpg".to_owned());
+        photo.file_name = Some("palm.jpg".to_owned());
+        photo.file_path = Some("/home/user/Pictures/palm.jpg".to_owned());
         photo.file_size = Some(248_120);
         photo.mime_type = Some("image/jpeg".to_owned());
         let mut receipt = field("f4", "receipt", "", FormFieldType::File, true);
         receipt.file_name = Some("receipt.pdf".to_owned());
-        receipt.file_path = Some("/home/tuan/Documents/receipt.pdf".to_owned());
+        receipt.file_path = Some("/home/user/Documents/receipt.pdf".to_owned());
         receipt.file_size = Some(91_004);
         receipt.mime_type = Some("application/pdf".to_owned());
         tab.form_fields = vec![
             field("f1", "name", "Ringga", FormFieldType::Text, true),
-            field("f2", "promo", "SAWIT10", FormFieldType::Text, false),
+            field("f2", "promo", "PALM10", FormFieldType::Text, false),
             photo,
             receipt,
         ];
-        tab.body_file_path = "/home/tuan/Downloads/movie.bin".to_owned();
+        tab.body_file_path = "/home/user/Downloads/movie.bin".to_owned();
         tab.body_file_name = "movie.bin".to_owned();
         tab.body_file_size = Some(6 * 1024 * 1024);
         tab.body_file_mime = "application/octet-stream".to_owned();
@@ -1994,12 +1995,12 @@ fn body_screenshots() {
         (
             BodyType::Raw(RawBodyType::Json),
             "04-raw-json.png",
-            "{\n  // promo from the campaign\n  \"promoCode\": \"SAWIT10\",\n  \"note\": \"see https://example.com/a//b\"\n}",
+            "{\n  // promo from the campaign\n  \"promoCode\": \"PALM10\",\n  \"note\": \"see https://example.com/a//b\"\n}",
         ),
         (
             BodyType::Raw(RawBodyType::Xml),
             "05-raw-xml.png",
-            "<booking><promoCode>SAWIT10</promoCode></booking>",
+            "<booking><promoCode>PALM10</promoCode></booking>",
         ),
         (BodyType::Binary, "06-binary.png", ""),
         (
@@ -2015,7 +2016,7 @@ fn body_screenshots() {
                 let _ = tab.replace_body_text(text.to_owned());
             }
             tab.graphql_variables_editor = make_nyawit_editor(
-                "{\n  \"promoCode\": \"SAWIT10\",\n  \"bookingId\": \"bk_123\"\n}",
+                "{\n  \"promoCode\": \"PALM10\",\n  \"bookingId\": \"bk_123\"\n}",
                 "json",
             );
         }
@@ -2094,21 +2095,21 @@ fn tab_overflow_collapse_shots() {
         image::save_buffer(&path, &pixels, 930, 800, image::ColorType::Rgba8).unwrap();
         eprintln!("SHOT {name} -> {}", path.display());
     };
-    shoot(&mut frames, &state, "01-sempit-tab-overflow.png");
+    shoot(&mut frames, &state, "01-narrow-tab-overflow.png");
     state.chrome.open_menu = Some(crate::message::MenuId::RequestTabsOverflow);
-    shoot(&mut frames, &state, "02-menu-overflow-tabukak.png");
+    shoot(&mut frames, &state, "02-menu-overflow-open.png");
     state.chrome.open_menu = None;
     state.window_prefs.response_collapsed = true;
-    shoot(&mut frames, &state, "03-response-tatutuik-panuah.png");
+    shoot(&mut frames, &state, "03-response-closed-full.png");
     state.window_prefs.response_collapsed = false;
     state.window_prefs.request_collapsed = true;
-    shoot(&mut frames, &state, "04-request-tatutuik-panuah.png");
+    shoot(&mut frames, &state, "04-request-closed-full.png");
     state.window_prefs.request_collapsed = false;
-    shoot(&mut frames, &state, "05-dibukak-baliak.png");
+    shoot(&mut frames, &state, "05-reopened.png");
 }
 
 /// Extensions manage screenshots for review: Installed (defaults
-/// enabled), one detail, Siang theme active, and the Test Script
+/// enabled), one detail, Daylight theme active, and the Test Script
 /// snippet insert row. Payloads are copied from the registry repo
 /// checkout (`NYAWIT_EXT_REGISTRY_DIR`, default
 /// `~/workspace/nyawit-extensions/apps/nyawit-api/extensions`).
@@ -2152,8 +2153,8 @@ fn extension_manage_screenshots() {
             }
         }
     }
-    // Catalog + installed records, defaults enabled (Siang off:
-    // Hutan is the one active theme until the user switches).
+    // Catalog + installed records, defaults enabled (Daylight off:
+    // Forest is the one active theme until the user switches).
     let entry = |id: &str, name: &str, kind: &str, desc: &str, perms: &str| {
         format!(
             r#"{{"id":"{id}","name":"{name}","kind":"{kind}","description":"{desc}","publisher":{{"name":"Nyawit Dev","verified":true}},"license":"GPL-3.0-or-later","installs":0,"versions":[{{"version":"0.1.0","api-version":"0.1.0","released-at":"2026-12-24","yanked":false,"permissions":{perms},"download":{{"url":"https://example.com/{id}.nyawit-ext","sha256":"{}","size":10,"signature":{{"key-id":"k1","value":"{}"}}}}}}]}}"#,
@@ -2164,45 +2165,45 @@ fn extension_manage_screenshots() {
     let catalog_json = format!(
         r#"{{"extensions":[{},{},{},{},{}]}}"#,
         entry(
-            "dev.nyawit.theme-hutan",
-            "Hutan",
+            "dev.nyawit.theme-forest",
+            "Forest",
             "theme",
-            "Tema hijau hutan bawaan Nyawit.",
+            &t!("extensions.sample.forest_theme_desc"),
             "[]"
         ),
         entry(
-            "dev.nyawit.theme-siang",
-            "Siang",
+            "dev.nyawit.theme-daylight",
+            "Daylight",
             "theme",
-            "Tema terang bawaan Nyawit.",
+            &t!("extensions.sample.daylight_theme_desc"),
             "[]"
         ),
         entry(
-            "dev.nyawit.icons-dasar",
-            "Ikon Dasar",
+            "dev.nyawit.icons-basic",
+            "Basic Icons",
             "icons",
-            "Paket ikon dasar bawaan Nyawit.",
+            &t!("extensions.sample.basic_icons_desc"),
             "[]"
         ),
         entry(
-            "dev.nyawit.snippets-dasar",
-            "Snippet Dasar",
+            "dev.nyawit.snippets-basic",
+            "Basic Snippets",
             "snippets",
-            "Snippet request dan skrip bawaan Nyawit.",
+            &t!("extensions.sample.basic_snippets_desc"),
             "[]"
         ),
         entry(
             "nyawit.example-auth",
             "Example Auth",
             "auth",
-            "Contoh ekstensi auth: menambah header X-Nyawit-Signature.",
+            &t!("extensions.sample.example_auth_desc"),
             r#"["auth.sign","variables.read"]"#
         ),
     );
     let catalog = nyawit_extensions::parse_registry_catalog(catalog_json.as_bytes())
         .expect("shot catalog parses");
     for ext in &catalog.extensions {
-        let enabled = ext.id != nyawit_extensions::THEME_SIANG_ID;
+        let enabled = ext.id != nyawit_extensions::THEME_DAYLIGHT_ID;
         state
             .extension_ui
             .installed
@@ -2228,18 +2229,18 @@ fn extension_manage_screenshots() {
     state.extension_ui.catalogs.put(catalog);
     state.extension_ui.catalog_status = crate::ui::sidebar::extensions::CatalogStatus::Loaded;
     if let Ok((manifest, payload)) =
-        nyawit_extensions::load_theme(&ext_dir, nyawit_extensions::THEME_HUTAN_ID)
+        nyawit_extensions::load_theme(&ext_dir, nyawit_extensions::THEME_FOREST_ID)
     {
         crate::ui::theme::Palette::set_extension_theme(
-            nyawit_extensions::THEME_HUTAN_ID,
+            nyawit_extensions::THEME_FOREST_ID,
             &manifest.name,
             &payload,
         );
     }
     if let Ok((_manifest, pack)) =
-        nyawit_extensions::load_icons(&ext_dir, nyawit_extensions::ICONS_DASAR_ID)
+        nyawit_extensions::load_icons(&ext_dir, nyawit_extensions::ICONS_BASIC_ID)
     {
-        crate::ui::icons::set_extension_icons(nyawit_extensions::ICONS_DASAR_ID, pack);
+        crate::ui::icons::set_extension_icons(nyawit_extensions::ICONS_BASIC_ID, pack);
     }
     state.sidebar.panel = crate::message::SidebarPanel::Extensions;
     state.sidebar.extension_tab = crate::ui::sidebar::extensions::ExtTab::Installed;
@@ -2264,15 +2265,15 @@ fn extension_manage_screenshots() {
     // 2. Detail of the auth extension (header, action bar, permissions).
     state.sidebar.extension_selected = Some(nyawit_extensions::EXAMPLE_AUTH_ID.to_owned());
     shoot(&mut frames, &state, "20b-extension-detail.png");
-    // 3. Siang switched on: it replaces Hutan as the active theme.
+    // 3. Daylight switched on: it replaces Forest as the active theme.
     let _ = crate::app::update::update(
         &mut state,
         Message::Sidebar(SidebarMsg::ExtensionToggled(
-            nyawit_extensions::THEME_SIANG_ID.to_owned(),
+            nyawit_extensions::THEME_DAYLIGHT_ID.to_owned(),
         )),
     );
-    state.sidebar.extension_selected = Some(nyawit_extensions::THEME_SIANG_ID.to_owned());
-    shoot(&mut frames, &state, "20c-extensions-siang-active.png");
+    state.sidebar.extension_selected = Some(nyawit_extensions::THEME_DAYLIGHT_ID.to_owned());
+    shoot(&mut frames, &state, "20c-extensions-daylight-active.png");
     // 4. Test Script with the snippet insert row; insert one.
     state.sidebar.panel = crate::message::SidebarPanel::Collections;
     state.collections.push(Collection {
@@ -2347,7 +2348,7 @@ fn extension_gap_screenshots() {
         .expect("install importer");
     state
         .extension_ui
-        .add_store("Toko Komunitas", "https://example.com/toko")
+        .add_store(&t!("extensions.sample.community_store_name"), "https://example.com/store")
         .expect("add custom store");
     state.extension_ui.corrupt.insert(
         importer.to_owned(),
@@ -2361,7 +2362,9 @@ fn extension_gap_screenshots() {
     std::fs::write(
         source.join("extension.toml"),
         format!(
-            "id = \"{importer}\"\nname = \"Importer Dev\"\nversion = \"2.1.0\"\napi-version = \"0.1.0\"\nkind = \"importer\"\ndescription = \"Versi dev lokal Postman Importer Plus.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = [\"collections.write\", \"variables.read\"]\nentry = \"importer.wasm\"\n"
+            "id = \"{importer}\"\nname = \"Importer Dev\"\nversion = \"2.1.0\"\napi-version = \"0.1.0\"\nkind = \"importer\"\ndescription = \"{desc}\"\nauthor = \"{author}\"\nlicense = \"MIT\"\npermissions = [\"collections.write\", \"variables.read\"]\nentry = \"importer.wasm\"\n",
+            desc = t!("extensions.sample.dev_importer_desc"),
+            author = t!("extensions.sample.dev_importer_author"),
         ),
     )
     .unwrap();

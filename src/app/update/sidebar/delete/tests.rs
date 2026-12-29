@@ -299,12 +299,12 @@ fn an_undone_environment_comes_back_with_its_values_and_active_state() {
 #[test]
 fn deleting_a_folder_collection_removes_its_folder_manifest_entry_and_registry_entry() {
     let (mut state, _dir) = app();
-    let root = state.workspace_dir.join("collections").join("satu");
-    nyawit_store::collection_folder::create(&root, "Satu").unwrap();
+    let root = state.workspace_dir.join("collections").join("one");
+    nyawit_store::collection_folder::create(&root, "One").unwrap();
     let manifest = nyawit_store::bruno_workspace::WorkspaceManifest {
         name: "WS".to_owned(),
         collections: vec![nyawit_store::bruno_workspace::WorkspaceCollectionRef {
-            name: "Satu".to_owned(),
+            name: "One".to_owned(),
             path: root.clone(),
             remote: None,
         }],
@@ -313,8 +313,8 @@ fn deleting_a_folder_collection_removes_its_folder_manifest_entry_and_registry_e
     };
     nyawit_store::bruno_workspace::write_manifest(&state.workspace_dir, &manifest).unwrap();
     state.collections.push(Collection {
-        id: "satu-fold".into(),
-        name: "Satu".into(),
+        id: "one-fold".into(),
+        name: "One".into(),
         created_at: 0,
         source: None,
         variables: Default::default(),
@@ -326,8 +326,8 @@ fn deleting_a_folder_collection_removes_its_folder_manifest_entry_and_registry_e
     });
     state
         .folder_collections
-        .insert("satu-fold".to_owned(), root.clone());
-    state.collection_folders.open(&root, "Satu").unwrap();
+        .insert("one-fold".to_owned(), root.clone());
+    state.collection_folders.open(&root, "One").unwrap();
     state.environments.push(AppEnvironment {
         id: "folder-env".into(),
         name: "Folder env".into(),
@@ -343,7 +343,7 @@ fn deleting_a_folder_collection_removes_its_folder_manifest_entry_and_registry_e
 
     let _ = send(
         &mut state,
-        SidebarMsg::DeleteAsked(DeleteTarget::Collection("satu-fold".into())),
+        SidebarMsg::DeleteAsked(DeleteTarget::Collection("one-fold".into())),
     );
     let _ = send(&mut state, SidebarMsg::DeleteConfirmed);
 
@@ -366,7 +366,7 @@ fn deleting_a_folder_collection_removes_its_folder_manifest_entry_and_registry_e
         "its folder environments go with it"
     );
     assert!(state.collections.is_empty());
-    assert!(!state.folder_collections.contains_key("satu-fold"));
+    assert!(!state.folder_collections.contains_key("one-fold"));
 }
 
 #[test]

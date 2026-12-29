@@ -8,7 +8,7 @@
 //! version = "0.1.0"
 //! api-version = "0.4.0"
 //! kind = "auth"
-//! description = "Tanda tangan request contoh."
+//! description = "Example request signer."
 //! author = "Nyawit Dev"
 //! license = "MIT"
 //! permissions = ["auth.sign", "variables.read"]
@@ -148,7 +148,7 @@ impl ExtensionKind {
         )
     }
 
-    /// The kind-permission matrix of the standard (section 2 "izin khas",
+    /// The kind-permission matrix of the standard (section 2, kind permissions,
     /// plus `variables.read` where a guest plausibly reads non-secret
     /// variables): a manifest declaring a permission outside its kind's
     /// row is rejected, so a theme can never ask for `network` and an
@@ -373,8 +373,8 @@ fn default_view_location() -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
-    /// Unique id, `publisher.nama-ekstensi` (further dot segments are
-    /// allowed, e.g. `dev.nyawit.theme-hutan`).
+    /// Unique id, `publisher.extension-name` (further dot segments are
+    /// allowed, e.g. `dev.nyawit.theme-forest`).
     pub id: String,
     /// Human-readable name shown in the UI.
     pub name: String,

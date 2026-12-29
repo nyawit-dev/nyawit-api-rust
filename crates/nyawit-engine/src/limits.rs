@@ -1,35 +1,35 @@
-//! Batas sandbox yang ditegakkan interpreter.
+//! Sandbox limits enforced by the interpreter.
 //!
-//! Nilai `0` pada sebuah field berarti batas itu dimatikan, kecuali
-//! `max_call_depth` yang tetap dibatasi keras secara internal demi
-//! melindungi stack proses host. Default-nya konservatif dan cocok untuk
-//! skrip pre-request/test yang pendek.
+//! A value of `0` in a field disables that limit, except for
+//! `max_call_depth`, which stays hard-capped internally to protect the
+//! host process stack. The defaults are conservative and suit short
+//! pre-request/test scripts.
 
-/// Batas sumber daya untuk satu kali [`crate::Engine::run`].
+/// Resource limits for one [`crate::Engine::run`] call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// Jumlah langkah maksimum. Satu langkah kira-kira satu statement atau
-    /// satu evaluasi ekspresi; loop dan panggilan fungsi ikut terhitung.
+    /// Maximum number of steps. One step is roughly one statement or one
+    /// expression evaluation; loops and function calls count too.
     pub max_steps: u64,
-    /// Batas waktu dinding dalam milidetik, diperiksa berkala selama jalan.
+    /// Wall-clock time limit in milliseconds, checked periodically while running.
     pub timeout_ms: u64,
-    /// Perkiraan kumulatif alokasi string/list/map dalam byte. Ini
-    /// perkiraan konservatif (alokasi yang sudah dibebaskan tetap
-    /// terhitung), bukan pengukuran memori proses yang sebenarnya.
+    /// Cumulative estimate of string/list/map allocations, in bytes. This
+    /// is a conservative estimate (freed allocations still count), not a
+    /// measurement of actual process memory.
     pub max_memory_bytes: usize,
-    /// Kedalaman panggilan fungsi pengguna maksimum (rekursi).
+    /// Maximum user-function call depth (recursion).
     pub max_call_depth: usize,
-    /// Panjang maksimum satu string, dalam byte.
+    /// Maximum length of a single string, in bytes.
     pub max_string_len: usize,
-    /// Jumlah elemen maksimum satu list atau map.
+    /// Maximum number of elements in a single list or map.
     pub max_collection_len: usize,
-    /// Ukuran maksimum sumber skrip dalam byte; diperiksa sebelum
-    /// lexer/parser berjalan.
+    /// Maximum script source size in bytes; checked before the
+    /// lexer/parser run.
     pub max_source_bytes: usize,
-    /// Kedalaman bersarang maksimum satu nilai list/map (global, hasil
-    /// builtin/host, literal, hasil penggabungan). Melampauinya error
-    /// batas, bukan rekursi tak terkendali saat nilai ditampilkan,
-    /// diserialkan, atau dibuang.
+    /// Maximum nesting depth of a single list/map value (globals,
+    /// builtin/host results, literals, concatenation results). Exceeding
+    /// it is a limit error, not unbounded recursion when the value is
+    /// displayed, serialized, or dropped.
     pub max_value_depth: usize,
 }
 
@@ -49,7 +49,7 @@ impl Default for Limits {
 }
 
 impl Limits {
-    /// Batas longgar untuk pemakaian interaktif/tes, tetap terbatas.
+    /// Loose limits for interactive/test use, still bounded.
     pub fn relaxed() -> Self {
         Self {
             max_steps: 100_000_000,

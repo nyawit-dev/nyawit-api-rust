@@ -435,7 +435,7 @@ fn commands(corpus: &Corpus<'_>, query: &str, browsing: bool) -> Vec<Hit> {
         );
         if rank(
             &label,
-            &[&workspace.name, "switch workspace", "pindah workspace"],
+            &[&workspace.name, "switch workspace"],
             query,
         )
         .is_some()

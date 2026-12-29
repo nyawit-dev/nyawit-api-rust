@@ -790,8 +790,8 @@ impl ScriptState {
         if let Some(remaining) = self.remaining() {
             timeout = timeout.min(remaining.max(Duration::from_millis(1)));
         }
-        // Satu stack crypto: provider aws-lc yang sama dengan
-        // reqwest/tonic, bukan ring bawaan feature "rustls" ureq.
+        // One crypto stack: the same aws-lc provider as
+        // reqwest/tonic, not the ring ureq's "rustls" feature bundles.
         let mut config = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
             .http_status_as_error(false);
@@ -2110,8 +2110,8 @@ mod tests {
         let engine = Engine::new();
         let effects = engine
             .run(
-                "log(\"halo\", 201); print(\"juga\"); \
-                 test(\"dibuat\", response.status == 201); \
+                "log(\"hello\", 201); print(\"also\"); \
+                 test(\"created\", response.status == 201); \
                  set_var(\"saved\", 7);",
                 input(),
             )
@@ -2119,10 +2119,10 @@ mod tests {
         assert_eq!(
             effects,
             [
-                Effect::Log("halo 201".into()),
-                Effect::Log("juga".into()),
+                Effect::Log("hello 201".into()),
+                Effect::Log("also".into()),
                 Effect::Test {
-                    name: "dibuat".into(),
+                    name: "created".into(),
                     passed: true,
                     error: None
                 },
@@ -2183,7 +2183,7 @@ mod tests {
             assert!(err.to_string().contains("argument"), "{source}: {err}");
         }
         let err = engine
-            .run("tidak_ada(1)", input())
+            .run("no_such_function(1)", input())
             .expect_err("unknown function");
         let message = err.to_string();
         for name in HOST_NAMES {
@@ -2289,7 +2289,7 @@ mod tests {
             "let y = a ?? b;",
             "let y = a?.b;",
             "x++;",
-            "let s = `halo ${name}`;",
+            "let s = `hello ${name}`;",
             "fetch('https://api.example');",
             "JSON.parse(response.body);",
             "const data = JSON.parse(res.body);",

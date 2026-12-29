@@ -87,7 +87,7 @@ pub enum StoreKind {
 /// One marketplace store: a catalog endpoint the application reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Store {
-    /// Stable slug (`nyawit-official`, `toko-saya`); installed
+    /// Stable slug (`nyawit-official`, `my-shop`); installed
     /// records reference the store by this id.
     pub id: String,
     /// Human-readable name shown in the UI.
@@ -1190,10 +1190,10 @@ pub(crate) mod tests {
 
     pub(crate) fn catalog_extension() -> CatalogExtension {
         CatalogExtension {
-            id: "dev.contoh.auth".to_owned(),
-            name: "Contoh Auth".to_owned(),
-            publisher: "Contoh".to_owned(),
-            description: "Ekstensi contoh.".to_owned(),
+            id: "dev.example.auth".to_owned(),
+            name: "Example Auth".to_owned(),
+            publisher: "Example".to_owned(),
+            description: "Example extension.".to_owned(),
             kind: ExtensionKind::Auth,
             target_apps: vec!["nyawit-api".to_owned()],
             license: "MIT".to_owned(),
@@ -1224,7 +1224,7 @@ pub(crate) mod tests {
             .set_enabled(OFFICIAL_STORE_ID, false)
             .expect("official store may be disabled");
         assert_eq!(registry.enabled_stores().count(), 0);
-        assert!(Store::custom_with_id(OFFICIAL_STORE_ID, "Palsu", "https://example.com").is_err());
+        assert!(Store::custom_with_id(OFFICIAL_STORE_ID, "Fake", "https://example.com").is_err());
         assert!(registry.add_custom(Store::official()).is_err());
     }
 
@@ -1234,7 +1234,7 @@ pub(crate) mod tests {
         // custom: neither reads as the official store, and
         // neither can be removed through the registry.
         let mut wrong_id = Store::official();
-        wrong_id.id = "toko-palsu".to_owned();
+        wrong_id.id = "fake-shop".to_owned();
         assert!(!wrong_id.is_official());
         let mut wrong_kind = Store::official();
         wrong_kind.kind = StoreKind::Custom;
@@ -1249,35 +1249,35 @@ pub(crate) mod tests {
         let mut registry = StoreRegistry::new();
         registry.stores.push(wrong_id);
         assert!(matches!(
-            registry.remove("toko-palsu"),
+            registry.remove("fake-shop"),
             Err(ExtensionError::OfficialStoreProtected)
         ));
 
         // A renamed official store is as tampered as a repointed
         // one.
         let mut registry = StoreRegistry::new();
-        registry.stores[0].name = "Official Palsu".to_owned();
+        registry.stores[0].name = "Official Fake".to_owned();
         assert!(registry.validate().is_err());
     }
 
     #[test]
     fn custom_store_url_rules() {
-        let store = Store::custom("Toko Saya", "https://example.com/toko/").expect("custom");
-        assert_eq!(store.id, "toko-saya");
-        assert_eq!(store.url, "https://example.com/toko");
-        assert!(Store::custom("Lokal", "http://localhost:8080/toko").is_ok());
-        assert!(Store::custom("Lokal", "http://127.0.0.1/toko").is_ok());
+        let store = Store::custom("My Shop", "https://example.com/shop/").expect("custom");
+        assert_eq!(store.id, "my-shop");
+        assert_eq!(store.url, "https://example.com/shop");
+        assert!(Store::custom("Local", "http://localhost:8080/shop").is_ok());
+        assert!(Store::custom("Local", "http://127.0.0.1/shop").is_ok());
         for bad in [
-            "http://example.com/toko",
-            "ftp://example.com/toko",
-            "https://user:pass@example.com/toko",
-            "https://example.com/toko#frag",
-            "example.com/toko",
-            "https:///toko",
+            "http://example.com/shop",
+            "ftp://example.com/shop",
+            "https://user:pass@example.com/shop",
+            "https://example.com/shop#frag",
+            "example.com/shop",
+            "https:///shop",
             "",
         ] {
             assert!(
-                Store::custom("Buruk", bad).is_err(),
+                Store::custom("Bad", bad).is_err(),
                 "{bad:?} must be rejected"
             );
         }
@@ -1287,22 +1287,22 @@ pub(crate) mod tests {
     fn duplicate_custom_store_refused() {
         let mut registry = StoreRegistry::new();
         registry
-            .add_custom(Store::custom("Toko Saya", "https://example.com/toko").expect("custom"))
+            .add_custom(Store::custom("My Shop", "https://example.com/shop").expect("custom"))
             .expect("add");
-        let same_id = Store::custom("Toko Saya", "https://lain.example.com").expect("custom");
+        let same_id = Store::custom("My Shop", "https://other.example.com").expect("custom");
         assert!(matches!(
             registry.add_custom(same_id),
             Err(ExtensionError::DuplicateStore(_))
         ));
-        let same_url = Store::custom("Toko Lain", "https://example.com/toko/").expect("custom");
+        let same_url = Store::custom("Other Shop", "https://example.com/shop/").expect("custom");
         assert!(matches!(
             registry.add_custom(same_url),
             Err(ExtensionError::DuplicateStore(_))
         ));
-        let removed = registry.remove("toko-saya").expect("remove custom");
-        assert_eq!(removed.id, "toko-saya");
+        let removed = registry.remove("my-shop").expect("remove custom");
+        assert_eq!(removed.id, "my-shop");
         assert!(matches!(
-            registry.remove("toko-saya"),
+            registry.remove("my-shop"),
             Err(ExtensionError::StoreNotFound(_))
         ));
     }
@@ -1310,7 +1310,7 @@ pub(crate) mod tests {
     #[test]
     fn tampered_official_url_refused_on_load() {
         let mut registry = StoreRegistry::new();
-        registry.stores[0].url = "https://jahat.example.com".to_owned();
+        registry.stores[0].url = "https://evil.example.com".to_owned();
         assert!(matches!(
             registry.validate(),
             Err(ExtensionError::OfficialStoreProtected)
@@ -1359,7 +1359,7 @@ pub(crate) mod tests {
             );
         }
 
-        let custom = Store::custom("Toko Saya", "https://example.com").expect("custom");
+        let custom = Store::custom("My Shop", "https://example.com").expect("custom");
         let mut custom_catalog = catalog(&custom);
         custom_catalog.extensions[0].verified = false;
         custom_catalog.extensions[0].versions[0].signature = None;
@@ -1410,11 +1410,11 @@ pub(crate) mod tests {
 
     #[test]
     fn checksum_verification_is_case_insensitive_and_strict() {
-        verify_checksum("dev.contoh.auth", CHECKSUM, &CHECKSUM.to_uppercase())
+        verify_checksum("dev.example.auth", CHECKSUM, &CHECKSUM.to_uppercase())
             .expect("same digest, other case");
         let other = "f".repeat(64);
-        assert!(verify_checksum("dev.contoh.auth", CHECKSUM, &other).is_err());
-        assert!(verify_checksum("dev.contoh.auth", CHECKSUM, "pendek").is_err());
+        assert!(verify_checksum("dev.example.auth", CHECKSUM, &other).is_err());
+        assert!(verify_checksum("dev.example.auth", CHECKSUM, "short").is_err());
         assert!(valid_checksum_sha256(CHECKSUM));
         assert!(!valid_checksum_sha256(&CHECKSUM[..63]));
     }
@@ -1423,25 +1423,25 @@ pub(crate) mod tests {
     fn signature_field_validation() {
         let good = Signature {
             algorithm: SignatureAlgorithm::Ed25519,
-            key_id: "kunci-1".to_owned(),
+            key_id: "key-1".to_owned(),
             value: SIGNATURE_HEX.to_owned(),
         };
-        good.validate("dev.contoh.auth").expect("hex signature");
+        good.validate("dev.example.auth").expect("hex signature");
         let mut base64 = good.clone();
         base64.value = "A".repeat(87) + "=";
         base64
-            .validate("dev.contoh.auth")
+            .validate("dev.example.auth")
             .expect("base64 signature");
         let mut short = good.clone();
         short.value = "abcd".to_owned();
-        assert!(short.validate("dev.contoh.auth").is_err());
+        assert!(short.validate("dev.example.auth").is_err());
         let mut no_key = good;
         no_key.key_id = "  ".to_owned();
-        assert!(no_key.validate("dev.contoh.auth").is_err());
+        assert!(no_key.validate("dev.example.auth").is_err());
     }
 
     /// A real signature from the live official catalog
-    /// (`dev.nyawit.theme-hutan` 0.1.0 in `nyawit-extensions`
+    /// (`dev.nyawit.theme-forest` 0.1.0 in `nyawit-extensions`
     /// `apps/nyawit-api/index.json`), so the pinned key, the
     /// key-id and the payload construction are held to the
     /// registry as published, not to a fixture invented here.
@@ -1460,7 +1460,7 @@ pub(crate) mod tests {
     fn official_signature_verifies_against_the_pinned_key() {
         let apps = vec!["nyawit-api".to_owned()];
         verify_official_signature(
-            "dev.nyawit.theme-hutan",
+            "dev.nyawit.theme-forest",
             &Version::new(0, 1, 0),
             OFFICIAL_SHA,
             &apps,
@@ -1475,7 +1475,7 @@ pub(crate) mod tests {
         )
         .to_owned();
         verify_official_signature(
-            "dev.nyawit.theme-hutan",
+            "dev.nyawit.theme-forest",
             &Version::new(0, 1, 0),
             OFFICIAL_SHA,
             &apps,
@@ -1495,7 +1495,7 @@ pub(crate) mod tests {
         for (label, id, ver, sha, target, signature) in [
             (
                 "swapped checksum",
-                "dev.nyawit.theme-hutan",
+                "dev.nyawit.theme-forest",
                 version,
                 swapped_sha.as_str(),
                 apps.clone(),
@@ -1503,7 +1503,7 @@ pub(crate) mod tests {
             ),
             (
                 "other extension",
-                "dev.nyawit.theme-siang",
+                "dev.nyawit.theme-daylight",
                 version,
                 OFFICIAL_SHA,
                 apps.clone(),
@@ -1511,7 +1511,7 @@ pub(crate) mod tests {
             ),
             (
                 "other version",
-                "dev.nyawit.theme-hutan",
+                "dev.nyawit.theme-forest",
                 Version::new(0, 2, 0),
                 OFFICIAL_SHA,
                 apps.clone(),
@@ -1519,7 +1519,7 @@ pub(crate) mod tests {
             ),
             (
                 "other target apps",
-                "dev.nyawit.theme-hutan",
+                "dev.nyawit.theme-forest",
                 version,
                 OFFICIAL_SHA,
                 vec!["nyawit-editor".to_owned()],
@@ -1527,7 +1527,7 @@ pub(crate) mod tests {
             ),
             (
                 "unsigned",
-                "dev.nyawit.theme-hutan",
+                "dev.nyawit.theme-forest",
                 version,
                 OFFICIAL_SHA,
                 apps.clone(),
@@ -1545,10 +1545,10 @@ pub(crate) mod tests {
         // A signature naming another key is refused even before
         // the cryptographic check: only the pinned key is official.
         let mut foreign = good;
-        foreign.key_id = "kunci-lain-2026".to_owned();
+        foreign.key_id = "other-key-2026".to_owned();
         assert!(matches!(
             verify_official_signature(
-                "dev.nyawit.theme-hutan",
+                "dev.nyawit.theme-forest",
                 &version,
                 OFFICIAL_SHA,
                 &apps,

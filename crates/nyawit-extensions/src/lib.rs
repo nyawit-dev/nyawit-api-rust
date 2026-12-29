@@ -99,7 +99,7 @@ pub use component_host::{
     validate_ui_tree,
 };
 pub use data::{
-    ComponentStylePayload, ICONS_DASAR_ID, IconPack, PackIcon, THEME_HUTAN_ID, THEME_SIANG_ID,
+    ComponentStylePayload, ICONS_BASIC_ID, IconPack, PackIcon, THEME_FOREST_ID, THEME_DAYLIGHT_ID,
     ThemePayload, load_all_component_styles, load_all_icon_packs, load_all_themes, load_icons,
     load_theme, parse_component_style, parse_component_styles, parse_hex_color, parse_icon_packs,
     parse_icons, parse_theme, parse_themes,
@@ -152,7 +152,7 @@ pub use registry::{
     parse_registry_catalog, parse_store_catalog, verify_plan_trust,
 };
 pub use scan::{DiscoveredExtension, MANIFEST_FILE_NAME, ScanError, ScanReport, scan_extensions};
-pub use snippets::{SNIPPETS_DASAR_ID, Snippet, load_snippets, parse_snippets};
+pub use snippets::{SNIPPETS_BASIC_ID, Snippet, load_snippets, parse_snippets};
 pub use storage::{
     ExtensionStorage, MAX_STORAGE_KEY_BYTES, MAX_STORAGE_KEYS, MAX_STORAGE_VALUE_BYTES,
 };

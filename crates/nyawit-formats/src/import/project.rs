@@ -2153,7 +2153,7 @@ fn project_readme(collection: &ImportedCollection, environments: &[AppEnvironmen
 mod tests {
     use super::*;
 
-    /// End-to-end check against a real project folder on disk (the Kasir
+    /// End-to-end check against a real project folder on disk (the Cashier
     /// reference folder), enabled only when `NYAWIT_PROJECT_FIXTURE_DIR`
     /// names one: imports it, then exports and re-imports it. Skipped
     /// (not failed) in normal runs where the folder is absent.
@@ -2264,7 +2264,7 @@ mod tests {
     }
 
     const MANIFEST: &str =
-        r#"{"schema_version":"1.0","id":"ignored-id","name":"Kasir","description":""}"#;
+        r#"{"schema_version":"1.0","id":"ignored-id","name":"Cashier","description":""}"#;
 
     fn native_files() -> Vec<(String, String)> {
         let bearer = r##"{
@@ -2315,7 +2315,7 @@ mod tests {
     fn native_folder_imports_nested_groups_auths_and_environments() {
         let outcome = import_project(&native_files()).expect("imports");
         let ic = &outcome.collections[0];
-        assert_eq!(ic.collection.name, "Kasir");
+        assert_eq!(ic.collection.name, "Cashier");
         assert_ne!(ic.collection.id, "ignored-id");
 
         let login = find(ic, "Login");
@@ -2398,15 +2398,15 @@ mod tests {
         vec![
             (
                 "opencollection.yml".into(),
-                "opencollection: 1.0.0\ninfo:\n  name: Toko API\n  tags:\n    - audit\n  description: Koleksi toko\nbundled: false\ndocs:\n  content: |-\n    # Koleksi Toko\n\n    Dokumentasi **collection**.\n  type: text/markdown\n".into(),
+                "opencollection: 1.0.0\ninfo:\n  name: Shop API\n  tags:\n    - audit\n  description: Shop collection\nbundled: false\ndocs:\n  content: |-\n    # Shop Collection\n\n    **Collection** documentation.\n  type: text/markdown\n".into(),
             ),
             (
                 "users/folder.yml".into(),
-                "info:\n  name: users\n  type: folder\n  seq: 1\n  tags:\n    - folder-tag\nrequest:\n  auth: inherit\ndocs:\n  content: |-\n    # Folder users\n\n    Semua endpoint **users**.\n  type: text/markdown\n".into(),
+                "info:\n  name: users\n  type: folder\n  seq: 1\n  tags:\n    - folder-tag\nrequest:\n  auth: inherit\ndocs:\n  content: |-\n    # Folder users\n\n    All **users** endpoints.\n  type: text/markdown\n".into(),
             ),
             (
                 "users/get-users.yml".into(),
-                "info:\n  name: Get Users\n  type: http\n  seq: 1\n  tags:\n    - smoke\n    - regression\nhttp:\n  method: GET\n  url: https://x.io/users\nruntime:\n  assertions:\n    - expression: res.status\n      operator: eq\n      value: \"200\"\n    - expression: res.body.ok\n      operator: isTruthy\n      disabled: true\ndocs: |\n  # Get Users\n\n  Isi **penting**.\n".into(),
+                "info:\n  name: Get Users\n  type: http\n  seq: 1\n  tags:\n    - smoke\n    - regression\nhttp:\n  method: GET\n  url: https://x.io/users\nruntime:\n  assertions:\n    - expression: res.status\n      operator: eq\n      value: \"200\"\n    - expression: res.body.ok\n      operator: isTruthy\n      disabled: true\ndocs: |\n  # Get Users\n\n  **Important** content.\n".into(),
             ),
         ]
     }
@@ -2416,14 +2416,14 @@ mod tests {
         let outcome = import_project(&bruno_tree_files()).expect("imports");
         let ic = &outcome.collections[0];
         assert_eq!(ic.collection.tags, ["audit"]);
-        assert_eq!(ic.collection.description, "Koleksi toko");
-        assert!(ic.collection.docs.contains("# Koleksi Toko"));
+        assert_eq!(ic.collection.description, "Shop collection");
+        assert!(ic.collection.docs.contains("# Shop Collection"));
         let users = group(&ic.groups, "users");
         assert_eq!(users.tags, ["folder-tag"]);
-        assert!(users.docs.contains("Semua endpoint"));
+        assert!(users.docs.contains("All **users** endpoints"));
         let req = find(ic, "Get Users");
         assert_eq!(req.tags, ["smoke", "regression"]);
-        assert!(req.docs.contains("Isi **penting**."));
+        assert!(req.docs.contains("**Important** content."));
         assert_eq!(req.assertions.len(), 2);
         assert!(req.assertions[0].enabled);
         assert!(!req.assertions[1].enabled, "disabled stays disabled");
@@ -2453,12 +2453,12 @@ mod tests {
         let back = import_project(&files).expect("saved tree imports");
         let back_ic = &back.collections[0];
         assert_eq!(back_ic.collection.tags, ["audit"]);
-        assert!(back_ic.collection.docs.contains("# Koleksi Toko"));
+        assert!(back_ic.collection.docs.contains("# Shop Collection"));
         assert_eq!(group(&back_ic.groups, "users").tags, ["folder-tag"]);
         let back_req = find(back_ic, "Get Users");
         assert_eq!(back_req.tags, ["smoke", "regression"]);
         assert_eq!(back_req.assertions, req.assertions);
-        assert!(back_req.docs.contains("Isi **penting**."));
+        assert!(back_req.docs.contains("**Important** content."));
     }
 
     #[test]
@@ -2468,7 +2468,7 @@ mod tests {
         let files = vec![
             (
                 "collection.bru".to_owned(),
-                "meta {\n  name: BruStage7\n  type: collection\n  tags: [\n    audit\n]\n}\n\nauth {\n  mode: none\n}\n\ndocs {\n  # Koleksi bru\n}\n".to_owned(),
+                "meta {\n  name: BruStage7\n  type: collection\n  tags: [\n    audit\n]\n}\n\nauth {\n  mode: none\n}\n\ndocs {\n  # Bru collection\n}\n".to_owned(),
             ),
             (
                 "users/folder.bru".to_owned(),
@@ -2476,13 +2476,13 @@ mod tests {
             ),
             (
                 "users/get-users.bru".to_owned(),
-                "meta {\n  name: Get Users\n  type: http\n  seq: 1\n  tags: [\n    smoke\n    regression\n]\n}\n\nget {\n  url: http://127.0.0.1:18777/users\n  body: none\n  auth: none\n}\n\nassert {\n  res.status: eq 200\n  ~res.body.ok: isTruthy\n}\n\ndocs {\n  # Docs request bru\n\n  Isi **penting**.\n}\n".to_owned(),
+                "meta {\n  name: Get Users\n  type: http\n  seq: 1\n  tags: [\n    smoke\n    regression\n]\n}\n\nget {\n  url: http://127.0.0.1:18777/users\n  body: none\n  auth: none\n}\n\nassert {\n  res.status: eq 200\n  ~res.body.ok: isTruthy\n}\n\ndocs {\n  # Bru request docs\n\n  **Important** content.\n}\n".to_owned(),
             ),
         ];
         let outcome = import_project(&files).expect("bru imports");
         let ic = &outcome.collections[0];
         assert_eq!(ic.collection.tags, ["audit"]);
-        assert!(ic.collection.docs.contains("# Koleksi bru"));
+        assert!(ic.collection.docs.contains("# Bru collection"));
         assert_eq!(group(&ic.groups, "users").tags, ["folder-tag"]);
         assert!(
             group(&ic.groups, "users")
@@ -2491,7 +2491,7 @@ mod tests {
         );
         let req = find(ic, "Get Users");
         assert_eq!(req.tags, ["smoke", "regression"]);
-        assert!(req.docs.contains("Isi **penting**."));
+        assert!(req.docs.contains("**Important** content."));
         assert_eq!(req.assertions.len(), 2);
         assert!(req.assertions[0].enabled);
         assert!(!req.assertions[1].enabled);
@@ -2501,12 +2501,12 @@ mod tests {
         let back = import_project(&tree).expect("migrated tree imports");
         let back_ic = &back.collections[0];
         assert_eq!(back_ic.collection.tags, ["audit"]);
-        assert!(back_ic.collection.docs.contains("# Koleksi bru"));
+        assert!(back_ic.collection.docs.contains("# Bru collection"));
         assert_eq!(group(&back_ic.groups, "users").tags, ["folder-tag"]);
         let back_req = find(back_ic, "Get Users");
         assert_eq!(back_req.tags, ["smoke", "regression"]);
         assert_eq!(back_req.assertions, req.assertions);
-        assert!(back_req.docs.contains("Isi **penting**."));
+        assert!(back_req.docs.contains("**Important** content."));
     }
 
     #[test]
@@ -2977,7 +2977,7 @@ nope = \"x\"
         let bruno_files: Vec<(String, String)> = [
             (
                 "opencollection.yml",
-                "opencollection: 1.0.0\ninfo:\n  name: Toko API\nbundled: false\nextensions: {}\nrequest:\n  variables:\n    - name: version\n      value: v1\n      description: API version\n",
+                "opencollection: 1.0.0\ninfo:\n  name: Shop API\nbundled: false\nextensions: {}\nrequest:\n  variables:\n    - name: version\n      value: v1\n      description: API version\n",
             ),
             (
                 "users/folder.yml",
@@ -2997,7 +2997,7 @@ nope = \"x\"
         .collect();
         let outcome = import_project(&bruno_files).expect("Bruno folder imports");
         let mut collection = outcome.collections.into_iter().next().unwrap();
-        assert_eq!(collection.collection.name, "Toko API");
+        assert_eq!(collection.collection.name, "Shop API");
         assert_eq!(collection.collection.variables["version"], "v1");
         // Edit like the app would: rename + retarget the request.
         let request = &mut collection.groups[0].requests[0];

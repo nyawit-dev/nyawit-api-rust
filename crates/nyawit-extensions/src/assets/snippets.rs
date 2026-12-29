@@ -24,8 +24,9 @@ const MAX_SNIPPETS_BYTES: usize = 1024 * 1024;
 /// Most snippets one pack may carry into the insert row.
 const MAX_SNIPPETS: usize = 1024;
 
-/// The default snippet pack from the registry.
-pub const SNIPPETS_DASAR_ID: &str = "dev.nyawit.snippets-dasar";
+/// The default snippet pack from the registry. The id is a stable
+/// registry/installed-folder key.
+pub const SNIPPETS_BASIC_ID: &str = "dev.nyawit.snippets-basic";
 
 /// One insertable snippet from a pack.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -123,7 +124,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_the_dasar_pack_shape() {
+    fn parses_the_basic_pack_shape() {
         let json = br#"{"snippets":[
             {"name":"JSON body","prefix":"json-body","language":"json","body":"{}"},
             {"name":"Assert status 200","prefix":"assert-200","language":"javascript",
@@ -158,29 +159,29 @@ mod tests {
     fn load_requires_the_matching_snippets_manifest() {
         let dir = std::env::temp_dir().join(format!("nyawit-snippets-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let pack = dir.join("dev.contoh.snippet");
+        let pack = dir.join("dev.example.snippet");
         std::fs::create_dir_all(&pack).expect("pack dir");
         std::fs::write(
             pack.join("snippets.json"),
-            br#"{"snippets":[{"name":"Satu","body":"test()"}]}"#,
+            br#"{"snippets":[{"name":"One","body":"test()"}]}"#,
         )
         .expect("payload");
         // No manifest at all: the payload alone is not a pack.
-        assert!(load_snippets(&dir, "dev.contoh.snippet").is_err());
+        assert!(load_snippets(&dir, "dev.example.snippet").is_err());
         // A manifest for another kind/id does not vouch for it.
         std::fs::write(
             pack.join("extension.toml"),
-            "id = \"dev.contoh.snippet\"\nname = \"Snippet\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\n",
+            "id = \"dev.example.snippet\"\nname = \"Snippet\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Theme.\"\nauthor = \"Example\"\nlicense = \"MIT\"\npermissions = []\n",
         )
         .expect("theme manifest");
-        assert!(load_snippets(&dir, "dev.contoh.snippet").is_err());
+        assert!(load_snippets(&dir, "dev.example.snippet").is_err());
         std::fs::write(
             pack.join("extension.toml"),
-            "id = \"dev.contoh.snippet\"\nname = \"Snippet\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\n",
+            "id = \"dev.example.snippet\"\nname = \"Snippet\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Example\"\nlicense = \"MIT\"\npermissions = []\n",
         )
         .expect("snippets manifest");
         assert_eq!(
-            load_snippets(&dir, "dev.contoh.snippet")
+            load_snippets(&dir, "dev.example.snippet")
                 .expect("matching pack loads")
                 .len(),
             1

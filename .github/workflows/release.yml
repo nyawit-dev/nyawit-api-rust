@@ -140,20 +140,20 @@ jobs:
             {
               echo "**Nyawit API $TAG** (prerelease, manual dispatch)"
               echo
-              echo "Build prerelease dari workflow_dispatch; bukan rilis penuh dan tidak ditawarkan updater sebagai latest."
+              echo "Prerelease build from workflow_dispatch; not a full release and not offered by the updater as latest."
               echo
               echo "Built from commit \`$GITHUB_SHA\`."
             } > release-body.md
           else
             NOTES="docs/releases/$TAG.md"
             if [[ ! -s "$NOTES" ]]; then
-              echo "::error::$NOTES tidak ada atau kosong. Tulis catatan rilis per-versi di $NOTES sebelum men-tag $TAG." >&2
+              echo "::error::$NOTES is missing or empty. Write the per-version release notes in $NOTES before tagging $TAG." >&2
               exit 1
             fi
             cp "$NOTES" release-body.md
             {
               echo
-              echo "Lisensi: kontribusi Nyawit Dev berlisensi GPL-3.0-or-later dan aplikasi ini me-link nyawit-editor-components (GPL-3.0-or-later), jadi distribusi biner gabungan rilis ini mengikuti kewajiban GPL-3.0-or-later; kode sumbernya tersedia di repositori ini. Bagian warisan Rustman tetap MIT. Teks lisensi dan notice pihak ketiga ikut di dalam setiap paket (LICENSE, LICENSE-MIT, LICENSE-GPL-3.0-or-later, THIRD_PARTY_NOTICES.md, FONT-LICENSES)."
+              echo "License: Nyawit Dev contributions are licensed under GPL-3.0-or-later and this app links nyawit-editor-components (GPL-3.0-or-later), so distributing this release's combined binary follows the GPL-3.0-or-later obligations; its source code is available in this repository. The Rustman heritage remains MIT. The license texts and third-party notices ship inside every package (LICENSE, LICENSE-MIT, LICENSE-GPL-3.0-or-later, THIRD_PARTY_NOTICES.md, FONT-LICENSES)."
               echo
               echo "Built from commit \`$GITHUB_SHA\`."
               echo
@@ -304,17 +304,19 @@ jobs:
     needs: prepare
     permissions:
       contents: write
-    # macos-26-intel, bukan macos-15/macos-latest: pool arm64
-    # kehabisan kapasitas sejak Nov 2026 — job antre ~15 menit lalu
-    # di-cancel GitHub tanpa pernah dapat runner (terbukti berulang
-    # 2026-12-28, termasuk rerun satu job). Pool Intel terpisah dan
-    # terbukti dapat runner; binary universal tetap dibangun untuk
-    # kedua target lewat cross-compile + lipo di bawah.
+    # macos-26-intel, not macos-15/macos-latest: the arm64 pool has
+    # been out of capacity since Nov 2026 — jobs queue ~15 minutes
+    # then get cancelled by GitHub without ever acquiring a runner
+    # (proven repeatedly 2026-12-28, including single-job reruns).
+    # The Intel pool is separate and proven to acquire runners; the
+    # universal binary is still built for both targets via
+    # cross-compile + lipo below.
     runs-on: macos-26-intel
-    # 240, bukan 90: di runner Intel build arm64 saja 57 menit dan
-    # x86_64 belum selesai saat job di-cancel di menit 90 (rilis
-    # v0.12.1 attempt 2, 2026-12-28). Dua target release berurutan
-    # memang tidak muat 90 menit di pool ini.
+    # 240, not 90: on the Intel runner the arm64 build alone takes
+    # 57 minutes and x86_64 was still unfinished when the job was
+    # cancelled at minute 90 (release v0.12.1 attempt 2,
+    # 2026-12-28). Two sequential release targets simply do not fit
+    # in 90 minutes on this pool.
     timeout-minutes: 240
 
     steps:

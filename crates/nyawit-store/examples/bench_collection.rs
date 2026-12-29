@@ -1,21 +1,21 @@
-//! Benchmark membuka collection besar: 10.000 dan 50.000 request.
+//! Benchmark opening a large collection: 10,000 and 50,000 requests.
 //!
-//! Menghasilkan collection `OpenCollection` YAML sintetis (100 request per
-//! folder) di direktori sementara, lalu mengukur tiga jalur baca yang
-//! dipakai aplikasi:
+//! Generates a synthetic `OpenCollection` YAML collection (100 requests per
+//! folder) in a temporary directory, then measures the three read paths
+//! the app uses:
 //!
-//! - `read_shallow`: buka lazy — manifest, environment, stub root, dan
-//!   stub folder tingkat pertama saja.
-//! - `index_metadata`: indeks pencarian — metadata ringan semua request
-//!   tanpa parse penuh.
-//! - `read`: baca penuh — seluruh pohon request ter-parse.
+//! - `read_shallow`: lazy open — manifest, environment, root stubs, and
+//!   first-level folder stubs only.
+//! - `index_metadata`: search index — lightweight metadata for every
+//!   request without a full parse.
+//! - `read`: full read — the whole request tree parsed.
 //!
-//! Setiap tahap melaporkan waktu dan RSS proses (dari
-//! `/proc/self/status` di Linux) sebelum dan sesudah, supaya baseline
-//! memori dan biaya tiap tahap terlihat terpisah. Hasil acuan dan cara
-//! membaca angkanya ada di `docs/BENCHMARK.md`.
+//! Each stage reports its time and the process RSS (from
+//! `/proc/self/status` on Linux) before and after, so the memory baseline
+//! and each stage's cost stay visible separately. Reference results and
+//! how to read the numbers are in `docs/BENCHMARK.md`.
 //!
-//! Jalankan:
+//! Run:
 //!   cargo run --release -p nyawit-store --example `bench_collection`
 //!   cargo run --release -p nyawit-store --example `bench_collection` -- 10000 50000
 
@@ -42,8 +42,8 @@ fn mib(kib: Option<u64>) -> String {
     }
 }
 
-/// Collection sintetis: `count` request GET tersebar `PER_FOLDER` per
-/// folder, bentuk YAML sama seperti yang ditulis Bruno/Nyawit API.
+/// Synthetic collection: `count` GET requests spread `PER_FOLDER` per
+/// folder, in the same YAML shape Bruno/Nyawit API writes.
 fn generate(root: &Path, count: usize) -> std::io::Result<()> {
     std::fs::create_dir_all(root.join("environments"))?;
     std::fs::write(
@@ -85,11 +85,11 @@ fn bench(count: usize) {
     let started = Instant::now();
     generate(&root, count).expect("generate benchmark collection");
     println!(
-        "\n== {count} request ({} folder) ==\ngenerate: {:?} (tidak dihitung)",
+        "\n== {count} request ({} folder) ==\ngenerate: {:?} (not counted)",
         count.div_ceil(PER_FOLDER),
         started.elapsed()
     );
-    println!("RSS baseline proses: {}", mib(rss_kib()));
+    println!("Process RSS baseline: {}", mib(rss_kib()));
 
     let before = rss_kib();
     let started = Instant::now();
@@ -98,7 +98,7 @@ fn bench(count: usize) {
     let shallow_groups = shallow.unloaded_groups.len();
     drop(shallow);
     println!(
-        "read_shallow (buka lazy): {shallow_time:?}, {shallow_groups} folder stub, RSS {} -> {}",
+        "read_shallow (lazy open): {shallow_time:?}, {shallow_groups} folder stub, RSS {} -> {}",
         mib(before),
         mib(rss_kib())
     );
@@ -107,9 +107,9 @@ fn bench(count: usize) {
     let started = Instant::now();
     let index = collection_folder::index_metadata(&root);
     let index_time = started.elapsed();
-    assert_eq!(index.len(), count, "index harus memuat semua request");
+    assert_eq!(index.len(), count, "index must contain every request");
     println!(
-        "index_metadata (indeks cari): {index_time:?}, {} entri, RSS {} -> {}",
+        "index_metadata (search index): {index_time:?}, {} entries, RSS {} -> {}",
         index.len(),
         mib(before),
         mib(rss_kib())
@@ -118,21 +118,21 @@ fn bench(count: usize) {
 
     let before = rss_kib();
     let started = Instant::now();
-    let outcome = collection_folder::read(&root).expect("read penuh");
+    let outcome = collection_folder::read(&root).expect("full read");
     let read_time = started.elapsed();
     let loaded: usize = outcome
         .collections
         .iter()
         .map(|collection| collection.all_requests().len())
         .sum();
-    assert_eq!(loaded, count, "baca penuh harus memuat semua request");
+    assert_eq!(loaded, count, "full read must contain every request");
     println!(
-        "read (baca penuh): {read_time:?}, {loaded} request, RSS {} -> {}",
+        "read (full read): {read_time:?}, {loaded} request, RSS {} -> {}",
         mib(before),
         mib(rss_kib())
     );
     drop(outcome);
-    println!("RSS sesudah semua dilepas: {}", mib(rss_kib()));
+    println!("RSS after everything is dropped: {}", mib(rss_kib()));
 
     let _ = std::fs::remove_dir_all(&root);
 }

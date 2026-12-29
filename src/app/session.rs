@@ -461,10 +461,9 @@ mod round_trip_tests {
             Message::Settings(SettingsMsg::LocaleChanged("id".into())),
         );
         // As a session saved by the pre-catalog build left them: the
-        // sample on (with its approved permission set) and a theme
-        // off, under the legacy ids. Restore must carry the sample's
-        // choice and grant to its manifest id and drop the
-        // not-yet-connected theme's.
+        // sample on (with its approved permission set) and an icon
+        // pack off, under the legacy ids. Restore must carry both
+        // choices (and the sample's grant) to their manifest ids.
         state.extension_enabled.insert("example-auth".into(), true);
         state.extension_grants.insert(
             "example-auth".into(),
@@ -472,7 +471,7 @@ mod round_trip_tests {
         );
         state
             .extension_enabled
-            .insert("hutan-malam-theme".into(), false);
+            .insert("nyawit-icons".into(), false);
         state.global_pre_request_editor =
             iced::widget::text_editor::Content::with_text("set(\"a\", 1)");
         state.global_test_editor = iced::widget::text_editor::Content::with_text("assert(true)");
@@ -506,7 +505,7 @@ mod round_trip_tests {
             .insert(nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(), true);
         expected
             .extension_enabled
-            .insert("dev.nyawit.theme-hutan".to_owned(), false);
+            .insert("dev.nyawit.icons-basic".to_owned(), false);
         expected.extension_grants.clear();
         expected.extension_grants.insert(
             nyawit_extensions::EXAMPLE_AUTH_ID.to_owned(),
@@ -609,7 +608,7 @@ mod round_trip_tests {
             "and its approved permission set survives with it"
         );
         assert_eq!(
-            restored.extension_enabled.get("dev.nyawit.theme-hutan"),
+            restored.extension_enabled.get("dev.nyawit.icons-basic"),
             Some(&false),
             "a default's off choice survives as its uninstall tombstone"
         );
@@ -845,10 +844,10 @@ mod manual_save_tests {
         );
         assert!(!state.session_dirty);
         assert!(
-            matches!(
-                state.status_message.as_deref(),
-                Some("Session saved" | "Sesi tersimpan")
-            ),
+            state.status_message.as_deref().is_some_and(|status| {
+                crate::i18n::translate_in("en", "Session saved") == status
+                    || crate::i18n::translate_in("id", "Session saved") == status
+            }),
             "status: {:?}",
             state.status_message
         );
@@ -859,10 +858,10 @@ mod manual_save_tests {
         assert_eq!(saved_timeout(&state), Some(3500));
         assert!(!state.session_dirty);
         assert!(
-            matches!(
-                state.status_message.as_deref(),
-                Some("Nothing to save" | "Tidak ada yang perlu disimpan")
-            ),
+            state.status_message.as_deref().is_some_and(|status| {
+                crate::i18n::translate_in("en", "Nothing to save") == status
+                    || crate::i18n::translate_in("id", "Nothing to save") == status
+            }),
             "status: {:?}",
             state.status_message
         );

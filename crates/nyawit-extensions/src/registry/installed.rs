@@ -66,7 +66,7 @@ pub enum InstallSource {
         /// removed.
         store_kind: StoreKind,
     },
-    /// Installed by hand from a local file/folder; labelled "lokal"
+    /// Installed by hand from a local file/folder; labelled as local in the UI
     /// and never presented as verified or official.
     Local,
 }
@@ -1290,7 +1290,7 @@ mod tests {
     use crate::store::Store;
     use crate::store::tests::{catalog, catalog_extension, release};
 
-    const ID: &str = "dev.contoh.auth";
+    const ID: &str = "dev.example.auth";
 
     fn official_catalog() -> Catalog {
         catalog(&Store::official())
@@ -1397,11 +1397,11 @@ mod tests {
         // A snapshot for another extension, or a rollback with
         // nothing installed, changes nothing.
         let mut foreign = previous;
-        foreign.id = "dev.lain.auth".to_owned();
+        foreign.id = "dev.other.auth".to_owned();
         assert!(registry.rollback_record(ID, Some(foreign)).is_err());
         assert!(
             !registry
-                .rollback_record("dev.tidak.ada", None)
+                .rollback_record("dev.not.found", None)
                 .expect("nothing to roll back")
         );
     }
@@ -1430,7 +1430,7 @@ mod tests {
             .expect("update available");
         assert_eq!(update.version, Version::new(2, 1, 0));
         let mut other_store = official_catalog();
-        other_store.store_id = "toko-lain".to_owned();
+        other_store.store_id = "other-shop".to_owned();
         assert!(registry.update_available(&other_store, ID).is_none());
     }
 
@@ -1458,7 +1458,7 @@ mod tests {
             Err(ExtensionError::VersionNotFound { .. })
         ));
         assert!(matches!(
-            registry.prepare_install(&catalog, StoreKind::Official, "dev.tidak.ada", None),
+            registry.prepare_install(&catalog, StoreKind::Official, "dev.not.found", None),
             Err(ExtensionError::CatalogExtensionNotFound(_))
         ));
     }
@@ -1666,7 +1666,7 @@ mod tests {
         let restored =
             InstalledRegistry::from_json(&registry.to_json().expect("serialise")).expect("load");
         assert_eq!(restored, registry);
-        assert!(InstalledRegistry::from_json("{bukan json").is_err());
+        assert!(InstalledRegistry::from_json("{not json").is_err());
     }
 
     #[test]
@@ -1674,7 +1674,7 @@ mod tests {
         // Installed from a custom store, with a rollback target:
         // rolling back through the official catalog must refuse
         // instead of relabelling the record official.
-        let custom = Store::custom("Toko Saya", "https://example.com/toko").expect("custom");
+        let custom = Store::custom("My Shop", "https://example.com/shop").expect("custom");
         let custom_catalog = catalog(&custom);
         let mut registry = InstalledRegistry::new();
         let plan = registry
@@ -1708,12 +1708,12 @@ mod tests {
             "rollback through another store's catalog refuses"
         );
         let record = registry.get(ID).expect("record untouched");
-        assert_eq!(record.source.store_id(), Some("toko-saya"));
+        assert_eq!(record.source.store_id(), Some("my-shop"));
         // The same store rolls back fine and keeps its source.
         let rollback = registry
             .prepare_rollback(&custom_catalog, StoreKind::Custom, ID)
             .expect("rollback from its own store");
-        assert_eq!(rollback.source.store_id(), Some("toko-saya"));
+        assert_eq!(rollback.source.store_id(), Some("my-shop"));
     }
 
     #[test]
@@ -1721,7 +1721,7 @@ mod tests {
         let registry = InstalledRegistry::new();
         // Custom catalog prepared as official, and the official
         // catalog prepared as custom: both refuse.
-        let custom = Store::custom("Toko Saya", "https://example.com/toko").expect("custom");
+        let custom = Store::custom("My Shop", "https://example.com/shop").expect("custom");
         assert!(
             registry
                 .prepare_install(&catalog(&custom), StoreKind::Official, ID, None)
@@ -1742,18 +1742,18 @@ mod tests {
                 store_kind: StoreKind::Custom,
             },
             InstallSource::Store {
-                store_id: "toko-saya".to_owned(),
+                store_id: "my-shop".to_owned(),
                 store_kind: StoreKind::Official,
             },
             InstallSource::Store {
-                store_id: "Bukan Slug!".to_owned(),
+                store_id: "Not A Slug!".to_owned(),
                 store_kind: StoreKind::Custom,
             },
         ] {
             let mut registry = InstalledRegistry::new();
             let record = InstalledExtension {
                 id: ID.to_owned(),
-                name: "Contoh".to_owned(),
+                name: "Example".to_owned(),
                 kind: ExtensionKind::Auth,
                 version: Version::new(1, 0, 0),
                 source,
@@ -1813,7 +1813,7 @@ mod tests {
         // Another store's catalog, a yanked release and a version
         // the store dropped all refuse instead of substituting.
         let mut other_store = official_catalog();
-        other_store.store_id = "toko-lain".to_owned();
+        other_store.store_id = "other-shop".to_owned();
         assert!(
             registry
                 .prepare_repair(&other_store, StoreKind::Custom, ID)
@@ -1834,7 +1834,7 @@ mod tests {
             Err(ExtensionError::VersionNotFound { .. })
         ));
         assert!(matches!(
-            registry.prepare_repair(&catalog, StoreKind::Official, "dev.tidak.ada"),
+            registry.prepare_repair(&catalog, StoreKind::Official, "dev.not.found"),
             Err(ExtensionError::NotInstalled(_))
         ));
     }
@@ -2023,12 +2023,12 @@ mod tests {
         // A manifest on disk declaring a further capability the
         // user never approved is outside the grant.
         let manifest = Manifest::from_toml(
-            "id = \"dev.contoh.auth\"\nname = \"Auth\"\nversion = \"2.1.0\"\napi-version = \"0.4.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\", \"variables.read\"]\ncapabilities = [\"transform\", \"dynamic-variable\"]\nentry = \"auth.wasm\"\n",
+            "id = \"dev.example.auth\"\nname = \"Auth\"\nversion = \"2.1.0\"\napi-version = \"0.4.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Example\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\", \"variables.read\"]\ncapabilities = [\"transform\", \"dynamic-variable\"]\nentry = \"auth.wasm\"\n",
         )
         .expect("manifest parses");
         assert!(!record.manifest_within_grant(&manifest));
         let manifest = Manifest::from_toml(
-            "id = \"dev.contoh.auth\"\nname = \"Auth\"\nversion = \"2.1.0\"\napi-version = \"0.4.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\", \"variables.read\"]\ncapabilities = [\"transform\"]\nentry = \"auth.wasm\"\n",
+            "id = \"dev.example.auth\"\nname = \"Auth\"\nversion = \"2.1.0\"\napi-version = \"0.4.0\"\nkind = \"auth\"\ndescription = \"Auth.\"\nauthor = \"Example\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\", \"variables.read\"]\ncapabilities = [\"transform\"]\nentry = \"auth.wasm\"\n",
         )
         .expect("manifest parses");
         assert!(record.manifest_within_grant(&manifest));
@@ -2077,7 +2077,7 @@ mod tests {
         // A custom catalog claiming a verified publisher never
         // reaches the consent dialog with the label.
         let mut custom = official_catalog();
-        custom.store_id = "toko-saya".to_owned();
+        custom.store_id = "my-shop".to_owned();
         assert!(custom.extensions[0].verified);
         let plan = registry
             .prepare_install(&custom, StoreKind::Custom, ID, None)
@@ -2097,7 +2097,7 @@ mod tests {
         // the other: no new approval needed, source becomes
         // Local, enabled choice and rollback bookkeeping kept.
         let manifest = Manifest::from_toml(
-            "id = \"dev.contoh.auth\"\nname = \"Contoh Auth Dev\"\nversion = \"2.1.0\"\napi-version = \"0.4.0\"\nkind = \"auth\"\ndescription = \"Dev.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\"]\nentry = \"auth.wasm\"\n",
+            "id = \"dev.example.auth\"\nname = \"Example Auth Dev\"\nversion = \"2.1.0\"\napi-version = \"0.4.0\"\nkind = \"auth\"\ndescription = \"Dev.\"\nauthor = \"Developer\"\nlicense = \"MIT\"\npermissions = [\"auth.sign\"]\nentry = \"auth.wasm\"\n",
         )
         .expect("local manifest");
         let plan = registry
@@ -2132,7 +2132,7 @@ mod tests {
 
         // A fresh local id installs enabled, labelled Local.
         let fresh = Manifest::from_toml(
-            "id = \"dev.contoh.tema\"\nname = \"Tema\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Tema.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = []\n",
+            "id = \"dev.example.theme\"\nname = \"Theme\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Theme.\"\nauthor = \"Developer\"\nlicense = \"MIT\"\npermissions = []\n",
         )
         .expect("fresh manifest");
         let plan = registry

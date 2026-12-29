@@ -39,7 +39,7 @@ pub fn view<'a>(
             "nyawit-engine · test(\"status 200\", response.status == 200)",
         ),
     ];
-    // Snippet Dasar (when installed and enabled): one click
+    // The basic snippets pack (when installed and enabled): one click
     // inserts the snippet body at the test editor's cursor.
     if !snippets.is_empty() {
         let mut insert_row: Vec<Element<'a, Message>> = vec![

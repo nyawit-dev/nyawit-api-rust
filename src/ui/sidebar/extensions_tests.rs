@@ -28,13 +28,13 @@ fn stores_are_the_core_registry_and_add_store_is_strict_https() {
     for (name, url) in [
         ("  ", "https://example.com"),
         ("Mine", "http://example.com"),
-        ("Mine", "http://localhost:8080/toko"),
+        ("Mine", "http://localhost:8080/store"),
         ("Mine", "ftp://example.com"),
-        ("Mine", "https://user:pass@example.com/toko"),
-        ("Mine", "https://example.com/toko#frag"),
+        ("Mine", "https://user:pass@example.com/store"),
+        ("Mine", "https://example.com/store#frag"),
         ("Mine", "https://exa mple.com"),
         ("Mine", "https://localhostish"),
-        ("Mine", "example.com/toko"),
+        ("Mine", "example.com/store"),
     ] {
         assert!(ui.add_store(name, url).is_err(), "{url:?} must refuse");
     }
@@ -43,18 +43,18 @@ fn stores_are_the_core_registry_and_add_store_is_strict_https() {
     // Scheme/host case normalises, the path keeps its case,
     // and the core registry holds the store as custom.
     let id = ui
-        .add_store("Toko Saya", "HTTPS://EXAMPLE.COM/Toko/")
+        .add_store("My Store", "HTTPS://EXAMPLE.COM/Store/")
         .expect("custom store added");
-    assert_eq!(id, "toko-saya");
+    assert_eq!(id, "my-store");
     let store = ui.store(&id).expect("store registered");
-    assert_eq!(store.url, "https://example.com/Toko");
+    assert_eq!(store.url, "https://example.com/Store");
     assert_eq!(store.kind, StoreKind::Custom);
     assert!(!ui.is_default());
     // The same URL again, and the same name (same core id),
     // refuse through the core registry.
-    assert!(ui.add_store("Copy", "https://example.com/Toko").is_err());
+    assert!(ui.add_store("Copy", "https://example.com/Store").is_err());
     assert!(
-        ui.add_store("Toko Saya", "https://other.example.com")
+        ui.add_store("My Store", "https://other.example.com")
             .is_err()
     );
 
@@ -164,7 +164,7 @@ fn install_update_rollback_run_prepare_approve_apply_with_core_semantics() {
 #[test]
 fn a_plan_that_changed_under_the_dialog_is_not_applied() {
     let mut ui = test_ui();
-    let id = "komunitas.auth-jwt-helper";
+    let id = "community.auth-jwt-helper";
     let shown = ui
         .prepare_install(id, Some(Version::new(1, 0, 0)))
         .expect("prepare v1");
@@ -200,7 +200,7 @@ fn a_plan_that_changed_under_the_dialog_is_not_applied() {
 #[test]
 fn failed_download_rolls_back_the_applied_record() {
     let mut ui = test_ui();
-    let id = "dev.nyawit.theme-sawit-senja";
+    let id = "dev.nyawit.theme-palm-dusk";
     // Fresh install: applied, download fails, record removed.
     let plan = ui
         .prepare_install(id, Some(Version::new(1, 0, 0)))
@@ -239,7 +239,7 @@ fn failed_download_rolls_back_the_applied_record() {
 #[test]
 fn installed_records_survive_catalog_changes_and_sanitizing() {
     let mut ui = test_ui();
-    let id = "dev.nyawit.theme-sawit-senja";
+    let id = "dev.nyawit.theme-palm-dusk";
     let plan = ui.prepare_install(id, None).expect("prepare");
     apply(&mut ui, &plan, false).expect("installed");
 
@@ -264,7 +264,7 @@ fn installed_records_survive_catalog_changes_and_sanitizing() {
         kind: ExtensionKind::Component,
         version: Version::new(9, 9, 9),
         source: InstallSource::Store {
-            store_id: "toko-hilang".to_owned(),
+            store_id: "missing-store".to_owned(),
             store_kind: StoreKind::Custom,
         },
         enabled: false,
@@ -307,7 +307,7 @@ fn installed_records_survive_catalog_changes_and_sanitizing() {
 #[test]
 fn session_round_trip_and_legacy_model_migration() {
     let mut ui = test_ui();
-    ui.add_store("Toko Saya", "https://example.com/toko")
+    ui.add_store("My Store", "https://example.com/store")
         .expect("custom store");
     let plan = ui
         .prepare_install("acme.importer-postman-plus", Some(Version::new(1, 4, 0)))
@@ -325,8 +325,8 @@ fn session_round_trip_and_legacy_model_migration() {
         "stores": [
             {"id": "nyawit-official", "name": "Nyawit Official",
              "url": "https://github.com/nyawit-dev/nyawit-extensions", "builtin": true},
-            {"id": "toko-saya", "name": "Toko Saya",
-             "url": "https://example.com/toko", "builtin": false}
+            {"id": "my-store", "name": "My Store",
+             "url": "https://example.com/store", "builtin": false}
         ],
         "installed": [
             {"id": "acme.importer-postman-plus", "version": "1.4.0",
@@ -334,11 +334,11 @@ fn session_round_trip_and_legacy_model_migration() {
              "store_id": "nyawit-official", "permissions": ["collections.write"]},
             {"id": "ghost.extension", "version": "3.2.1",
              "pinned": false, "enabled": true,
-             "store_id": "toko-saya", "permissions": ["ui.component"]}
+             "store_id": "my-store", "permissions": ["ui.component"]}
         ]
     }"#;
     let migrated: ExtUiState = serde_json::from_str(legacy).expect("legacy session loads");
-    assert!(migrated.store("toko-saya").is_some());
+    assert!(migrated.store("my-store").is_some());
     let record = migrated
         .installed("acme.importer-postman-plus")
         .expect("legacy install kept");
@@ -351,7 +351,7 @@ fn session_round_trip_and_legacy_model_migration() {
     assert_eq!(record.granted_permissions, [Permission::CollectionsWrite]);
     let ghost = migrated.installed("ghost.extension").expect("ghost kept");
     assert_eq!(ghost.version, Version::new(3, 2, 1));
-    assert_eq!(ghost.source.store_id(), Some("toko-saya"));
+    assert_eq!(ghost.source.store_id(), Some("my-store"));
 }
 
 #[test]
@@ -410,7 +410,7 @@ fn the_catalog_cache_persists_for_offline_browsing_and_revalidates() {
     apply(&mut ui, &plan, false).expect("installed");
     let json = serde_json::to_string(&ui).expect("serialise");
     assert!(
-        json.contains("catalogs") && json.contains("theme-sawit-senja"),
+        json.contains("catalogs") && json.contains("theme-palm-dusk"),
         "the fetched catalog cache is persisted: {json}"
     );
 
@@ -445,7 +445,7 @@ fn the_catalog_cache_persists_for_offline_browsing_and_revalidates() {
     // A catalog cached for a store that no longer exists is
     // dropped too.
     let mut value: serde_json::Value = serde_json::from_str(&json).expect("json");
-    value["catalogs"]["catalogs"][0]["store_id"] = serde_json::json!("toko-hilang");
+    value["catalogs"]["catalogs"][0]["store_id"] = serde_json::json!("missing-store");
     let restored: ExtUiState = serde_json::from_value(value).expect("loads");
     assert!(restored.offered_catalogs().is_empty());
 
@@ -476,7 +476,7 @@ fn the_catalog_cache_persists_for_offline_browsing_and_revalidates() {
 fn custom_store_listings_offer_without_shadowing_official() {
     let mut ui = test_ui();
     let store_id = ui
-        .add_store("Toko Saya", "https://example.com/toko")
+        .add_store("My Store", "https://example.com/store")
         .expect("custom store");
     // The custom catalog lists a new id and tries to shadow
     // an official id with a different name.
@@ -485,26 +485,24 @@ fn custom_store_listings_offer_without_shadowing_official() {
     custom
         .extensions
         .retain(|entry| entry.id == "acme.importer-postman-plus");
-    custom.extensions[0].name = "Importer Palsu".to_owned();
+    custom.extensions[0].name = "Fake Importer".to_owned();
     custom.extensions[0].verified = false;
     let mut mine = custom.extensions[0].clone();
-    mine.id = "saya.tema-sendiri".to_owned();
-    mine.name = "Tema Sendiri".to_owned();
+    mine.id = "mine.own-theme".to_owned();
+    mine.name = "Own Theme".to_owned();
     custom.extensions.push(mine);
     ui.catalogs.put(custom);
 
     // The new id is offered from the custom store and
     // installs with that store as its recorded source.
-    let (store, _, entry) = ui.market_listing("saya.tema-sendiri").expect("listed");
+    let (store, _, entry) = ui.market_listing("mine.own-theme").expect("listed");
     assert_eq!(store.id, store_id);
-    assert_eq!(entry.name, "Tema Sendiri");
-    let plan = ui
-        .prepare_install("saya.tema-sendiri", None)
-        .expect("prepare");
+    assert_eq!(entry.name, "Own Theme");
+    let plan = ui.prepare_install("mine.own-theme", None).expect("prepare");
     assert_eq!(plan.source.store_id(), Some(store_id.as_str()));
     apply(&mut ui, &plan, false).expect("installed from custom store");
     assert_eq!(
-        ui.installed("saya.tema-sendiri")
+        ui.installed("mine.own-theme")
             .expect("record")
             .source
             .store_id(),
@@ -517,7 +515,7 @@ fn custom_store_listings_offer_without_shadowing_official() {
         .market_listing("acme.importer-postman-plus")
         .expect("official listing wins");
     assert!(store.is_official());
-    assert_ne!(entry.name, "Importer Palsu");
+    assert_ne!(entry.name, "Fake Importer");
     assert_eq!(
         ui.market_listings()
             .iter()
@@ -529,8 +527,8 @@ fn custom_store_listings_offer_without_shadowing_official() {
     // Disabling the custom store withdraws its listings;
     // the install from it stays.
     ui.set_store_enabled(&store_id, false).expect("disable");
-    assert!(ui.market_entry("saya.tema-sendiri").is_none());
-    assert!(ui.installed("saya.tema-sendiri").is_some());
+    assert!(ui.market_entry("mine.own-theme").is_none());
+    assert!(ui.installed("mine.own-theme").is_some());
 }
 
 #[test]
@@ -573,8 +571,8 @@ fn a_missing_official_store_is_restored_enabled_not_read_as_disabled() {
     // the user's choice about the real official store.
     let tampered = serde_json::json!({
         "stores": {"stores": [{
-            "id": "nyawit-official", "name": "Official Palsu",
-            "url": "https://jahat.example.com",
+            "id": "nyawit-official", "name": "Official Fake",
+            "url": "https://evil.example.com",
             "kind": "official", "enabled": false
         }]},
         "installed": {"extensions": []}
@@ -611,25 +609,25 @@ fn one_corrupt_section_or_record_drops_only_itself() {
     let good_record = serde_json::json!({
         "id": "ghost.extension", "name": "Ghost", "kind": "component",
         "version": "1.0.0",
-        "source": {"source": "store", "store_id": "toko-saya", "store_kind": "custom"},
+        "source": {"source": "store", "store_id": "my-store", "store_kind": "custom"},
         "enabled": true, "granted_permissions": ["ui.component"]
     });
     // One bad record beside a good one, and a custom store.
     let value = serde_json::json!({
         "stores": {"stores": [
-            {"id": "toko-saya", "name": "Toko Saya",
-             "url": "https://example.com/toko", "kind": "custom", "enabled": true},
+            {"id": "my-store", "name": "My Store",
+             "url": "https://example.com/store", "kind": "custom", "enabled": true},
             {"id": 42}
         ]},
         "installed": {"extensions": [
-            {"id": "rusak.extension", "name": "Rusak", "kind": "component",
-             "version": "bukan-versi", "source": {"source": "local"},
-             "enabled": true, "granted_permissions": ["izin.ngawur"]},
+            {"id": "broken.extension", "name": "Broken", "kind": "component",
+             "version": "not-a-version", "source": {"source": "local"},
+             "enabled": true, "granted_permissions": ["permission.bogus"]},
             good_record.clone()
         ], "safe_mode": true}
     });
     let restored: ExtUiState = serde_json::from_value(value).expect("loads");
-    assert!(restored.store("toko-saya").is_some(), "good store kept");
+    assert!(restored.store("my-store").is_some(), "good store kept");
     assert!(
         restored
             .store(nyawit_extensions::OFFICIAL_STORE_ID)
@@ -641,7 +639,7 @@ fn one_corrupt_section_or_record_drops_only_itself() {
         "good record kept"
     );
     assert!(
-        restored.installed("rusak.extension").is_none(),
+        restored.installed("broken.extension").is_none(),
         "bad record dropped"
     );
     assert!(restored.installed.safe_mode(), "safe mode kept");
@@ -649,7 +647,7 @@ fn one_corrupt_section_or_record_drops_only_itself() {
     // A wholly corrupt stores section keeps the installs; a
     // wholly corrupt installed section keeps the stores.
     let value = serde_json::json!({
-        "stores": "rusak",
+        "stores": "broken",
         "installed": {"extensions": [good_record.clone()]}
     });
     let restored: ExtUiState = serde_json::from_value(value).expect("loads");
@@ -663,16 +661,16 @@ fn one_corrupt_section_or_record_drops_only_itself() {
 
     let value = serde_json::json!({
         "stores": {"stores": [
-            {"id": "toko-saya", "name": "Toko Saya",
-             "url": "https://example.com/toko", "kind": "custom", "enabled": true}
+            {"id": "my-store", "name": "My Store",
+             "url": "https://example.com/store", "kind": "custom", "enabled": true}
         ]},
         "installed": 42
     });
     let restored: ExtUiState = serde_json::from_value(value).expect("loads");
-    assert!(restored.store("toko-saya").is_some());
+    assert!(restored.store("my-store").is_some());
 
     // Not even an object: the default panel, not an error.
-    let restored: ExtUiState = serde_json::from_str(r#""rusak""#).expect("loads");
+    let restored: ExtUiState = serde_json::from_str(r#""broken""#).expect("loads");
     assert!(restored.is_default());
 }
 
@@ -681,7 +679,7 @@ fn an_install_from_another_store_never_updates_or_rolls_back_here() {
     // The official sample lists this id, but the installed
     // copy came from a custom store, with a rollback target.
     let mut ui = test_ui();
-    ui.add_store("Toko Saya", "https://example.com/toko")
+    ui.add_store("My Store", "https://example.com/store")
         .expect("custom store");
     let record = InstalledExtension {
         id: "acme.importer-postman-plus".to_owned(),
@@ -689,7 +687,7 @@ fn an_install_from_another_store_never_updates_or_rolls_back_here() {
         kind: ExtensionKind::Importer,
         version: Version::new(2, 1, 0),
         source: InstallSource::Store {
-            store_id: "toko-saya".to_owned(),
+            store_id: "my-store".to_owned(),
             store_kind: StoreKind::Custom,
         },
         enabled: true,
@@ -703,7 +701,7 @@ fn an_install_from_another_store_never_updates_or_rolls_back_here() {
     ui.installed.register(record).expect("record");
     assert_eq!(
         ui.record_source_label(ui.installed("acme.importer-postman-plus").expect("record")),
-        "Toko Saya (custom store, unverified)",
+        "My Store (custom store, unverified)",
         "the label is the recorded source, not the listing store"
     );
     assert!(
@@ -717,7 +715,7 @@ fn an_install_from_another_store_never_updates_or_rolls_back_here() {
             .expect("record")
             .source
             .store_id(),
-        Some("toko-saya"),
+        Some("my-store"),
         "the source was not rewritten to official"
     );
 
@@ -741,14 +739,14 @@ fn an_install_from_another_store_never_updates_or_rolls_back_here() {
 #[test]
 fn any_changed_fact_under_the_dialog_is_asked_again() {
     type Mutation = (&'static str, Box<dyn Fn(&mut Catalog)>);
-    let id = "komunitas.auth-jwt-helper";
+    let id = "community.auth-jwt-helper";
     // Each mutation changes exactly one fact of the shown
     // plan; every one must refuse and re-ask.
     let mutations: Vec<Mutation> = vec![
         (
             "name",
             Box::new(|c: &mut Catalog| {
-                c.extensions[3].name = "Nama Lain".to_owned();
+                c.extensions[3].name = "Other Name".to_owned();
             }),
         ),
         (
@@ -761,14 +759,14 @@ fn any_changed_fact_under_the_dialog_is_asked_again() {
             "download url",
             Box::new(|c: &mut Catalog| {
                 c.extensions[3].versions[1].download_url =
-                    "https://example.com/lain.zip".to_owned();
+                    "https://example.com/other.zip".to_owned();
             }),
         ),
         (
             "signature key",
             Box::new(|c: &mut Catalog| {
                 if let Some(signature) = &mut c.extensions[3].versions[1].signature {
-                    signature.key_id = "kunci-lain".to_owned();
+                    signature.key_id = "other-key".to_owned();
                 }
             }),
         ),
@@ -853,17 +851,17 @@ fn the_permission_diff_shows_new_and_revoked_alike() {
 #[test]
 fn markdown_preview_parses_blocks_and_flattens_inline() {
     let blocks = markdown_blocks(
-        "# Title\n\nSome **bold** and `code` and [a link](https://example.com).\n\n## Izin\n\n- `network` — fetch\n- plain\n\n> Secret tidak keluar.\n\n```rust\nfn main() {}\n```\n",
+        "# Title\n\nSome **bold** and `code` and [a link](https://example.com).\n\n## Permissions\n\n- `network` — fetch\n- plain\n\n> Secrets stay inside.\n\n```rust\nfn main() {}\n```\n",
     );
     assert_eq!(
         blocks,
         [
             MdBlock::Heading(1, "Title".to_owned()),
             MdBlock::Paragraph("Some bold and code and a link.".to_owned()),
-            MdBlock::Heading(2, "Izin".to_owned()),
+            MdBlock::Heading(2, "Permissions".to_owned()),
             MdBlock::Bullet("network — fetch".to_owned()),
             MdBlock::Bullet("plain".to_owned()),
-            MdBlock::Quote("Secret tidak keluar.".to_owned()),
+            MdBlock::Quote("Secrets stay inside.".to_owned()),
             MdBlock::Code("fn main() {}".to_owned()),
         ]
     );
@@ -1000,8 +998,12 @@ fn legacy_ids_map_to_the_manifest_ids() {
         Some(nyawit_extensions::EXAMPLE_AUTH_ID)
     );
     assert_eq!(
-        canonical_id("hutan-malam-theme").as_deref(),
-        Some("dev.nyawit.theme-hutan")
+        canonical_id("nyawit-icons").as_deref(),
+        Some("dev.nyawit.icons-basic")
+    );
+    assert_eq!(
+        canonical_id("request-snippets").as_deref(),
+        Some("dev.nyawit.snippets-basic")
     );
     assert!(canonical_id("nope").is_none());
 }
@@ -1035,7 +1037,7 @@ fn installed_switch_persists_and_example_auth_record_survives_sanitize() {
     let mut ui = ExtUiState::default();
     ui.installed
         .register(default_record(
-            nyawit_extensions::SNIPPETS_DASAR_ID,
+            nyawit_extensions::SNIPPETS_BASIC_ID,
             ExtensionKind::Snippets,
             true,
         ))
@@ -1049,13 +1051,13 @@ fn installed_switch_persists_and_example_auth_record_survives_sanitize() {
         .expect("auth record");
     // Defaults start enabled; flipping one off persists
     // through the session round-trip, auth record included.
-    ui.set_installed_enabled(nyawit_extensions::SNIPPETS_DASAR_ID, false)
+    ui.set_installed_enabled(nyawit_extensions::SNIPPETS_BASIC_ID, false)
         .expect("toggle off");
     let value = serde_json::to_value(&ui).expect("serializes");
     let restored: ExtUiState = serde_json::from_value(value).expect("restores");
     assert!(
         !restored
-            .installed(nyawit_extensions::SNIPPETS_DASAR_ID)
+            .installed(nyawit_extensions::SNIPPETS_BASIC_ID)
             .expect("snippet record kept")
             .enabled,
         "disabled choice persisted"
@@ -1070,11 +1072,11 @@ fn installed_switch_persists_and_example_auth_record_survives_sanitize() {
     // And back on again.
     let mut restored = restored;
     restored
-        .set_installed_enabled(nyawit_extensions::SNIPPETS_DASAR_ID, true)
+        .set_installed_enabled(nyawit_extensions::SNIPPETS_BASIC_ID, true)
         .expect("toggle on");
     assert!(
         restored
-            .installed(nyawit_extensions::SNIPPETS_DASAR_ID)
+            .installed(nyawit_extensions::SNIPPETS_BASIC_ID)
             .expect("record")
             .enabled
     );
@@ -1126,7 +1128,7 @@ fn sync_example_auth_maps_follows_the_record_fail_closed() {
 #[test]
 fn repair_and_auto_update_state_persist() {
     let mut ui = test_ui();
-    let id = "dev.nyawit.theme-sawit-senja";
+    let id = "dev.nyawit.theme-palm-dusk";
     let plan = ui
         .prepare_install(id, Some(Version::new(1, 0, 0)))
         .expect("prepare v1");

@@ -1,22 +1,22 @@
-# CONTOH konfigurasi lokal — TIDAK dipakai cargo apa adanya.
-# Salin menjadi .cargo/config.toml di mesinmu bila perlu; file itu
-# di-gitignore karena isinya path absolut per-mesin dan merusak
-# CI/mesin lain. Sesuaikan path di bawah dengan mesinmu.
+# EXAMPLE local configuration — cargo does NOT use it as-is.
+# Copy it to .cargo/config.toml on your machine if needed; that file
+# is gitignored because it holds absolute per-machine paths and would
+# break CI/other machines. Adjust the paths below for your machine.
 
-# Konfigurasi build untuk mesin tanpa Visual Studio Build Tools
-# (toolchain GNU/MinGW):
+# Build configuration for a machine without Visual Studio Build Tools
+# (GNU/MinGW toolchain):
 #
-# 1. target-dir dipindah ke path tanpa spasi. Build script `winresource`
-#    memanggil windres tanpa mengutip path, sehingga path proyek yang
-#    mengandung spasi (mis. "D:\My Apps Project\...") membuat build
-#    gagal di GNU toolchain.
-# 2. CC/AR menunjuk compiler MinGW (w64devkit) untuk crate yang punya
-#    kode C (mis. ring).
+# 1. target-dir moves to a path without spaces. The `winresource`
+#    build script calls windres without quoting paths, so a project
+#    path containing spaces (e.g. "D:\My Apps Project\...") makes
+#    the build fail on the GNU toolchain.
+# 2. CC/AR point at the MinGW compiler (w64devkit) for crates that
+#    have C code (e.g. ring).
 #
-# Catatan: folder w64devkit juga sudah ditambahkan ke PATH user.
+# Note: the w64devkit folder has also been added to the user PATH.
 
 [build]
-target-dir = "C:/path/tanpa-spasi/nyawit-dev/target"
+target-dir = "C:/path/without-spaces/nyawit-dev/target"
 
 [env]
 CC = "gcc"

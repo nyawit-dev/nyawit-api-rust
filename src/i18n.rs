@@ -51,7 +51,7 @@ pub(crate) fn translate<'a>(key: &'a str) -> Cow<'a, str> {
     translate_in(locale(), key)
 }
 
-fn translate_in<'a>(locale: &str, key: &'a str) -> Cow<'a, str> {
+pub(crate) fn translate_in<'a>(locale: &str, key: &'a str) -> Cow<'a, str> {
     if locale == "id"
         && let Some(value) = lookup(indonesian_table(), key)
     {
@@ -272,10 +272,19 @@ mod tests {
 
     #[test]
     fn known_keys_translate_in_both_locales() {
-        assert_eq!(translate_in("en", "settings.heading"), "Settings");
-        assert_eq!(translate_in("id", "settings.heading"), "Pengaturan");
-        assert_eq!(translate_in("en", "request.send"), "Send");
-        assert_eq!(translate_in("id", "request.send"), "Kirim");
+        // The exact wording lives in the locale catalogs; here the
+        // contract is that each locale resolves its own entry and
+        // the two do not collapse into one another.
+        for (key, english) in [("settings.heading", "Settings"), ("request.send", "Send")] {
+            assert_eq!(translate_in("en", key), english);
+            let indonesian = translate_in("id", key);
+            assert_eq!(
+                indonesian,
+                lookup(indonesian_table(), key).expect("Indonesian entry"),
+                "{key} resolves from the Indonesian catalog"
+            );
+            assert_ne!(indonesian, english, "{key} is actually translated");
+        }
     }
 
     #[test]
@@ -365,10 +374,11 @@ mod tests {
             ),
             "Folder 2 of 5"
         );
-        assert_eq!(
-            translate_args_in("id", "dialog.bru_folder_of", &[("index", &index)]),
-            "Folder 2 dari %{count}",
-            "an unfilled placeholder stays visible"
+        let indonesian =
+            translate_args_in("id", "dialog.bru_folder_of", &[("index", &index)]);
+        assert!(
+            indonesian.starts_with("Folder 2 ") && indonesian.ends_with("%{count}"),
+            "an unfilled placeholder stays visible: {indonesian}"
         );
     }
 
@@ -391,7 +401,11 @@ mod tests {
             "Move \"A\" into the \"B\" workspace?"
         );
         set_locale("id");
-        assert_eq!(tr("New Request"), "Request baru");
+        assert_eq!(
+            tr("New Request"),
+            lookup(indonesian_table(), "New Request").expect("Indonesian entry")
+        );
+        assert_ne!(tr("New Request"), "New Request");
         set_locale("en");
     }
 

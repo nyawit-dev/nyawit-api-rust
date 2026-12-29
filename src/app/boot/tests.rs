@@ -4,7 +4,7 @@ use crate::test_support::TempDir;
 #[test]
 fn default_git_repo_follows_brunos_three_shapes() {
     let dir = TempDir::new("default-git-repo");
-    let ws = dir.path().join("api-tim");
+    let ws = dir.path().join("api-team");
     let coll = ws.join("collections/Batamfast");
     std::fs::create_dir_all(&coll).unwrap();
     let collection = crate::domain::collection::Collection::new("Batamfast".to_owned());

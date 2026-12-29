@@ -15,7 +15,7 @@ fn app() -> (
 }
 
 const IMPORTER: &str = "acme.importer-postman-plus";
-const JWT: &str = "komunitas.auth-jwt-helper";
+const JWT: &str = "community.auth-jwt-helper";
 
 #[test]
 fn a_pending_confirmation_is_exclusive_and_never_leaks_across_selections() {
@@ -46,7 +46,7 @@ fn a_pending_confirmation_is_exclusive_and_never_leaks_across_selections() {
         SidebarMsg::ExtensionPinToggled(IMPORTER.into()),
         SidebarMsg::ExtensionRollback(IMPORTER.into()),
         SidebarMsg::ExtensionToggled(nyawit_extensions::EXAMPLE_AUTH_ID.into()),
-        SidebarMsg::ExtensionStoreRemoveAsked("toko-saya".into()),
+        SidebarMsg::ExtensionStoreRemoveAsked("my-store".into()),
         SidebarMsg::ExtensionStoreToggled(nyawit_extensions::OFFICIAL_STORE_ID.into()),
     ] {
         let _ = handle(&mut state, msg);
@@ -202,7 +202,7 @@ fn uninstall_and_store_removal_re_ask_when_their_facts_move() {
     // moves under the dialog.
     let store_id = state
         .extension_ui
-        .add_store("Toko Saya", "https://example.com/toko")
+        .add_store("My Store", "https://example.com/store")
         .expect("custom store");
     let _ = handle(
         &mut state,
@@ -276,13 +276,13 @@ fn installed_switches_toggle_and_example_auth_syncs_the_signer() {
     // the example-auth signer is on from the start.
     let manifests = vec![
         nyawit_extensions::Manifest::from_toml(
-            "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+            "id = \"dev.nyawit.snippets-basic\"\nname = \"Basic Snippets\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
         )
         .expect("snippet manifest"),
         nyawit_extensions::example_auth_manifest(),
     ];
     defaults_ready(&mut state, Ok(Box::new((None, manifests))));
-    let snippets = nyawit_extensions::SNIPPETS_DASAR_ID;
+    let snippets = nyawit_extensions::SNIPPETS_BASIC_ID;
     assert!(
         state
             .extension_ui
@@ -383,7 +383,7 @@ fn installed_switches_toggle_and_example_auth_syncs_the_signer() {
         .expect("uninstall snippet pack");
     state.extension_enabled.insert(snippets.to_owned(), false);
     let manifest = nyawit_extensions::Manifest::from_toml(
-        "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+        "id = \"dev.nyawit.snippets-basic\"\nname = \"Basic Snippets\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
     )
     .expect("snippet manifest");
     defaults_ready(&mut state, Ok(Box::new((None, vec![manifest]))));
@@ -399,7 +399,7 @@ fn safe_mode_registers_no_defaults_and_enables_nothing() {
     // or enable any default extension.
     let manifests = vec![
         nyawit_extensions::Manifest::from_toml(
-            "id = \"dev.nyawit.snippets-dasar\"\nname = \"Snippet Dasar\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
+            "id = \"dev.nyawit.snippets-basic\"\nname = \"Basic Snippets\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"snippets\"\ndescription = \"Snippet.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n",
         )
         .expect("snippet manifest"),
         nyawit_extensions::example_auth_manifest(),
@@ -408,7 +408,7 @@ fn safe_mode_registers_no_defaults_and_enables_nothing() {
     assert!(
         state
             .extension_ui
-            .installed(nyawit_extensions::SNIPPETS_DASAR_ID)
+            .installed(nyawit_extensions::SNIPPETS_BASIC_ID)
             .is_none(),
         "no default registered in safe mode"
     );
@@ -454,7 +454,7 @@ fn install_data_pack(
     std::fs::write(
         dir.join("extension.toml"),
         format!(
-            "id = \"{id}\"\nname = \"{name}\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"{kind}\"\ndescription = \"Paket.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n"
+            "id = \"{id}\"\nname = \"{name}\"\nversion = \"0.1.0\"\napi-version = \"0.4.0\"\nkind = \"{kind}\"\ndescription = \"Package.\"\nauthor = \"Nyawit Dev\"\nlicense = \"GPL-3.0-or-later\"\npermissions = []\n"
         ),
     )
     .expect("manifest");
@@ -489,119 +489,119 @@ fn theme_and_icon_defaults_apply_and_toggle() {
     let (mut state, _dir, _theme_guard) = app();
     install_data_pack(
         &mut state,
-        nyawit_extensions::THEME_HUTAN_ID,
-        "Hutan",
+        nyawit_extensions::THEME_FOREST_ID,
+        "Forest",
         "theme",
         "theme.json",
         r##"{"dark":true,"colors":{"background":"#101a12","surface":"#18241a","surface_variant":"#22301f","primary":"#7fb069","text":"#e6f0e4","text_muted":"#9db89a"}}"##,
     );
     install_data_pack(
         &mut state,
-        nyawit_extensions::THEME_SIANG_ID,
-        "Siang",
+        nyawit_extensions::THEME_DAYLIGHT_ID,
+        "Daylight",
         "theme",
         "theme.json",
         r##"{"dark":false,"colors":{"background":"#f6f8f3","surface":"#ffffff","surface_variant":"#e7eee1","primary":"#3d7a34","text":"#1b261a","text_muted":"#5c6e5a"}}"##,
     );
     install_data_pack(
         &mut state,
-        nyawit_extensions::ICONS_DASAR_ID,
-        "Ikon Dasar",
+        nyawit_extensions::ICONS_BASIC_ID,
+        "Basic Icons",
         "icons",
         "icons.json",
         r#"{"view_box":"0 0 24 24","icons":[{"name":"folder","path":"M3 5a2 2 0 0 1 2-2h4l2 2h8z"}]}"#,
     );
 
-    // Defaults enabled: both Hutan AND Siang stay enabled so all variants
-    // appear in Settings -> Appearance -> Theme; Hutan wins initially.
+    // Defaults enabled: both Forest AND Daylight stay enabled so all variants
+    // appear in Settings -> Appearance -> Theme; Forest wins initially.
     assert!(apply_data_extensions(&mut state, None).is_none());
     assert_eq!(
         crate::ui::theme::Palette::extension_theme_id().as_deref(),
-        Some(nyawit_extensions::THEME_HUTAN_ID)
+        Some(nyawit_extensions::THEME_FOREST_ID)
     );
     assert!(state.tokens().dark);
     assert!(
         state
             .extension_ui
-            .installed(nyawit_extensions::THEME_SIANG_ID)
-            .expect("siang record")
+            .installed(nyawit_extensions::THEME_DAYLIGHT_ID)
+            .expect("daylight theme record")
             .enabled,
         "theme packs stay enabled simultaneously so Settings -> Appearance lists every variant"
     );
     assert_eq!(state.extension_ui.available_themes.len(), 2);
     assert_eq!(
         crate::ui::icons::extension_icons_id().as_deref(),
-        Some(nyawit_extensions::ICONS_DASAR_ID)
+        Some(nyawit_extensions::ICONS_BASIC_ID)
     );
 
-    // Enable != Select (VS Code style): toggling Siang off disables Siang
-    // while Hutan stays enabled and active; re-enabling Siang keeps Hutan
-    // active until the user selects Siang in Settings -> Appearance.
+    // Enable != Select (VS Code style): toggling Daylight off disables Daylight
+    // while Forest stays enabled and active; re-enabling Daylight keeps Forest
+    // active until the user selects Daylight in Settings -> Appearance.
     let _ = handle(
         &mut state,
-        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_SIANG_ID.into()),
+        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_DAYLIGHT_ID.into()),
     );
     assert!(
         !state
             .extension_ui
-            .installed(nyawit_extensions::THEME_SIANG_ID)
-            .expect("siang record")
+            .installed(nyawit_extensions::THEME_DAYLIGHT_ID)
+            .expect("daylight theme record")
             .enabled
     );
     assert_eq!(
         crate::ui::theme::Palette::extension_theme_id().as_deref(),
-        Some(nyawit_extensions::THEME_HUTAN_ID)
+        Some(nyawit_extensions::THEME_FOREST_ID)
     );
     let _ = handle(
         &mut state,
-        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_SIANG_ID.into()),
+        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_DAYLIGHT_ID.into()),
     );
     assert!(
         state
             .extension_ui
-            .installed(nyawit_extensions::THEME_SIANG_ID)
-            .expect("siang re-enabled")
+            .installed(nyawit_extensions::THEME_DAYLIGHT_ID)
+            .expect("daylight theme re-enabled")
             .enabled
     );
     assert_eq!(
         crate::ui::theme::Palette::extension_theme_id().as_deref(),
-        Some(nyawit_extensions::THEME_HUTAN_ID),
+        Some(nyawit_extensions::THEME_FOREST_ID),
         "enabling a second theme extension must not hijack the active theme"
     );
 
-    // Selecting Siang in Settings -> Appearance switches to it while Hutan
+    // Selecting Daylight in Settings -> Appearance switches to it while Forest
     // stays enabled.
     let _ = crate::app::update::settings::handle(
         &mut state,
         crate::message::SettingsMsg::ExtensionThemeSelected {
-            extension_id: nyawit_extensions::THEME_SIANG_ID.into(),
+            extension_id: nyawit_extensions::THEME_DAYLIGHT_ID.into(),
             path: "theme.json".into(),
         },
     );
     assert_eq!(
         crate::ui::theme::Palette::extension_theme_id().as_deref(),
-        Some(nyawit_extensions::THEME_SIANG_ID)
+        Some(nyawit_extensions::THEME_DAYLIGHT_ID)
     );
     assert!(!state.tokens().dark);
 
-    // Switching Siang off falls back to Hutan (still enabled); switching Hutan
+    // Switching Daylight off falls back to Forest (still enabled); switching Forest
     // off returns to the built-in theme. The icon pack toggles the same way.
     let _ = handle(
         &mut state,
-        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_SIANG_ID.into()),
+        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_DAYLIGHT_ID.into()),
     );
     assert_eq!(
         crate::ui::theme::Palette::extension_theme_id().as_deref(),
-        Some(nyawit_extensions::THEME_HUTAN_ID)
+        Some(nyawit_extensions::THEME_FOREST_ID)
     );
     let _ = handle(
         &mut state,
-        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_HUTAN_ID.into()),
+        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_FOREST_ID.into()),
     );
     assert_eq!(crate::ui::theme::Palette::extension_theme_id(), None);
     let _ = handle(
         &mut state,
-        SidebarMsg::ExtensionToggled(nyawit_extensions::ICONS_DASAR_ID.into()),
+        SidebarMsg::ExtensionToggled(nyawit_extensions::ICONS_BASIC_ID.into()),
     );
     assert_eq!(crate::ui::icons::extension_icons_id(), None);
 
@@ -611,19 +611,19 @@ fn theme_and_icon_defaults_apply_and_toggle() {
         state
             .data_dir
             .join("extensions")
-            .join(nyawit_extensions::THEME_HUTAN_ID)
+            .join(nyawit_extensions::THEME_FOREST_ID)
             .join("theme.json"),
     )
     .expect("remove payload");
     let _ = handle(
         &mut state,
-        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_HUTAN_ID.into()),
+        SidebarMsg::ExtensionToggled(nyawit_extensions::THEME_FOREST_ID.into()),
     );
     assert!(
         !state
             .extension_ui
-            .installed(nyawit_extensions::THEME_HUTAN_ID)
-            .expect("hutan record")
+            .installed(nyawit_extensions::THEME_FOREST_ID)
+            .expect("forest theme record")
             .enabled,
         "switch reverted when the payload cannot load"
     );
@@ -719,13 +719,13 @@ fn a_catalog_fetched_for_a_removed_store_is_not_cached() {
     // cache (a store re-added under the same id would be
     // offered the old store's listings as its own).
     let mut catalog = ext_ui::fixture_catalog();
-    catalog.store_id = "toko-hilang".to_owned();
+    catalog.store_id = "missing-store".to_owned();
     let _ = store_catalogs_ready(
         &mut state,
-        vec![("toko-hilang".to_owned(), Ok(Box::new(catalog)))],
+        vec![("missing-store".to_owned(), Ok(Box::new(catalog)))],
     );
     assert!(
-        state.extension_ui.catalogs.get("toko-hilang").is_none(),
+        state.extension_ui.catalogs.get("missing-store").is_none(),
         "removed store's catalog is not cached"
     );
 }
@@ -735,8 +735,8 @@ fn a_corrupt_theme_stays_off_its_surface_until_repaired() {
     let (mut state, _dir, _theme_guard) = app();
     install_data_pack(
         &mut state,
-        nyawit_extensions::THEME_HUTAN_ID,
-        "Hutan",
+        nyawit_extensions::THEME_FOREST_ID,
+        "Forest",
         "theme",
         "theme.json",
         r##"{"dark":true,"colors":{"background":"#101a12","surface":"#18241a","primary":"#7fb069","text":"#e6f0e4"}}"##,
@@ -747,7 +747,7 @@ fn a_corrupt_theme_stays_off_its_surface_until_repaired() {
     let manifest_path = state
         .data_dir
         .join("extensions")
-        .join(nyawit_extensions::THEME_HUTAN_ID)
+        .join(nyawit_extensions::THEME_FOREST_ID)
         .join("extension.toml");
     let manifest = std::fs::read_to_string(&manifest_path).expect("manifest");
     std::fs::write(
@@ -755,7 +755,7 @@ fn a_corrupt_theme_stays_off_its_surface_until_repaired() {
         manifest.replace("version = \"0.1.0\"", "version = \"0.2.0\""),
     )
     .expect("swap manifest version");
-    let problem = apply_data_extensions(&mut state, Some(nyawit_extensions::THEME_HUTAN_ID));
+    let problem = apply_data_extensions(&mut state, Some(nyawit_extensions::THEME_FOREST_ID));
     assert!(
         problem
             .as_deref()
@@ -932,7 +932,7 @@ fn repair_with_new_permissions_asks_before_granting() {
 #[test]
 fn auto_update_applies_unpinned_and_notifies_pinned_once() {
     let (mut state, _dir, _theme_guard) = app();
-    let theme = "dev.nyawit.theme-sawit-senja";
+    let theme = "dev.nyawit.theme-palm-dusk";
     install_fixture(&mut state, theme, nyawit_extensions::Version::new(1, 0, 0));
     install_fixture(
         &mut state,
@@ -970,7 +970,7 @@ fn auto_update_applies_unpinned_and_notifies_pinned_once() {
         &mut state,
         SidebarMsg::ExtensionMaintenanceReady(Ok((
             theme.into(),
-            "Sawit Senja Theme".into(),
+            "Palm Dusk Theme".into(),
             "updated automatically to v2.0.0".into(),
         ))),
     );
@@ -998,7 +998,7 @@ fn auto_update_applies_unpinned_and_notifies_pinned_once() {
 #[test]
 fn auto_update_in_safe_mode_notifies_and_applies_nothing() {
     let (mut state, _dir, _theme_guard) = app();
-    let theme = "dev.nyawit.theme-sawit-senja";
+    let theme = "dev.nyawit.theme-palm-dusk";
     install_fixture(&mut state, theme, nyawit_extensions::Version::new(1, 0, 0));
     state.extension_ui.installed.enter_safe_mode();
     let _ = handle(
@@ -1075,7 +1075,7 @@ fn local_folder_install_asks_first_then_overrides_same_id() {
     std::fs::write(
         source.join("extension.toml"),
         format!(
-            "id = \"{IMPORTER}\"\nname = \"Importer Dev\"\nversion = \"2.1.0\"\napi-version = \"0.4.0\"\nkind = \"importer\"\ndescription = \"Dev.\"\nauthor = \"Pengembang\"\nlicense = \"MIT\"\npermissions = [\"collections.write\"]\nentry = \"importer.wasm\"\n"
+            "id = \"{IMPORTER}\"\nname = \"Importer Dev\"\nversion = \"2.1.0\"\napi-version = \"0.4.0\"\nkind = \"importer\"\ndescription = \"Dev.\"\nauthor = \"Developer\"\nlicense = \"MIT\"\npermissions = [\"collections.write\"]\nentry = \"importer.wasm\"\n"
         ),
     )
     .expect("manifest");
@@ -1322,7 +1322,7 @@ fn contributed_views_dock_by_location_without_duplicates() {
                 root: 0,
                 nodes: vec![nyawit_extensions::UiNode {
                     kind: "heading".into(),
-                    text: Some("Halo panel".into()),
+                    text: Some("Hello panel".into()),
                     action_id: None,
                     direction: nyawit_extensions::UiDirection::Row,
                     children: vec![],

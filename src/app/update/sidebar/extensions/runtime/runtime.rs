@@ -109,11 +109,11 @@ pub(super) fn active_candidates(
 pub(super) fn candidate_rank(id: &str, prefer: Option<&str>) -> (usize, String) {
     let rank = if prefer == Some(id) {
         0
-    } else if id == nyawit_extensions::THEME_HUTAN_ID {
+    } else if id == nyawit_extensions::THEME_FOREST_ID {
         1
-    } else if id == nyawit_extensions::THEME_SIANG_ID {
+    } else if id == nyawit_extensions::THEME_DAYLIGHT_ID {
         2
-    } else if id == nyawit_extensions::ICONS_DASAR_ID {
+    } else if id == nyawit_extensions::ICONS_BASIC_ID {
         1
     } else {
         3

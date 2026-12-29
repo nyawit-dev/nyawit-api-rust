@@ -267,8 +267,8 @@ mod tests {
 
     fn record(kind: ExtensionKind, granted: Vec<Permission>) -> InstalledExtension {
         InstalledExtension {
-            id: "dev.contoh.paket".to_owned(),
-            name: "Paket".to_owned(),
+            id: "dev.example.package".to_owned(),
+            name: "Package".to_owned(),
             kind,
             version: Version::new(1, 0, 0),
             source: InstallSource::Store {
@@ -286,7 +286,7 @@ mod tests {
     }
 
     fn write_ext(dir: &Path, manifest: &str, files: &[(&str, &[u8])]) {
-        let ext = dir.join("dev.contoh.paket");
+        let ext = dir.join("dev.example.package");
         std::fs::create_dir_all(&ext).expect("mkdir");
         std::fs::write(ext.join("extension.toml"), manifest).expect("manifest");
         for (name, bytes) in files {
@@ -297,7 +297,7 @@ mod tests {
     fn manifest(kind: &str, version: &str, permissions: &str, entry: Option<&str>) -> String {
         let entry = entry.map_or_else(String::new, |entry| format!("entry = \"{entry}\"\n"));
         format!(
-            "id = \"dev.contoh.paket\"\nname = \"Paket\"\nversion = \"{version}\"\napi-version = \"0.4.0\"\nkind = \"{kind}\"\ndescription = \"Paket contoh.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = [{permissions}]\n{entry}"
+            "id = \"dev.example.package\"\nname = \"Package\"\nversion = \"{version}\"\napi-version = \"0.4.0\"\nkind = \"{kind}\"\ndescription = \"Example package.\"\nauthor = \"Example\"\nlicense = \"MIT\"\npermissions = [{permissions}]\n{entry}"
         )
     }
 
@@ -349,8 +349,8 @@ mod tests {
         assert!(check_installed_payload(&dir, &theme).is_healthy());
 
         std::fs::write(
-            dir.join("dev.contoh.paket").join("theme.json"),
-            b"{bukan json",
+            dir.join("dev.example.package").join("theme.json"),
+            b"{not json",
         )
         .expect("break payload");
         assert!(!check_installed_payload(&dir, &theme).is_healthy());
@@ -366,7 +366,7 @@ mod tests {
                 br##"{"colors":{"background":"#101a12","surface":"#18241a","primary":"#7fb069","text":"#e6f0e4"}}"##,
             )
             .expect("outside payload");
-            let payload = dir.join("dev.contoh.paket").join("theme.json");
+            let payload = dir.join("dev.example.package").join("theme.json");
             std::fs::remove_file(&payload).expect("remove payload");
             std::os::unix::fs::symlink(&outside, &payload).expect("symlink payload");
             let health = check_installed_payload(&dir, &theme);
@@ -410,14 +410,14 @@ mod tests {
             vec![Permission::AuthSign, Permission::VariablesRead],
         );
         std::fs::write(
-            dir.join("dev.contoh.paket").join("guest.wasm"),
-            b"bukan wasm",
+            dir.join("dev.example.package").join("guest.wasm"),
+            b"not wasm",
         )
         .expect("break guest");
         assert!(!check_installed_payload(&dir, &auth).is_healthy());
 
         std::fs::write(
-            dir.join("dev.contoh.paket").join("guest.wasm"),
+            dir.join("dev.example.package").join("guest.wasm"),
             b"\0asm\x01\0\0\0",
         )
         .expect("fix guest");
@@ -429,7 +429,7 @@ mod tests {
         let dir = temp_dir("capability");
         write_ext(
             &dir,
-            "id = \"dev.contoh.paket\"\nname = \"Paket\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Paket contoh.\"\nauthor = \"Contoh\"\nlicense = \"MIT\"\npermissions = []\ncapabilities = [\"transform\"]\nentry = \"guest.wasm\"\n",
+            "id = \"dev.example.package\"\nname = \"Package\"\nversion = \"1.0.0\"\napi-version = \"0.4.0\"\nkind = \"theme\"\ndescription = \"Example package.\"\nauthor = \"Example\"\nlicense = \"MIT\"\npermissions = []\ncapabilities = [\"transform\"]\nentry = \"guest.wasm\"\n",
             &[
                 (
                     "theme.json",

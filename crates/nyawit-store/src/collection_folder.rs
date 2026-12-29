@@ -5200,11 +5200,11 @@ mod tests {
     fn bruno_docs_tags_and_assertions_survive_a_save() {
         // Bruno 4.4.0's own file shapes, as its GUI wrote them.
         let dir = TempDir::new("collection-folder-docs-tags");
-        let root = dir.path().join("toko");
+        let root = dir.path().join("shop");
         fs::create_dir_all(root.join("users")).unwrap();
         fs::write(
             root.join(OPENCOLLECTION_YML),
-            "opencollection: 1.0.0\ninfo:\n  name: Toko API\n  tags:\n    - audit\nbundled: false\ndocs:\n  content: |-\n    # Koleksi Toko\n  type: text/markdown\n",
+            "opencollection: 1.0.0\ninfo:\n  name: Shop API\n  tags:\n    - audit\nbundled: false\ndocs:\n  content: |-\n    # Shop Collection\n  type: text/markdown\n",
         )
         .unwrap();
         fs::write(
@@ -5222,7 +5222,7 @@ mod tests {
         let shallow = read_shallow(&root).unwrap();
         let shallow_ic = &shallow.outcome.collections[0];
         assert_eq!(shallow_ic.collection.tags, ["audit"]);
-        assert!(shallow_ic.collection.docs.contains("# Koleksi Toko"));
+        assert!(shallow_ic.collection.docs.contains("# Shop Collection"));
         assert_eq!(shallow_ic.groups[0].tags, ["folder-tag"]);
         assert!(shallow_ic.groups[0].docs.contains("# Folder users"));
 
@@ -5278,7 +5278,7 @@ mod tests {
         )
         .unwrap();
         let marker = fs::read_to_string(root.join(OPENCOLLECTION_YML)).unwrap();
-        assert!(!marker.contains("Koleksi Toko"), "{marker}");
+        assert!(!marker.contains("Shop Collection"), "{marker}");
     }
 
     #[test]

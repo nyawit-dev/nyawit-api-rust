@@ -17,7 +17,7 @@
       "content_type": "application/json; charset=utf-8",
       "body": {
         "ok": true,
-        "message": "Halo dari Servertest",
+        "message": "Hello from Servertest",
         "items": [1, 2, 3],
         "nested": { "alpha": "beta", "active": true }
       },
@@ -43,7 +43,7 @@
     "unicode": {
       "status": 200,
       "content_type": "text/plain; charset=utf-8",
-      "body_text": "Halo dunia — ünïcødé 🚀 — 中文 — مرحبا"
+      "body_text": "Hello world — ünïcødé 🚀 — 中文 — مرحبا"
     },
     "binary": {
       "status": 200,

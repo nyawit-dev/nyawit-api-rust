@@ -346,8 +346,8 @@ mod tests {
     #[test]
     fn base64_both_alphabets() {
         for variant in [Base64Variant::Standard, Base64Variant::UrlSafe] {
-            let encoded = base64_encode("halo, dunia? >>", variant);
-            assert_eq!(base64_decode(&encoded).unwrap(), "halo, dunia? >>");
+            let encoded = base64_encode("hello, world? >>", variant);
+            assert_eq!(base64_decode(&encoded).unwrap(), "hello, world? >>");
         }
         assert_eq!(base64_decode("aGVsbG8=").unwrap(), "hello");
         assert_eq!(base64_decode("aGVsbG8").unwrap(), "hello");

@@ -1,14 +1,14 @@
-//! Nilai yang dipertukarkan antara skrip, builtin, dan host.
+//! Values exchanged between scripts, builtins, and the host.
 //!
-//! Map memakai [`BTreeMap`] agar urutan kunci deterministik (terurut),
-//! termasuk saat diiterasi `for x in map`.
+//! Maps use [`BTreeMap`] so key order is deterministic (sorted),
+//! including when iterated with `for x in map`.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// Nilai bahasa inti. Fungsi pengguna bukan `Value`: fungsi hanya hidup di
-/// dalam interpreter dan tidak bisa dikirim ke builtin/host atau
-/// dikembalikan dari [`crate::Engine::run`].
+/// A core-language value. User functions are not `Value`s: functions
+/// live only inside the interpreter and cannot be sent to a
+/// builtin/host or returned from [`crate::Engine::run`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Null,
@@ -19,14 +19,14 @@ pub enum Value {
     Map(BTreeMap<String, Value>),
 }
 
-/// Kedalaman maksimum saat menampilkan/menserialkan nilai bersarang;
-/// selebihnya dipotong agar nilai dari host yang sangat dalam tidak
-/// membuat rekursi tak terkendali.
+/// Maximum depth when displaying/serializing a nested value; anything
+/// deeper is truncated so a very deep host value cannot cause
+/// unbounded recursion.
 const MAX_RENDER_DEPTH: usize = 100;
 
 impl Value {
-    /// Nama tipe untuk pesan error: `null`, `bool`, `number`, `string`,
-    /// `list`, atau `map`.
+    /// Type name for error messages: `null`, `bool`, `number`, `string`,
+    /// `list`, or `map`.
     pub fn type_name(&self) -> &'static str {
         match self {
             Value::Null => "null",
@@ -38,9 +38,9 @@ impl Value {
         }
     }
 
-    /// Kebenaran bahasa: hanya `null`, `false`, `0`/`NaN`, dan string
-    /// kosong yang salah; semua nilai lain (termasuk list/map kosong)
-    /// benar.
+    /// Language truthiness: only `null`, `false`, `0`/`NaN`, and the
+    /// empty string are false; every other value (including empty
+    /// lists/maps) is true.
     pub fn is_truthy(&self) -> bool {
         match self {
             Value::Null => false,
@@ -90,24 +90,24 @@ impl Value {
         matches!(self, Value::Null)
     }
 
-    /// Bentuk teks untuk manusia dan untuk penggabungan string dengan `+`.
-    /// String ditampilkan apa adanya; list/map memakai bentuk mirip JSON.
+    /// Text form for humans and for string concatenation with `+`.
+    /// Strings are shown as-is; lists/maps use a JSON-like form.
     pub fn display(&self) -> String {
         let mut out = String::new();
         self.write_display(&mut out, 0, usize::MAX);
         out
     }
 
-    /// Seperti [`Value::display`], tetapi berhenti mengalokasikan
-    /// sesudah `max_len` byte (hasil dipotong dengan `...`). Pemanggil
-    /// yang hanya butuh pratinjau/pesan error memakai ini agar nilai
-    /// raksasa tidak dirender penuh hanya untuk dibuang.
+    /// Like [`Value::display`], but stops allocating after `max_len`
+    /// bytes (the result is truncated with `...`). Callers that only
+    /// need a preview/error message use this so a huge value is not
+    /// rendered in full just to be thrown away.
     pub fn display_capped(&self, max_len: usize) -> String {
         let mut out = String::new();
         self.write_display(&mut out, 0, max_len);
         if out.len() > max_len {
             out.truncate(max_len);
-            // Jangan potong di tengah karakter UTF-8.
+            // Do not cut in the middle of a UTF-8 character.
             while !out.is_char_boundary(out.len()) {
                 out.pop();
             }
@@ -160,17 +160,17 @@ impl Value {
         }
     }
 
-    /// Serialisasi mirip JSON tanpa dependensi. Angka non-finite
-    /// (`NaN`, tak hingga) menjadi `null`, seperti JSON pada umumnya.
+    /// JSON-like serialization without dependencies. Non-finite numbers
+    /// (`NaN`, infinity) become `null`, as in JSON generally.
     pub fn to_json(&self) -> String {
         let mut out = String::new();
         self.write_json(&mut out, 0, usize::MAX);
         out
     }
 
-    /// Seperti [`Value::to_json`], tetapi mengembalikan `None` begitu
-    /// hasil melewati `max_len` byte, tanpa merender sisanya. Untuk
-    /// pemanggil berbatas ukuran (mis. `json_stringify` di stdlib).
+    /// Like [`Value::to_json`], but returns `None` as soon as the
+    /// result passes `max_len` bytes, without rendering the rest. For
+    /// size-bounded callers (e.g. `json_stringify` in the stdlib).
     pub fn to_json_capped(&self, max_len: usize) -> Option<String> {
         let mut out = String::new();
         self.write_json(&mut out, 0, max_len);
@@ -221,9 +221,9 @@ impl Value {
         }
     }
 
-    /// Kedalaman bersarang nilai ini: skalar `0`, list/map kosong `1`,
-    /// dan seterusnya. Dihitung iteratif agar nilai dalam dari host
-    /// tidak meledakkan stack. Dipakai untuk `max_value_depth`.
+    /// Nesting depth of this value: scalars `0`, empty list/map `1`,
+    /// and so on. Computed iteratively so a deep host value cannot blow
+    /// the stack. Used for `max_value_depth`.
     pub fn depth(&self) -> usize {
         let mut deepest = 0usize;
         let mut stack: Vec<(&Value, usize)> = vec![(self, 0)];
@@ -243,11 +243,11 @@ impl Value {
         deepest
     }
 
-    /// Apakah nilai ini (atau isinya, sedalam apa pun) memuat angka
-    /// non-finite (`NaN`/tak hingga). Kebijakan bahasa: angka
-    /// non-finite tidak pernah menjadi nilai skrip — operasi yang
-    /// menghasilkannya error, dan nilai dari luar yang memuatnya
-    /// ditolak di batas.
+    /// Whether this value (or its contents, at any depth) holds a
+    /// non-finite number (`NaN`/infinity). Language policy: non-finite
+    /// numbers never become script values — operations producing them
+    /// error, and outside values containing them are rejected at the
+    /// boundary.
     pub fn contains_non_finite(&self) -> bool {
         let mut stack: Vec<&Value> = vec![self];
         while let Some(value) = stack.pop() {
@@ -261,9 +261,9 @@ impl Value {
         false
     }
 
-    /// Perkiraan ukuran alokasi nilai ini dalam byte, dihitung iteratif
-    /// agar nilai bersarang dalam tidak meledakkan stack. Dipakai untuk
-    /// akuntansi `max_memory_bytes`.
+    /// Estimated allocation size of this value in bytes, computed
+    /// iteratively so a deeply nested value cannot blow the stack. Used
+    /// for `max_memory_bytes` accounting.
     pub fn estimated_size(&self) -> usize {
         const NODE_OVERHEAD: usize = 32;
         let mut total: usize = 0;
@@ -292,13 +292,13 @@ impl fmt::Display for Value {
     }
 }
 
-/// Angka bulat ditampilkan tanpa `.0`; selebihnya memakai format terpendek
-/// bawaan Rust.
-// Cast aman: hanya untuk bilangan bulat dalam rentang aman f64 (2^53).
+/// Whole numbers are shown without `.0`; everything else uses Rust's
+/// built-in shortest format.
+// Safe cast: only for whole numbers within f64's safe range (2^53).
 #[allow(clippy::cast_possible_truncation)]
 pub(crate) fn format_number(n: f64) -> String {
     if n == 0.0 {
-        // Hindari "-0".
+        // Avoid "-0".
         return "0".to_string();
     }
     if n.is_finite() && n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_992.0 {
@@ -417,7 +417,7 @@ mod tests {
         assert_eq!(value.to_json(), "{\"a\":1,\"b\":[true,null]}");
         assert_eq!(Value::Number(2.5).display(), "2.5");
         assert_eq!(Value::Number(-0.0).display(), "0");
-        assert_eq!(Value::String("halo".to_string()).display(), "halo");
+        assert_eq!(Value::String("hello".to_string()).display(), "hello");
         assert_eq!(
             Value::String("a\"b\n".to_string()).to_json(),
             "\"a\\\"b\\n\""

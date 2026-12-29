@@ -95,7 +95,7 @@ fn fetch_and_push_address_one_remote_of_several() {
 fn tags_are_created_listed_and_deleted() {
     let dir = committed("manage-tags");
     create_tag(dir.path(), "v1.0.0", None, &me()).unwrap();
-    create_tag(dir.path(), "v1.1.0", Some("Rilis berikutnya"), &me()).unwrap();
+    create_tag(dir.path(), "v1.1.0", Some("Next release"), &me()).unwrap();
 
     let tags = list_tags(dir.path()).unwrap();
     assert_eq!(
@@ -103,7 +103,7 @@ fn tags_are_created_listed_and_deleted() {
         ["v1.0.0", "v1.1.0"]
     );
     assert_eq!(tags[0].message, None, "lightweight");
-    assert_eq!(tags[1].message.as_deref(), Some("Rilis berikutnya"));
+    assert_eq!(tags[1].message.as_deref(), Some("Next release"));
     assert_eq!(tags[0].commit, tags[1].commit, "both peel to HEAD");
 
     // Existing tags never move; invalid names never land.
@@ -125,7 +125,7 @@ fn stash_round_trips_and_keeps_entries_until_dropped() {
 
     write(dir.path(), "a.txt", "two\n");
     write(dir.path(), "new.txt", "untracked\n");
-    stash_push(dir.path(), &me(), "kerja sementara", true).unwrap();
+    stash_push(dir.path(), &me(), "temporary work", true).unwrap();
     assert_eq!(read(dir.path(), "a.txt"), "one\n");
     assert!(
         !dir.path().join("new.txt").exists(),
@@ -135,7 +135,7 @@ fn stash_round_trips_and_keeps_entries_until_dropped() {
     let stashes = list_stashes(dir.path()).unwrap();
     assert_eq!(stashes.len(), 1);
     assert_eq!(stashes[0].index, 0);
-    assert!(stashes[0].message.contains("kerja sementara"));
+    assert!(stashes[0].message.contains("temporary work"));
 
     // Apply keeps the entry; pop applies and drops it.
     stash_apply(dir.path(), 0).unwrap();
@@ -148,7 +148,7 @@ fn stash_round_trips_and_keeps_entries_until_dropped() {
     assert!(list_stashes(dir.path()).unwrap().is_empty());
 
     // Drop discards without applying.
-    stash_push(dir.path(), &me(), "buang", true).unwrap();
+    stash_push(dir.path(), &me(), "discard", true).unwrap();
     stash_drop(dir.path(), 0).unwrap();
     assert_eq!(read(dir.path(), "a.txt"), "one\n");
     assert!(list_stashes(dir.path()).unwrap().is_empty());

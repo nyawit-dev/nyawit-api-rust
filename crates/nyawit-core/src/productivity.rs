@@ -63,14 +63,14 @@ pub fn validate_chain(steps: &[ChainStep], available: &HashSet<String>) -> Vec<S
     let mut errors = Vec::new();
     let enabled: Vec<&ChainStep> = steps.iter().filter(|s| s.enabled).collect();
     if enabled.is_empty() {
-        errors.push("Chain kosong: tambahkan minimal satu request.".to_owned());
+        errors.push("The chain is empty: add at least one request.".to_owned());
         return errors;
     }
     let mut vars: HashSet<&str> = HashSet::new();
     for (index, step) in enabled.iter().enumerate() {
-        let label = format!("Langkah {}", index + 1);
+        let label = format!("Step {}", index + 1);
         if !available.contains(&step.key) {
-            errors.push(format!("{label} ({}) tidak ditemukan lagi.", step.name));
+            errors.push(format!("{label} ({}) no longer exists.", step.name));
         }
         let var = step.extract_var.trim();
         if var.is_empty() {
@@ -78,16 +78,16 @@ pub fn validate_chain(steps: &[ChainStep], available: &HashSet<String>) -> Vec<S
         }
         if !is_variable_name(var) {
             errors.push(format!(
-                "{label}: nama variabel {var:?} tidak valid (huruf, angka, _ atau -, tidak diawali angka)."
+                "{label}: variable name {var:?} is invalid (letters, digits, _ or -, no leading digit)."
             ));
         } else if !vars.insert(var) {
             errors.push(format!(
-                "{label}: variabel {var:?} diekstrak lebih dari sekali."
+                "{label}: variable {var:?} is extracted more than once."
             ));
         }
         if step.extract_path.trim().is_empty() {
             errors.push(format!(
-                "{label}: isi path ekstraksi untuk variabel {var:?}."
+                "{label}: fill in the extraction path for variable {var:?}."
             ));
         }
     }

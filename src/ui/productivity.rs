@@ -84,7 +84,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     for (tab, name) in ProductivityTab::ALL {
         tabs = tabs.push(btn(
             t,
-            name,
+            crate::i18n::tr(name),
             if p.tab == tab {
                 Variant::Primary
             } else {
@@ -97,15 +97,22 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         .push(Space::new().width(Length::Fill))
         .push(muted(
             t,
-            format!(
-                "{} terpilih • {} favorit • {} pin • chain {} langkah",
-                p.selected.len(),
-                p.favorites.len(),
-                p.pinned.len(),
-                p.chain.len()
+            crate::i18n::tr_format(
+                "{selected} selected • {favorites} favorites • {pinned} pinned • chain {steps} steps",
+                &[
+                    ("selected", p.selected.len().to_string()),
+                    ("favorites", p.favorites.len().to_string()),
+                    ("pinned", p.pinned.len().to_string()),
+                    ("steps", p.chain.len().to_string()),
+                ],
             ),
         ))
-        .push(btn(t, "Tutup", Variant::Secondary, ProductivityMsg::Closed));
+        .push(btn(
+            t,
+            crate::i18n::tr("Close"),
+            Variant::Secondary,
+            ProductivityMsg::Closed,
+        ));
 
     let body = match p.tab {
         ProductivityTab::Requests => requests_tab(state, t),
@@ -114,13 +121,15 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
         ProductivityTab::Faker => faker_tab(state, t),
     };
     let mut content = column![
-        text("Chain • Favorit • Bulk • Faker")
+        text(crate::i18n::tr("Chain • Favorites • Bulk • Faker"))
             .size(TEXT_XL)
             .font(UI_FONT_MEDIUM)
             .color(t.text),
         muted(
             t,
-            "Favorit, pin, dan chain tersimpan lokal di sesi aplikasi — file collection Bruno tidak diubah. Bulk edit menulis field request yang sudah ada.",
+            crate::i18n::tr(
+                "Favorites, pins and the chain are stored locally in the app session — Bruno collection files are not changed. Bulk edit writes existing request fields.",
+            ),
         ),
         tabs,
         body,
@@ -158,12 +167,12 @@ fn requests_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
     let all = rows(state);
     let tags = nyawit_core::productivity::all_tags(all.iter().map(|r| r.request));
     let filtered = filtered_rows(state);
-    let mut chips = row![label(t, "Tag:")]
+    let mut chips = row![label(t, crate::i18n::tr("Tag:"))]
         .spacing(SPACE_XS)
         .align_y(Alignment::Center);
     chips = chips.push(btn(
         t,
-        "semua",
+        crate::i18n::tr("all"),
         if p.filter.tag.is_empty() {
             Variant::Primary
         } else {
@@ -187,25 +196,25 @@ fn requests_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         row![
             input(
                 t,
-                "Cari nama, URL, atau tag…",
+                crate::i18n::tr("Search name, URL, or tag…"),
                 &p.filter.query,
                 |v| msg(ProductivityMsg::QueryChanged(v)),
                 Length::FillPortion(3)
             ),
             input(
                 t,
-                "Filter tag…",
+                crate::i18n::tr("Filter tag…"),
                 &p.filter.tag,
                 |v| msg(ProductivityMsg::TagFilterChanged(v)),
                 Length::FillPortion(1)
             ),
             checkbox(p.filter.only_favorites)
-                .label("Favorit saja")
+                .label(crate::i18n::tr("Favorites only"))
                 .on_toggle(|on| msg(ProductivityMsg::OnlyFavoritesToggled(on)))
                 .size(14)
                 .text_size(TEXT_SM),
             checkbox(p.filter.only_pinned)
-                .label("Pin saja")
+                .label(crate::i18n::tr("Pinned only"))
                 .on_toggle(|on| msg(ProductivityMsg::OnlyPinnedToggled(on)))
                 .size(14)
                 .text_size(TEXT_SM),
@@ -216,34 +225,36 @@ fn requests_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
         row![
             muted(
                 t,
-                format!(
-                    "{} dari {} request • pin & favorit di atas",
-                    filtered.len(),
-                    all.len()
+                crate::i18n::tr_format(
+                    "{shown} of {total} requests • pinned & favorites first",
+                    &[
+                        ("shown", filtered.len().to_string()),
+                        ("total", all.len().to_string()),
+                    ],
                 )
             ),
             Space::new().width(Length::Fill),
             btn(
                 t,
-                "Pilih hasil filter",
+                crate::i18n::tr("Select filtered"),
                 Variant::Secondary,
                 ProductivityMsg::SelectFiltered
             ),
             btn(
                 t,
-                "Bersihkan pilihan",
+                crate::i18n::tr("Clear selection"),
                 Variant::Ghost,
                 ProductivityMsg::ClearSelection
             ),
             btn(
                 t,
-                "Terpilih → Chain",
+                crate::i18n::tr("Selected → Chain"),
                 Variant::Secondary,
                 ProductivityMsg::AddSelectedToChain
             ),
             btn(
                 t,
-                "Bulk edit terpilih",
+                crate::i18n::tr("Bulk edit selected"),
                 Variant::Primary,
                 ProductivityMsg::TabSelected(ProductivityTab::Bulk)
             ),
@@ -257,7 +268,7 @@ fn requests_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
     if filtered.is_empty() {
         list = list.push(muted(
             t,
-            "Tidak ada request yang cocok. Longgarkan filter atau buka collection dulu.",
+            crate::i18n::tr("No matching requests. Loosen the filter or open a collection first."),
         ));
     }
     for row_item in filtered.iter().take(200) {
@@ -296,7 +307,11 @@ fn requests_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
                 .width(Length::Fill),
                 btn(
                     t,
-                    if fav { "★ Favorit" } else { "☆ Favorit" },
+                    if fav {
+                        crate::i18n::tr("★ Favorite")
+                    } else {
+                        crate::i18n::tr("☆ Favorite")
+                    },
                     if fav {
                         Variant::Primary
                     } else {
@@ -306,7 +321,11 @@ fn requests_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
                 ),
                 btn(
                     t,
-                    if pin { "Pin aktif" } else { "Pin" },
+                    if pin {
+                        crate::i18n::tr("Pinned")
+                    } else {
+                        crate::i18n::tr("Pin")
+                    },
                     if pin {
                         Variant::Primary
                     } else {
@@ -316,11 +335,16 @@ fn requests_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
                 ),
                 btn(
                     t,
-                    "+ Chain",
+                    crate::i18n::tr("+ Chain"),
                     Variant::Secondary,
                     ProductivityMsg::AddToChain(key.clone())
                 ),
-                btn(t, "Buka", Variant::Ghost, ProductivityMsg::OpenRequest(key)),
+                btn(
+                    t,
+                    crate::i18n::tr("Open"),
+                    Variant::Ghost,
+                    ProductivityMsg::OpenRequest(key),
+                ),
             ]
             .spacing(SPACE_XS)
             .align_y(Alignment::Center)
@@ -330,9 +354,9 @@ fn requests_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Mess
     if filtered.len() > 200 {
         list = list.push(muted(
             t,
-            format!(
-                "Menampilkan 200 pertama dari {} — persempit filter untuk sisanya.",
-                filtered.len()
+            crate::i18n::tr_format(
+                "Showing the first 200 of {total} — narrow the filter for the rest.",
+                &[("total", filtered.len().to_string())],
             ),
         ));
     }
@@ -356,16 +380,17 @@ fn chain_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message
     if p.chain.is_empty() {
         list = list.push(muted(
             t,
-            "Chain kosong. Di tab Request, centang request lalu “Terpilih → Chain”, atau pakai tombol + Chain per request.",
+            crate::i18n::tr(
+                "The chain is empty. On the Request tab, tick requests then “Selected → Chain”, or use the + Chain button on a request.",
+            ),
         ));
     }
     for (index, step) in p.chain.iter().enumerate() {
-        let name = live
-            .get(&step.key)
-            .cloned()
-            .unwrap_or_else(|| format!("{} (tidak ditemukan)", step.name));
+        let name = live.get(&step.key).cloned().unwrap_or_else(|| {
+            crate::i18n::tr_format("{name} (not found)", &[("name", step.name.clone())])
+        });
         let arrow = if index + 1 < p.chain.len() {
-            "↓ variabel mengalir ke langkah berikut"
+            crate::i18n::tr("↓ variables flow to the next step")
         } else {
             ""
         };
@@ -378,7 +403,7 @@ fn chain_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message
                         .font(UI_FONT_MEDIUM)
                         .color(t.accent),
                     checkbox(step.enabled)
-                        .label("Aktif")
+                        .label(crate::i18n::tr("Active"))
                         .on_toggle(move |on| msg(ProductivityMsg::ChainStepEnabled(index, on)))
                         .size(14)
                         .text_size(TEXT_SM),
@@ -401,7 +426,7 @@ fn chain_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message
                     ),
                     btn(
                         t,
-                        "Hapus",
+                        crate::i18n::tr("Delete"),
                         Variant::Ghost,
                         ProductivityMsg::ChainStepRemoved(index)
                     ),
@@ -409,15 +434,15 @@ fn chain_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message
                 .spacing(SPACE_XS)
                 .align_y(Alignment::Center),
                 row![
-                    label(t, "Ekstrak ke variabel"),
+                    label(t, crate::i18n::tr("Extract to variable")),
                     input(
                         t,
-                        "mis. token",
+                        crate::i18n::tr("e.g. token"),
                         &step.extract_var,
                         move |v| msg(ProductivityMsg::ChainExtractVarChanged(index, v)),
                         Length::Fixed(170.0)
                     ),
-                    label(t, "dari"),
+                    label(t, crate::i18n::tr("from")),
                     input(
                         t,
                         "$.data.token / header:X-Id / $status",
@@ -458,11 +483,35 @@ fn chain_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message
         ));
     }
     column![
-        muted(t, "Langkah dijalankan berurutan. Nilai yang diekstrak tersedia sebagai {{variabel}} di langkah berikutnya dan menimpa environment. Ekstraksi gagal atau error transport menghentikan chain. Rahasia ditampilkan termasking."),
+        muted(
+            t,
+            crate::i18n::tr(
+                "Steps run in order. Extracted values are available as {{variable}} in the next step and override the environment. A failed extraction or transport error stops the chain. Secrets are shown masked.",
+            ),
+        ),
         row![
-            btn(t, if p.chain_running { "Menjalankan…" } else { "▶ Jalankan chain" }, Variant::Primary, ProductivityMsg::ChainRun),
-            btn(t, "Kosongkan chain", Variant::Ghost, ProductivityMsg::ChainCleared),
-            btn(t, "Tambah request", Variant::Secondary, ProductivityMsg::TabSelected(ProductivityTab::Requests)),
+            btn(
+                t,
+                if p.chain_running {
+                    crate::i18n::tr("Running…")
+                } else {
+                    crate::i18n::tr("▶ Run chain")
+                },
+                Variant::Primary,
+                ProductivityMsg::ChainRun,
+            ),
+            btn(
+                t,
+                crate::i18n::tr("Clear chain"),
+                Variant::Ghost,
+                ProductivityMsg::ChainCleared,
+            ),
+            btn(
+                t,
+                crate::i18n::tr("Add request"),
+                Variant::Secondary,
+                ProductivityMsg::TabSelected(ProductivityTab::Requests),
+            ),
         ].spacing(SPACE_XS),
         scroll::visible(t, column![list, outcomes].spacing(SPACE_MD)).height(Length::Fill),
     ].spacing(SPACE_MD).into()
@@ -490,27 +539,43 @@ fn bulk_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message>
             .align_y(Alignment::Center)
         };
     column![
-        muted(t, format!("Menerapkan ke {} request terpilih. Field kosong tidak mengubah apa pun; menerapkan dua kali tidak menggandakan tag/header. Tab terbuka yang bersih mengikuti hasil, tab kotor tetap kotor.", p.selected.len())),
+        muted(
+            t,
+            crate::i18n::tr_format(
+                "Applying to {count} selected requests. Empty fields change nothing; applying twice does not duplicate tags/headers. Clean open tabs follow the result, dirty tabs stay dirty.",
+                &[("count", p.selected.len().to_string())],
+            ),
+        ),
         card(t, column![
-            label(t, "Tag"),
-            field("Tambah tag", "smoke, regression", &p.bulk_add_tags, BulkField::AddTags),
-            field("Hapus tag", "wip", &p.bulk_remove_tags, BulkField::RemoveTags),
+            label(t, crate::i18n::tr("Tag")),
+            field(crate::i18n::tr("Add tag"), "smoke, regression", &p.bulk_add_tags, BulkField::AddTags),
+            field(crate::i18n::tr("Remove tag"), "wip", &p.bulk_remove_tags, BulkField::RemoveTags),
         ].spacing(SPACE_MD).into()),
         card(t, column![
-            label(t, "Header"),
-            field("Upsert header", "X-Team", &p.bulk_header_name, BulkField::HeaderName),
-            field("Nilai header", "{{team}}", &p.bulk_header_value, BulkField::HeaderValue),
-            field("Hapus header", "X-Old", &p.bulk_remove_header, BulkField::RemoveHeader),
+            label(t, crate::i18n::tr("Header")),
+            field(crate::i18n::tr("Upsert header"), "X-Team", &p.bulk_header_name, BulkField::HeaderName),
+            field(crate::i18n::tr("Header value"), "{{team}}", &p.bulk_header_value, BulkField::HeaderValue),
+            field(crate::i18n::tr("Remove header"), "X-Old", &p.bulk_remove_header, BulkField::RemoveHeader),
         ].spacing(SPACE_MD).into()),
         card(t, column![
-            label(t, "URL & method"),
-            field("Ganti teks URL", "old.example.com", &p.bulk_url_from, BulkField::UrlFrom),
-            field("Menjadi", "new.example.com", &p.bulk_url_to, BulkField::UrlTo),
-            field("Method (kosong = tetap)", "GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS", &p.bulk_method, BulkField::Method),
+            label(t, crate::i18n::tr("URL & method")),
+            field(crate::i18n::tr("Replace URL text"), "old.example.com", &p.bulk_url_from, BulkField::UrlFrom),
+            field(crate::i18n::tr("With"), "new.example.com", &p.bulk_url_to, BulkField::UrlTo),
+            field(crate::i18n::tr("Method (empty = keep)"), "GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS", &p.bulk_method, BulkField::Method),
         ].spacing(SPACE_MD).into()),
         row![
-            btn(t, "Terapkan bulk edit", Variant::Primary, ProductivityMsg::BulkApplied),
-            btn(t, "Pilih request", Variant::Secondary, ProductivityMsg::TabSelected(ProductivityTab::Requests)),
+            btn(
+                t,
+                crate::i18n::tr("Apply bulk edit"),
+                Variant::Primary,
+                ProductivityMsg::BulkApplied,
+            ),
+            btn(
+                t,
+                crate::i18n::tr("Select requests"),
+                Variant::Secondary,
+                ProductivityMsg::TabSelected(ProductivityTab::Requests),
+            ),
         ].spacing(SPACE_XS),
         Space::new().height(Length::Fill),
     ].spacing(SPACE_MD).into()
@@ -528,7 +593,7 @@ fn faker_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message
                     .font(MONO)
                     .color(t.accent)
                     .width(Length::Fixed(230.0)),
-                muted(t, description.clone()),
+                muted(t, crate::i18n::tr_owned(description)),
                 text(preview.clone())
                     .size(TEXT_SM)
                     .font(MONO)
@@ -536,7 +601,7 @@ fn faker_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message
                     .width(Length::Fill),
                 btn(
                     t,
-                    "Sisip ke URL",
+                    crate::i18n::tr("Insert into URL"),
                     Variant::Secondary,
                     ProductivityMsg::FakerInserted(token.clone())
                 ),
@@ -548,9 +613,19 @@ fn faker_tab<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message
     }
     column![
         row![
-            muted(t, "Variabel dinamis & faker digenerate segar di setiap referensi, di URL, header, body, dan auth. Token dinamis menang atas environment bernama sama."),
+            muted(
+                t,
+                crate::i18n::tr(
+                    "Dynamic variables & faker values are generated fresh at every reference, in the URL, headers, body, and auth. A dynamic token wins over an environment variable of the same name.",
+                ),
+            ),
             Space::new().width(Length::Fill),
-            btn(t, "↻ Generate ulang", Variant::Secondary, ProductivityMsg::FakerRegenerated),
+            btn(
+                t,
+                crate::i18n::tr("↻ Regenerate"),
+                Variant::Secondary,
+                ProductivityMsg::FakerRegenerated,
+            ),
         ].spacing(SPACE_MD).align_y(Alignment::Center),
         scroll::visible(t, list).height(Length::Fill),
     ].spacing(SPACE_MD).into()
@@ -606,25 +681,25 @@ mod screenshot_tests {
                 &["auth", "smoke"],
             ),
             mk(
-                "Profil saya",
+                "My profile",
                 HttpMethod::Get,
                 "https://api.example.com/me",
                 &["auth"],
             ),
             mk(
-                "Daftar item",
+                "List items",
                 HttpMethod::Get,
                 "https://api.example.com/items?page=1",
                 &["smoke", "regression"],
             ),
             mk(
-                "Buat item",
+                "Create item",
                 HttpMethod::Post,
                 "https://api.example.com/items",
                 &["regression"],
             ),
             mk(
-                "Hapus item",
+                "Delete item",
                 HttpMethod::Delete,
                 "https://api.example.com/items/{{itemId}}",
                 &["wip"],
@@ -646,13 +721,13 @@ mod screenshot_tests {
         login_step.extract_var = "token".into();
         login_step.extract_path = "$.data.token".into();
         let mut items_step =
-            nyawit_core::productivity::ChainStep::new(keys[2].clone(), "Daftar item".into());
+            nyawit_core::productivity::ChainStep::new(keys[2].clone(), "List items".into());
         items_step.extract_var = "itemId".into();
         items_step.extract_path = "$.items[0].id".into();
         state.productivity.chain = vec![
             login_step,
             items_step,
-            nyawit_core::productivity::ChainStep::new(keys[4].clone(), "Hapus item".into()),
+            nyawit_core::productivity::ChainStep::new(keys[4].clone(), "Delete item".into()),
         ];
         state.productivity.chain_outcomes = vec![
             ChainOutcome {
@@ -662,7 +737,7 @@ mod screenshot_tests {
                 passed: true,
             },
             ChainOutcome {
-                name: "Daftar item".into(),
+                name: "List items".into(),
                 status: 200,
                 note: "itemId = 42".into(),
                 passed: true,
@@ -683,7 +758,7 @@ mod screenshot_tests {
         .expect("software renderer");
         let mut cache: Option<Cache> = None;
         for (tab, name) in [
-            (ProductivityTab::Requests, "01-request-favorit-pin-tag"),
+            (ProductivityTab::Requests, "01-request-favorites-pin-tag"),
             (ProductivityTab::Chain, "02-chain-visual"),
             (ProductivityTab::Bulk, "03-bulk-edit"),
             (ProductivityTab::Faker, "04-faker"),

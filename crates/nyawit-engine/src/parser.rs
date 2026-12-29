@@ -1,11 +1,12 @@
-//! Parser recursive descent.
+//! Recursive-descent parser.
 //!
-//! Titik koma opsional di akhir statement sederhana: ekspresi diurai
-//! sejauh token berikutnya masih bisa melanjutkannya (operator, panggilan,
-//! indeks, member), lalu statement berikutnya dimulai. Konsekuensinya
-//! `a` di satu baris dan `- b` di baris berikutnya terbaca `a - b`, dan
-//! `return` yang diikuti ekspresi di baris berikutnya mengembalikan
-//! ekspresi itu. Blok `{ ... }` tidak butuh titik koma sesudahnya.
+//! Semicolons are optional at the end of simple statements: an
+//! expression is parsed as far as the next token can still continue it
+//! (operator, call, index, member), then the next statement begins. As
+//! a consequence `a` on one line and `- b` on the next reads as
+//! `a - b`, and a `return` followed by an expression on the next line
+//! returns that expression. A `{ ... }` block needs no semicolon after
+//! it.
 
 use std::rc::Rc;
 
@@ -13,33 +14,33 @@ use crate::ast::{BinOp, Expr, ExprKind, FnDef, Span, Stmt, StmtKind, UnOp};
 use crate::error::Error;
 use crate::lexer::{Token, TokenKind, lex};
 
-/// Kedalaman rekursi parser maksimum (ekspresi/blok bersarang). Melampaui
-/// ini adalah error sintaks, bukan stack overflow.
+/// Maximum parser recursion depth (nested expressions/blocks).
+/// Exceeding it is a syntax error, not a stack overflow.
 const MAX_DEPTH: usize = 128;
 
-/// Panjang rantai operator/postfix maksimum dalam satu tingkat presedensi
-/// (`1 + 1 + 1 + ...`, `a.b.c...`). Membatasi kedalaman AST yang
-/// terbentuk dari loop parser yang iteratif.
+/// Maximum operator/postfix chain length at one precedence level
+/// (`1 + 1 + 1 + ...`, `a.b.c...`). Bounds the AST depth formed by the
+/// parser's iterative loops.
 const MAX_CHAIN: usize = 128;
 
-/// Ukuran sumber maksimum yang diurai [`parse`] tanpa batas eksplisit
-/// (sama dengan default `Limits::max_source_bytes`).
+/// Maximum source size parsed by [`parse`] without an explicit limit
+/// (same as the `Limits::max_source_bytes` default).
 pub const MAX_SOURCE_BYTES: usize = 1_000_000;
 
-/// Urai sumber menjadi daftar statement tingkat teratas, dengan batas
-/// ukuran bawaan [`MAX_SOURCE_BYTES`].
+/// Parse source into a list of top-level statements, with the built-in
+/// size limit [`MAX_SOURCE_BYTES`].
 pub fn parse(source: &str) -> Result<Vec<Stmt>, Error> {
     parse_with_limit(source, MAX_SOURCE_BYTES)
 }
 
-/// Seperti [`parse`], dengan batas ukuran sumber dari pemanggil
-/// (`0` mematikan batas ini; [`crate::Engine::run`] meneruskan
-/// `Limits::max_source_bytes` ke sini).
+/// Like [`parse`], with a caller-supplied source size limit (`0`
+/// disables this limit; [`crate::Engine::run`] forwards
+/// `Limits::max_source_bytes` here).
 pub fn parse_with_limit(source: &str, max_source_bytes: usize) -> Result<Vec<Stmt>, Error> {
     if max_source_bytes > 0 && source.len() > max_source_bytes {
         return Err(Error::limit(
             format!(
-                "sumber skrip {} byte melebihi batas {} byte",
+                "script source of {} bytes exceeds the {} byte limit",
                 source.len(),
                 max_source_bytes
             ),
@@ -74,7 +75,7 @@ impl Parser {
         Ok(stmts)
     }
 
-    // -- utilitas token -------------------------------------------------
+    // -- token utilities ------------------------------------------------
 
     fn peek(&self) -> &Token {
         &self.tokens[self.pos.min(self.tokens.len() - 1)]
@@ -111,7 +112,7 @@ impl Parser {
             Ok(self.bump())
         } else {
             Err(self.error_here(format!(
-                "diharapkan {what}, ditemukan {}",
+                "expected {what}, found {}",
                 self.peek().kind.describe()
             )))
         }
@@ -125,7 +126,7 @@ impl Parser {
     fn enter(&mut self) -> Result<(), Error> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
-            return Err(self.error_here("ekspresi/blok bersarang terlalu dalam".to_string()));
+            return Err(self.error_here("expression/block nested too deeply".to_string()));
         }
         Ok(())
     }
@@ -136,7 +137,7 @@ impl Parser {
 
     fn chain_guard(&self, count: usize) -> Result<(), Error> {
         if count > MAX_CHAIN {
-            Err(self.error_here("rantai ekspresi terlalu panjang".to_string()))
+            Err(self.error_here("expression chain too long".to_string()))
         } else {
             Ok(())
         }
@@ -149,26 +150,26 @@ impl Parser {
                 Ok(name)
             }
             _ => Err(self.error_here(format!(
-                "diharapkan {what}, ditemukan {}",
+                "expected {what}, found {}",
                 self.peek().kind.describe()
             ))),
         }
     }
 
-    /// Titik koma penutup statement sederhana: boleh ada, boleh tidak.
+    /// Closing semicolon of a simple statement: optional either way.
     fn terminator(&mut self) {
         while self.eat(&TokenKind::Semicolon) {}
     }
 
-    // -- statement ------------------------------------------------------
+    // -- statements -----------------------------------------------------
 
-    #[allow(clippy::too_many_lines)] // satu match per kata kunci statement
+    #[allow(clippy::too_many_lines)] // one match arm per statement keyword
     fn statement(&mut self) -> Result<Stmt, Error> {
         let span = self.span();
         let kind = match self.peek().kind.clone() {
             TokenKind::Let => {
                 self.bump();
-                let name = self.ident("nama variabel sesudah 'let'")?;
+                let name = self.ident("variable name after 'let'")?;
                 let init = if self.eat(&TokenKind::Assign) {
                     Some(self.expression()?)
                 } else {
@@ -178,8 +179,8 @@ impl Parser {
                 StmtKind::Let { name, init }
             }
             TokenKind::Fn => {
-                // `fn nama(...)` adalah deklarasi; `fn(...)` di posisi
-                // statement adalah ekspresi fungsi anonim.
+                // `fn name(...)` is a declaration; `fn(...)` in statement
+                // position is an anonymous function expression.
                 let next_is_ident = matches!(
                     self.tokens.get(self.pos + 1).map(|t| &t.kind),
                     Some(TokenKind::Ident(_))
@@ -203,8 +204,8 @@ impl Parser {
             }
             TokenKind::For => {
                 self.bump();
-                let var = self.ident("nama variabel sesudah 'for'")?;
-                self.expect(&TokenKind::In, "'in' sesudah variabel 'for'")?;
+                let var = self.ident("variable name after 'for'")?;
+                self.expect(&TokenKind::In, "'in' after the 'for' variable")?;
                 let iterable = self.expression()?;
                 let body = self.block()?;
                 StmtKind::For {
@@ -252,7 +253,7 @@ impl Parser {
                     self.bump();
                     if !is_assignable(&expr) {
                         return Err(Error::parse(
-                            "sisi kiri penugasan harus variabel, indeks, atau member",
+                            "the left side of an assignment must be a variable, index, or member",
                             expr.span.line,
                             expr.span.column,
                         ));
@@ -304,11 +305,11 @@ impl Parser {
     }
 
     fn block_inner(&mut self) -> Result<Vec<Stmt>, Error> {
-        self.expect(&TokenKind::LBrace, "'{' untuk membuka blok")?;
+        self.expect(&TokenKind::LBrace, "'{' to open the block")?;
         let mut stmts = Vec::new();
         while !self.at(&TokenKind::RBrace) {
             if self.at(&TokenKind::Eof) {
-                return Err(self.error_here("blok tidak ditutup dengan '}'".to_string()));
+                return Err(self.error_here("block is not closed with '}'".to_string()));
             }
             if self.eat(&TokenKind::Semicolon) {
                 continue;
@@ -319,20 +320,20 @@ impl Parser {
         Ok(stmts)
     }
 
-    /// Sesudah kata kunci `fn`: nama opsional, parameter, badan.
+    /// After the `fn` keyword: optional name, parameters, body.
     fn fn_def_rest(&mut self, named: bool) -> Result<FnDef, Error> {
         let name = if named {
-            Some(self.ident("nama fungsi sesudah 'fn'")?)
+            Some(self.ident("function name after 'fn'")?)
         } else {
             None
         };
-        self.expect(&TokenKind::LParen, "'(' sesudah nama fungsi")?;
+        self.expect(&TokenKind::LParen, "'(' after the function name")?;
         let mut params = Vec::new();
         if !self.at(&TokenKind::RParen) {
             loop {
-                let param = self.ident("nama parameter")?;
+                let param = self.ident("parameter name")?;
                 if params.contains(&param) {
-                    return Err(self.error_here(format!("parameter '{param}' ditulis dua kali")));
+                    return Err(self.error_here(format!("parameter '{param}' is written twice")));
                 }
                 params.push(param);
                 if !self.eat(&TokenKind::Comma) {
@@ -343,7 +344,7 @@ impl Parser {
                 }
             }
         }
-        self.expect(&TokenKind::RParen, "')' sesudah parameter")?;
+        self.expect(&TokenKind::RParen, "')' after the parameters")?;
         let body = self.block()?;
         Ok(FnDef {
             name,
@@ -352,7 +353,7 @@ impl Parser {
         })
     }
 
-    // -- ekspresi -------------------------------------------------------
+    // -- expressions ----------------------------------------------------
 
     fn expression(&mut self) -> Result<Expr, Error> {
         self.enter()?;
@@ -531,7 +532,7 @@ impl Parser {
                             }
                         }
                     }
-                    self.expect(&TokenKind::RParen, "')' sesudah argumen")?;
+                    self.expect(&TokenKind::RParen, "')' after the arguments")?;
                     expr = Expr {
                         kind: ExprKind::Call {
                             callee: Box::new(expr),
@@ -543,7 +544,7 @@ impl Parser {
                 TokenKind::LBracket => {
                     self.bump();
                     let index = self.expression()?;
-                    self.expect(&TokenKind::RBracket, "']' sesudah indeks")?;
+                    self.expect(&TokenKind::RBracket, "']' after the index")?;
                     expr = Expr {
                         kind: ExprKind::Index {
                             target: Box::new(expr),
@@ -554,7 +555,7 @@ impl Parser {
                 }
                 TokenKind::Dot => {
                     self.bump();
-                    let name = self.ident("nama member sesudah '.'")?;
+                    let name = self.ident("member name after '.'")?;
                     expr = Expr {
                         kind: ExprKind::Member {
                             target: Box::new(expr),
@@ -604,7 +605,7 @@ impl Parser {
             TokenKind::LParen => {
                 self.bump();
                 let inner = self.expression()?;
-                self.expect(&TokenKind::RParen, "')' penutup kurung")?;
+                self.expect(&TokenKind::RParen, "closing ')'")?;
                 return Ok(inner);
             }
             TokenKind::LBracket => {
@@ -621,7 +622,7 @@ impl Parser {
                         }
                     }
                 }
-                self.expect(&TokenKind::RBracket, "']' penutup list")?;
+                self.expect(&TokenKind::RBracket, "closing ']' of the list")?;
                 ExprKind::List(items)
             }
             TokenKind::LBrace => {
@@ -640,12 +641,12 @@ impl Parser {
                             }
                             _ => {
                                 return Err(self.error_here(format!(
-                                    "kunci map harus string atau identifier, ditemukan {}",
+                                    "map key must be a string or identifier, found {}",
                                     self.peek().kind.describe()
                                 )));
                             }
                         };
-                        self.expect(&TokenKind::Colon, "':' sesudah kunci map")?;
+                        self.expect(&TokenKind::Colon, "':' after the map key")?;
                         let value = self.expression()?;
                         entries.push((key, value));
                         if !self.eat(&TokenKind::Comma) {
@@ -656,12 +657,12 @@ impl Parser {
                         }
                     }
                 }
-                self.expect(&TokenKind::RBrace, "'}' penutup map")?;
+                self.expect(&TokenKind::RBrace, "closing '}' of the map")?;
                 ExprKind::Map(entries)
             }
             _ => {
                 return Err(Error::parse(
-                    format!("diharapkan ekspresi, ditemukan {}", token.kind.describe()),
+                    format!("expected an expression, found {}", token.kind.describe()),
                     token.line,
                     token.column,
                 ));
@@ -671,8 +672,8 @@ impl Parser {
     }
 }
 
-/// Target penugasan yang sah: identifier, atau rantai indeks/member yang
-/// berakar pada identifier.
+/// A valid assignment target: an identifier, or an index/member chain
+/// rooted at an identifier.
 fn is_assignable(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Ident(_) => true,
@@ -688,9 +689,9 @@ mod tests {
     #[test]
     fn parses_full_program() {
         let source = r#"
-            let x = [1, 2, {"k": true, lain: null}];
-            fn tambah(a, b) { return a + b; }
-            if x[0] == 1 { x[1] = tambah(2, 3); }
+            let x = [1, 2, {"k": true, other: null}];
+            fn add(a, b) { return a + b; }
+            if x[0] == 1 { x[1] = add(2, 3); }
             else if false { }
             else { }
             while x[1] < 10 { x[1] += 1; if x[1] == 9 { break; } }
@@ -713,17 +714,17 @@ mod tests {
         // 1 + 2 * 3 == 7 && !false  ->  ((1 + (2*3)) == 7) && (!false)
         let stmts = parse("1 + 2 * 3 == 7 && !false").expect("parse ok");
         let StmtKind::Expr(expr) = &stmts[0].kind else {
-            panic!("bukan ekspresi");
+            panic!("not an expression");
         };
         let ExprKind::Binary(BinOp::And, left, _) = &expr.kind else {
-            panic!("akar bukan &&");
+            panic!("root is not &&");
         };
         assert!(matches!(left.kind, ExprKind::Binary(BinOp::Eq, _, _)));
     }
 
     #[test]
     fn parse_errors_have_position() {
-        let err = parse("let = 1").expect_err("harus gagal");
+        let err = parse("let = 1").expect_err("must fail");
         assert_eq!(err.line(), Some(1));
         assert!(parse("if true { let x = ").is_err());
         assert!(parse("1 = 2").is_err());

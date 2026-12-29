@@ -585,8 +585,8 @@ fn run_scripts(
 ) -> ScriptsOutcome {
     let mut outcome = ScriptsOutcome::default();
     for &(script, source) in scripts.iter().filter(|(_, s)| !s.trim().is_empty()) {
-        // Efek parsial sebelum error tetap diterapkan/dicatat: test,
-        // log, dan set_var yang sudah terjadi tidak dibuang diam-diam.
+        // Partial effects before an error are still applied/recorded: test,
+        // log, and set_var that already happened are not silently dropped.
         let (effects, failure) = match host.run(source, input(&outcome, env.as_deref())) {
             Ok(effects) => (effects, None),
             Err(e) => {

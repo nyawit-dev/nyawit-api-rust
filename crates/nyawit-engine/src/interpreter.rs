@@ -1,19 +1,19 @@
-//! Interpreter tree-walking tersandbox.
+//! Sandboxed tree-walking interpreter.
 //!
-//! Bahasa inti tidak punya akses file, sistem, atau jaringan: satu-satunya
-//! jalan keluar adalah builtin ([`crate::stdlib`]) dan [`crate::Host`]
-//! yang disediakan pemanggil. Setiap statement dan evaluasi ekspresi
-//! menghitung langkah; batas di [`Limits`] ditegakkan di sini.
+//! The core language has no file, system, or network access: the only
+//! way out is the builtins ([`crate::stdlib`]) and the [`crate::Host`]
+//! supplied by the caller. Every statement and expression evaluation
+//! counts steps; the [`Limits`] are enforced here.
 //!
-//! Akuntansi memori adalah perkiraan kumulatif: setiap nilai yang
-//! dibuat atau disalin skrip (literal koleksi, hasil `+` list/string,
-//! klon identifier/indeks/member, hasil builtin/host) dibebankan
-//! `estimated_size`-nya, jadi penggandaan eksponensial seperti
-//! `a = [a, a]` atau `a = a + a` menabrak `max_memory_bytes`, bukan
-//! memori proses. Global dari host hanya divalidasi per nilai (bukan
-//! dibebankan), dan membaca `response.status` tidak menyalin seluruh
-//! map `response`: jalur member/indeks berakar identifier dibaca
-//! dengan meminjam, hanya daunnya yang disalin (dan dibebankan).
+//! Memory accounting is a cumulative estimate: every value the script
+//! creates or copies (collection literals, list/string `+` results,
+//! identifier/index/member clones, builtin/host results) is charged
+//! its `estimated_size`, so exponential doubling such as `a = [a, a]`
+//! or `a = a + a` hits `max_memory_bytes`, not process memory. Host
+//! globals are only validated per value (not charged), and reading
+//! `response.status` does not copy the whole `response` map:
+//! identifier-rooted member/index paths are read by borrowing, only
+//! the leaf is copied (and charged).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -26,15 +26,15 @@ use crate::limits::Limits;
 use crate::value::Value;
 use crate::{Host, stdlib};
 
-/// Batas keras kedalaman panggilan, berlaku juga bila
-/// `max_call_depth == 0` (dimatikan), demi stack proses host.
+/// Hard call-depth cap, in force even when `max_call_depth == 0`
+/// (disabled), for the sake of the host process stack.
 const HARD_MAX_CALL_DEPTH: usize = 512;
 
-/// Batas kedalaman evaluasi ekspresi bersarang.
+/// Nested expression evaluation depth limit.
 const MAX_EXPR_DEPTH: usize = 1024;
 
 // ---------------------------------------------------------------------
-// Nilai runtime: Value publik plus fungsi pengguna (closure).
+// Runtime values: public Value plus user functions (closures).
 // ---------------------------------------------------------------------
 
 struct Function {
@@ -65,15 +65,15 @@ impl Rt {
         }
     }
 
-    /// Ubah ke [`Value`] publik; fungsi tidak bisa menyeberang ke
-    /// builtin/host, disimpan di list/map, atau menjadi hasil program.
+    /// Convert to a public [`Value`]; functions cannot cross to a
+    /// builtin/host, be stored in a list/map, or be the program result.
     fn into_value(self, span: Span) -> Result<Value, Error> {
         match self {
             Rt::Value(value) => Ok(value),
             Rt::Function(_) => Err(runtime(
                 span,
-                "fungsi tidak dapat disimpan di list/map, dikirim ke builtin/host, \
-                 atau dikembalikan sebagai hasil program",
+                "a function cannot be stored in a list/map, sent to a builtin/host, \
+                 or returned as the program result",
             )),
         }
     }
@@ -88,8 +88,8 @@ fn rt_eq(left: &Rt, right: &Rt) -> bool {
 }
 
 // ---------------------------------------------------------------------
-// Scope: rantai leksikal yang dibagi bersama agar closure bisa membaca
-// dan mengubah variabel tangkapannya.
+// Scope: a shared lexical chain so closures can read and mutate
+// their captured variables.
 // ---------------------------------------------------------------------
 
 struct Scope {
@@ -132,8 +132,8 @@ impl Scope {
         self.vars.borrow().contains_key(name)
     }
 
-    /// Apakah `name` terikat pada fungsi pengguna, tanpa menyalin
-    /// nilai variabel besar hanya untuk memeriksa tipenya.
+    /// Whether `name` is bound to a user function, without copying a
+    /// large variable value just to check its type.
     fn is_function(self: &Rc<Self>, name: &str) -> bool {
         match self.find(name) {
             Some(owner) => matches!(owner.vars.borrow().get(name), Some(Rt::Function(_))),
@@ -141,13 +141,13 @@ impl Scope {
         }
     }
 
-    /// Nama tipe ikatan `name` bila ada, tanpa menyalin nilainya.
+    /// Type name of the `name` binding if present, without copying its value.
     fn bound_type_name(self: &Rc<Self>, name: &str) -> Option<&'static str> {
         let owner = self.find(name)?;
         owner.vars.borrow().get(name).map(Rt::type_name)
     }
 
-    /// Scope terdekat yang memuat `name`, bila ada.
+    /// The nearest scope containing `name`, if any.
     fn find(self: &Rc<Self>, name: &str) -> Option<Rc<Scope>> {
         let mut current = Some(self.clone());
         while let Some(scope) = &current {
@@ -181,8 +181,8 @@ pub(crate) struct Interpreter<'h> {
     call_depth: usize,
     expr_depth: usize,
     loop_depth: usize,
-    /// Nama yang tidak boleh dideklarasikan/dibayangi skrip: builtin,
-    /// nama host, dan global yang disuntikkan (`request`/`response`).
+    /// Names a script may not declare/shadow: builtins, host names, and
+    /// injected globals (`request`/`response`).
     reserved: HashSet<String>,
 }
 
@@ -241,7 +241,7 @@ fn limit_error(span: Span, message: impl Into<String>) -> Error {
 }
 
 impl Interpreter<'_> {
-    // -- batas ----------------------------------------------------------
+    // -- limits ---------------------------------------------------------
 
     fn tick(&mut self, span: Span) -> Result<(), Error> {
         self.steps = self.steps.saturating_add(1);
@@ -249,15 +249,15 @@ impl Interpreter<'_> {
             return Err(limit_error(
                 span,
                 format!(
-                    "batas langkah terlampaui (maksimum {} langkah)",
+                    "step limit exceeded (maximum {} steps)",
                     self.limits.max_steps
                 ),
             ));
         }
-        // Deadline diperiksa tiap 64 langkah (bukan 1024): satu langkah
-        // bisa berupa operasi atas koleksi besar, jadi 1024 langkah
-        // dapat jauh melewati timeout sebelum terdeteksi. Panggilan
-        // host/builtin juga memeriksa sebelum dan sesudahnya.
+        // The deadline is checked every 64 steps (not 1024): one step
+        // can be an operation over a large collection, so 1024 steps
+        // could run far past the timeout before detection. Host/builtin
+        // calls also check before and after.
         if self.steps.is_multiple_of(64) {
             self.check_deadline(span)?;
         }
@@ -271,7 +271,7 @@ impl Interpreter<'_> {
             return Err(limit_error(
                 span,
                 format!(
-                    "batas waktu terlampaui (maksimum {} ms)",
+                    "time limit exceeded (maximum {} ms)",
                     self.limits.timeout_ms
                 ),
             ));
@@ -288,7 +288,7 @@ impl Interpreter<'_> {
             return Err(limit_error(
                 span,
                 format!(
-                    "batas memori terlampaui (perkiraan alokasi melebihi {} byte)",
+                    "memory limit exceeded (estimated allocation over {} bytes)",
                     self.limits.max_memory_bytes
                 ),
             ));
@@ -296,9 +296,9 @@ impl Interpreter<'_> {
         Ok(())
     }
 
-    /// Bebankan perkiraan ukuran satu nilai yang baru dibuat/disalin
-    /// skrip ke akuntansi memori, dan tolak nilai yang bersarang
-    /// melewati `max_value_depth`.
+    /// Charge the estimated size of one newly created/copied script
+    /// value to the memory accounting, and reject values nested deeper
+    /// than `max_value_depth`.
     fn charge_value(&mut self, value: &Value, span: Span) -> Result<(), Error> {
         self.check_value_depth(value, span)?;
         self.charge(value.estimated_size(), span)
@@ -309,7 +309,7 @@ impl Interpreter<'_> {
             return Err(limit_error(
                 span,
                 format!(
-                    "nilai bersarang {} tingkat melebihi batas {} tingkat",
+                    "value nested {} levels deep exceeds the {} level limit",
                     value.depth(),
                     self.limits.max_value_depth
                 ),
@@ -318,10 +318,10 @@ impl Interpreter<'_> {
         Ok(())
     }
 
-    /// Deklarasikan `name` di `scope` persis ini. Deklarasi ulang di
-    /// scope yang sama dan pembayangan nama builtin/host/global
-    /// ditolak: keduanya hampir selalu salah ketik, dan yang kedua
-    /// akan diam-diam menelan panggilan host/builtin.
+    /// Declare `name` in exactly this `scope`. Redeclaration in the
+    /// same scope and shadowing builtin/host/global names are rejected:
+    /// both are almost always typos, and the second would silently
+    /// swallow host/builtin calls.
     fn define_checked(
         &self,
         scope: &Rc<Scope>,
@@ -333,8 +333,8 @@ impl Interpreter<'_> {
             return Err(runtime(
                 span,
                 format!(
-                    "'{name}' adalah nama builtin/host/global yang terpesan dan \
-                     tidak dapat dideklarasikan ulang; pilih nama lain"
+                    "'{name}' is a reserved builtin/host/global name and \
+                     cannot be redeclared; choose another name"
                 ),
             ));
         }
@@ -342,8 +342,8 @@ impl Interpreter<'_> {
             return Err(runtime(
                 span,
                 format!(
-                    "'{name}' sudah dideklarasikan di scope ini; \
-                     gunakan penugasan '{name} = ...' untuk mengubahnya"
+                    "'{name}' is already declared in this scope; \
+                     use the assignment '{name} = ...' to change it"
                 ),
             ));
         }
@@ -356,7 +356,7 @@ impl Interpreter<'_> {
             return Err(limit_error(
                 span,
                 format!(
-                    "string sepanjang {len} byte melebihi batas {} byte",
+                    "string of {len} bytes exceeds the {} byte limit",
                     self.limits.max_string_len
                 ),
             ));
@@ -369,7 +369,7 @@ impl Interpreter<'_> {
             return Err(limit_error(
                 span,
                 format!(
-                    "koleksi berisi {len} elemen melebihi batas {} elemen",
+                    "collection of {len} elements exceeds the {} element limit",
                     self.limits.max_collection_len
                 ),
             ));
@@ -377,15 +377,15 @@ impl Interpreter<'_> {
         Ok(())
     }
 
-    /// Validasi nilai yang menyeberang dari luar (global, hasil
-    /// builtin/host): panjang string/koleksi dan ukuran per nilai.
+    /// Validate a value crossing in from outside (globals, builtin/host
+    /// results): string/collection lengths and per-value size.
     fn validate_value(&self, value: &Value, span: Span) -> Result<(), Error> {
         self.check_value_depth(value, span)?;
         if value.contains_non_finite() {
             return Err(runtime(
                 span,
-                "nilai memuat angka non-finite (NaN/tak hingga), yang tidak \
-                 dikenal bahasa ini",
+                "value contains a non-finite number (NaN/infinity), which \
+                 this language does not have",
             ));
         }
         let mut stack: Vec<&Value> = vec![value];
@@ -408,7 +408,7 @@ impl Interpreter<'_> {
             return Err(limit_error(
                 span,
                 format!(
-                    "nilai berukuran perkiraan {} byte melebihi batas memori {} byte",
+                    "value with an estimated size of {} bytes exceeds the {} byte memory limit",
                     value.estimated_size(),
                     self.limits.max_memory_bytes
                 ),
@@ -417,16 +417,16 @@ impl Interpreter<'_> {
         Ok(())
     }
 
-    // -- statement ------------------------------------------------------
+    // -- statements -----------------------------------------------------
 
-    /// Jalankan statement; nilai kedua terisi hanya untuk statement
-    /// ekspresi (dipakai sebagai hasil program di tingkat teratas).
-    #[allow(clippy::too_many_lines)] // satu match per jenis statement, dibaca berurutan
+    /// Run a statement; the second value is set only for expression
+    /// statements (used as the program result at the top level).
+    #[allow(clippy::too_many_lines)] // one match arm per statement kind, read in order
     fn exec_stmt(&mut self, stmt: &Stmt, scope: &Rc<Scope>) -> Result<(Flow, Option<Rt>), Error> {
         self.tick(stmt.span)?;
-        // Blok dan if meneruskan nilai statement ekspresi terakhir di
-        // dalamnya, agar program yang berakhir dengan if/blok tetap
-        // menghasilkan nilai.
+        // Blocks and ifs forward the value of their last expression
+        // statement, so a program ending in an if/block still yields a
+        // value.
         match &stmt.kind {
             StmtKind::Block(body) => return self.exec_block(body, scope),
             StmtKind::If {
@@ -455,10 +455,10 @@ impl Interpreter<'_> {
                 Flow::Normal
             }
             StmtKind::Assign { target, op, value } => {
-                // Jalur target (termasuk ekspresi indeksnya) dievaluasi
-                // tepat sekali, lalu dipakai untuk membaca nilai lama
-                // (penugasan majemuk) dan menulis nilai baru. Dulu
-                // `a[f()] += 1` memanggil f() dua kali.
+                // The target path (including its index expressions) is
+                // evaluated exactly once, then used to read the old value
+                // (compound assignment) and write the new one. Previously
+                // `a[f()] += 1` called f() twice.
                 let place = self.resolve_target(target, scope)?;
                 let new_value = match op {
                     None => self.eval(value, scope)?,
@@ -472,7 +472,10 @@ impl Interpreter<'_> {
                 Flow::Normal
             }
             StmtKind::FnDecl(def) => {
-                let name = def.name.clone().expect("deklarasi fungsi selalu bernama");
+                let name = def
+                    .name
+                    .clone()
+                    .expect("function declarations are always named");
                 self.check_params(&def.params, stmt.span)?;
                 let func = Function {
                     name: Some(name.clone()),
@@ -480,12 +483,12 @@ impl Interpreter<'_> {
                     body: def.body.clone(),
                     captured: scope.clone(),
                 };
-                // Definisikan sebelum badan berjalan agar rekursi
-                // menemukan namanya di scope tangkapan.
+                // Define before the body runs so recursion finds its name
+                // in the captured scope.
                 self.define_checked(scope, &name, Rt::Function(Rc::new(func)), stmt.span)?;
                 Flow::Normal
             }
-            // Sudah ditangani di atas sebelum match ini.
+            // Already handled above, before this match.
             StmtKind::If { .. } => Flow::Normal,
             StmtKind::While { cond, body } => {
                 let mut result = Flow::Normal;
@@ -514,8 +517,8 @@ impl Interpreter<'_> {
                     return Err(runtime(
                         stmt.span,
                         format!(
-                            "'{var}' adalah nama builtin/host/global yang terpesan \
-                             dan tidak dapat menjadi variabel 'for'"
+                            "'{var}' is a reserved builtin/host/global name \
+                             and cannot be a 'for' variable"
                         ),
                     ));
                 }
@@ -526,9 +529,9 @@ impl Interpreter<'_> {
                     self.tick(stmt.span)?;
                     let iter_scope = Scope::child(scope);
                     iter_scope.define(var, item);
-                    // Badan berjalan di scope anak agar `let` di badan
-                    // boleh membayangi variabel loop tanpa deklarasi
-                    // ulang di scope yang sama.
+                    // The body runs in a child scope so a `let` in the body
+                    // may shadow the loop variable without a redeclaration
+                    // in the same scope.
                     let body_scope = Scope::child(&iter_scope);
                     match self.exec_loop_body_in(body, &body_scope)? {
                         Flow::Break => break,
@@ -550,17 +553,17 @@ impl Interpreter<'_> {
             }
             StmtKind::Break => {
                 if self.loop_depth == 0 {
-                    return Err(runtime(stmt.span, "'break' di luar loop"));
+                    return Err(runtime(stmt.span, "'break' outside a loop"));
                 }
                 Flow::Break
             }
             StmtKind::Continue => {
                 if self.loop_depth == 0 {
-                    return Err(runtime(stmt.span, "'continue' di luar loop"));
+                    return Err(runtime(stmt.span, "'continue' outside a loop"));
                 }
                 Flow::Continue
             }
-            // Sudah ditangani di atas sebelum match ini.
+            // Already handled above, before this match.
             StmtKind::Block(_) => Flow::Normal,
             StmtKind::Expr(expr) => {
                 let value = self.eval(expr, scope)?;
@@ -579,8 +582,8 @@ impl Interpreter<'_> {
         self.exec_stmts(stmts, &scope)
     }
 
-    /// Jalankan rangkaian statement; nilai kedua adalah nilai statement
-    /// ekspresi/blok/if terakhir yang menghasilkan nilai.
+    /// Run a sequence of statements; the second value is the value of
+    /// the last expression/block/if statement that produced one.
     fn exec_stmts(
         &mut self,
         stmts: &[Stmt],
@@ -616,7 +619,7 @@ impl Interpreter<'_> {
         match value {
             Rt::Value(Value::List(items)) => Ok(items.into_iter().map(Rt::Value).collect()),
             Rt::Value(Value::Map(map)) => {
-                // Kunci disalin menjadi string baru: bebankan.
+                // Keys are copied into new strings: charge for them.
                 let key_bytes: usize = map.keys().map(|key| key.len() + 32).sum();
                 self.charge(key_bytes, span)?;
                 Ok(map
@@ -625,7 +628,7 @@ impl Interpreter<'_> {
                     .collect())
             }
             Rt::Value(Value::String(s)) => {
-                // Satu string baru per karakter: bebankan perkiraan.
+                // One new string per character: charge the estimate.
                 self.charge(s.chars().count().saturating_mul(36), span)?;
                 Ok(s.chars()
                     .map(|ch| Rt::Value(Value::String(ch.to_string())))
@@ -634,25 +637,25 @@ impl Interpreter<'_> {
             other => Err(runtime(
                 span,
                 format!(
-                    "'for' hanya dapat mengiterasi list, map (kuncinya), atau string, \
-                     bukan {}",
+                    "'for' can only iterate a list, a map (its keys), or a string, \
+                     not {}",
                     other.type_name()
                 ),
             )),
         }
     }
 
-    // -- penugasan ------------------------------------------------------
+    // -- assignment -----------------------------------------------------
 
-    /// Parameter fungsi tidak boleh membayangi nama terpesan.
+    /// Function parameters may not shadow reserved names.
     fn check_params(&self, params: &[String], span: Span) -> Result<(), Error> {
         for param in params {
             if self.reserved.contains(param) {
                 return Err(runtime(
                     span,
                     format!(
-                        "'{param}' adalah nama builtin/host/global yang terpesan \
-                         dan tidak dapat menjadi parameter"
+                        "'{param}' is a reserved builtin/host/global name \
+                         and cannot be a parameter"
                     ),
                 ));
             }
@@ -660,10 +663,11 @@ impl Interpreter<'_> {
         Ok(())
     }
 
-    /// Selesaikan target baca/tulis berakar identifier: kumpulkan
-    /// segmen member/indeks dan evaluasi ekspresi indeksnya tepat
-    /// sekali, sebelum nilai lama dibaca atau nilai baru ditulis.
-    /// `None` bila ekspresi bukan jalur berakar identifier.
+    /// Resolve an identifier-rooted read/write target: collect the
+    /// member/index segments and evaluate their index expressions
+    /// exactly once, before the old value is read or the new one
+    /// written. `None` if the expression is not an identifier-rooted
+    /// path.
     fn resolve_place(&mut self, target: &Expr, scope: &Rc<Scope>) -> Result<Option<Place>, Error> {
         enum Seg<'a> {
             Index(&'a Expr),
@@ -685,12 +689,12 @@ impl Interpreter<'_> {
                 _ => return Ok(None),
             }
         };
-        // Akar harus ada sebelum indeks dievaluasi, agar efek samping
-        // indeks tidak jalan untuk variabel yang tidak ada.
+        // The root must exist before indexes are evaluated, so index
+        // side effects do not run for a nonexistent variable.
         if scope.find(&root_name).is_none() {
             return Err(runtime(
                 target.span,
-                format!("variabel '{root_name}' tidak ditemukan"),
+                format!("variable '{root_name}' not found"),
             ));
         }
         segs.reverse();
@@ -706,27 +710,27 @@ impl Interpreter<'_> {
         Ok(Some(Place { root_name, keys }))
     }
 
-    /// Seperti [`Interpreter::resolve_place`], tetapi untuk sisi kiri
-    /// penugasan: bukan jalur berakar variabel adalah error.
+    /// Like [`Interpreter::resolve_place`], but for the left side of an
+    /// assignment: not a variable-rooted path is an error.
     fn resolve_target(&mut self, target: &Expr, scope: &Rc<Scope>) -> Result<Place, Error> {
         self.resolve_place(target, scope)?.ok_or_else(|| {
             runtime(
                 target.span,
-                "sisi kiri penugasan harus variabel, indeks, atau member \
-                 yang berakar pada variabel",
+                "the left side of an assignment must be a variable, index, or \
+                 member rooted at a variable",
             )
         })
     }
 
-    /// Baca nilai di `place` dengan meminjam akar: hanya daunnya yang
-    /// disalin (dan dibebankan ke akuntansi memori), bukan seluruh
-    /// struktur akarnya. Member/indeks pada `null` menghasilkan
-    /// `null`, seperti kunci map yang tidak ada.
+    /// Read the value at `place` by borrowing the root: only the leaf
+    /// is copied (and charged to the memory accounting), not the whole
+    /// root structure. Member/index on `null` yields `null`, like a
+    /// missing map key.
     fn read_target(&mut self, place: &Place, scope: &Rc<Scope>, span: Span) -> Result<Rt, Error> {
         let Some(owner) = scope.find(&place.root_name) else {
             return Err(runtime(
                 span,
-                format!("variabel '{}' tidak ditemukan", place.root_name),
+                format!("variable '{}' not found", place.root_name),
             ));
         };
         let value = {
@@ -739,13 +743,13 @@ impl Interpreter<'_> {
                     }
                     return Err(runtime(
                         span,
-                        format!("nilai bertipe function tidak memiliki member/indeks"),
+                        format!("a value of type function has no members/indexes"),
                     ));
                 }
                 None => {
                     return Err(runtime(
                         span,
-                        format!("variabel '{}' tidak ditemukan", place.root_name),
+                        format!("variable '{}' not found", place.root_name),
                     ));
                 }
             }
@@ -754,10 +758,10 @@ impl Interpreter<'_> {
         Ok(Rt::Value(value))
     }
 
-    /// Tulis `value` ke `place` yang sudah diselesaikan. Nama terpesan
-    /// (builtin/host/global seperti `request`/`response`) tidak dapat
-    /// ditugaskan: gunakan permukaan host (`set_url`, `set_header`,
-    /// ...) untuk mengubah request.
+    /// Write `value` to the already-resolved `place`. Reserved names
+    /// (builtins/host/globals such as `request`/`response`) cannot be
+    /// assigned: use the host surface (`set_url`, `set_header`, ...)
+    /// to change the request.
     fn write_target(
         &mut self,
         place: &Place,
@@ -769,8 +773,8 @@ impl Interpreter<'_> {
             return Err(runtime(
                 span,
                 format!(
-                    "'{}' adalah nama builtin/host/global yang terpesan dan \
-                     tidak dapat ditugaskan",
+                    "'{}' is a reserved builtin/host/global name and \
+                     cannot be assigned to",
                     place.root_name
                 ),
             ));
@@ -779,8 +783,8 @@ impl Interpreter<'_> {
             return Err(runtime(
                 span,
                 format!(
-                    "variabel '{}' belum dideklarasikan; \
-                     gunakan 'let {} = ...' terlebih dahulu",
+                    "variable '{}' is not declared yet; \
+                     use 'let {} = ...' first",
                     place.root_name, place.root_name
                 ),
             ));
@@ -791,14 +795,14 @@ impl Interpreter<'_> {
         }
         let value = value.into_value(span)?;
         self.validate_value(&value, span)?;
-        // Map perantara yang mungkin dibuat otomatis ikut dibebankan.
+        // Intermediate maps that may be created automatically are charged too.
         self.charge(place.keys.len().saturating_mul(64), span)?;
         let limits = self.limits;
         let mut vars = owner.vars.borrow_mut();
         let Some(root) = vars.get_mut(&place.root_name) else {
             return Err(runtime(
                 span,
-                format!("variabel '{}' belum dideklarasikan", place.root_name),
+                format!("variable '{}' is not declared yet", place.root_name),
             ));
         };
         let root_value = match root {
@@ -807,21 +811,21 @@ impl Interpreter<'_> {
                 return Err(runtime(
                     span,
                     format!(
-                        "'{}' adalah fungsi; membernya tidak dapat ditugaskan",
+                        "'{}' is a function; its members cannot be assigned to",
                         place.root_name
                     ),
                 ));
             }
         };
         assign_into(root_value, &place.keys, value, span, &limits)?;
-        // Penugasan bersarang dapat memperdalam akar melewati batas
-        // (mis. `a[0] = a` berulang): periksa sesudahnya; skrip
-        // berhenti dengan error batas ini.
+        // A nested assignment can deepen the root past the limit (e.g.
+        // repeated `a[0] = a`): check afterwards; the script stops with
+        // this limit error.
         if limits.max_value_depth > 0 && root_value.depth() > limits.max_value_depth {
             return Err(limit_error(
                 span,
                 format!(
-                    "nilai bersarang {} tingkat melebihi batas {} tingkat",
+                    "value nested {} levels deep exceeds the {} level limit",
                     root_value.depth(),
                     limits.max_value_depth
                 ),
@@ -830,14 +834,14 @@ impl Interpreter<'_> {
         Ok(())
     }
 
-    // -- ekspresi -------------------------------------------------------
+    // -- expressions ----------------------------------------------------
 
     fn eval(&mut self, expr: &Expr, scope: &Rc<Scope>) -> Result<Rt, Error> {
         self.tick(expr.span)?;
         self.expr_depth += 1;
         if self.expr_depth > MAX_EXPR_DEPTH {
             self.expr_depth -= 1;
-            return Err(limit_error(expr.span, "ekspresi bersarang terlalu dalam"));
+            return Err(limit_error(expr.span, "expression nested too deeply"));
         }
         let result = self.eval_inner(expr, scope);
         self.expr_depth -= 1;
@@ -861,9 +865,9 @@ impl Interpreter<'_> {
                 for item in items {
                     values.push(self.eval(item, scope)?.into_value(item.span)?);
                 }
-                // Bebankan ukuran hasil utuh, bukan hanya overhead:
-                // `[a, a]` menyalin a dua kali, dan penggandaan
-                // berulang harus menabrak batas memori.
+                // Charge the full result size, not just overhead:
+                // `[a, a]` copies a twice, and repeated doubling must
+                // hit the memory limit.
                 let value = Value::List(values);
                 self.charge_value(&value, span)?;
                 Ok(Rt::Value(value))
@@ -896,7 +900,7 @@ impl Interpreter<'_> {
                     (op, value) => Err(runtime(
                         span,
                         format!(
-                            "operator unary '{}' tidak mendukung tipe {}",
+                            "unary operator '{}' does not support type {}",
                             match op {
                                 UnOp::Neg => "-",
                                 UnOp::Not => "!",
@@ -927,8 +931,9 @@ impl Interpreter<'_> {
                 self.apply_binary(*op, left, right, span)
             }
             ExprKind::Index { .. } | ExprKind::Member { .. } => {
-                // Jalur berakar identifier dibaca dengan meminjam akar
-                // (hanya daun disalin); target umum dievaluasi dulu.
+                // Identifier-rooted paths are read by borrowing the root
+                // (only the leaf is copied); general targets are evaluated
+                // first.
                 if let Some(place) = self.resolve_place(expr, scope)? {
                     return self.read_target(&place, scope, span);
                 }
@@ -950,7 +955,7 @@ impl Interpreter<'_> {
                         }
                         Ok(value)
                     }
-                    _ => unreachable!("sudah dicocokkan di atas"),
+                    _ => unreachable!("already matched above"),
                 }
             }
             ExprKind::Fn(def) => {
@@ -971,8 +976,8 @@ impl Interpreter<'_> {
             BinOp::Eq => return Ok(Rt::Value(Value::Bool(rt_eq(&left, &right)))),
             BinOp::NotEq => return Ok(Rt::Value(Value::Bool(!rt_eq(&left, &right)))),
             BinOp::And | BinOp::Or => {
-                // Jalur ekspresi menangani short-circuit; di sini hanya
-                // untuk kelengkapan (penugasan majemuk tidak memakai ini).
+                // The expression path handles short-circuiting; here only
+                // for completeness (compound assignment does not use it).
                 let result = if op == BinOp::And {
                     left.is_truthy() && right.is_truthy()
                 } else {
@@ -989,7 +994,7 @@ impl Interpreter<'_> {
                 return Err(runtime(
                     span,
                     format!(
-                        "operator '{}' tidak mendukung tipe {} dan {}",
+                        "operator '{}' does not support types {} and {}",
                         op.symbol(),
                         a.type_name(),
                         b.type_name()
@@ -1019,14 +1024,14 @@ impl Interpreter<'_> {
             (BinOp::Mul, Value::Number(a), Value::Number(b)) => finite_number(a * b, span),
             (BinOp::Div, Value::Number(a), Value::Number(b)) => {
                 if b == 0.0 {
-                    Err(runtime(span, "pembagian dengan nol"))
+                    Err(runtime(span, "division by zero"))
                 } else {
                     finite_number(a / b, span)
                 }
             }
             (BinOp::Mod, Value::Number(a), Value::Number(b)) => {
                 if b == 0.0 {
-                    Err(runtime(span, "modulo dengan nol"))
+                    Err(runtime(span, "modulo by zero"))
                 } else {
                     finite_number(a % b, span)
                 }
@@ -1042,7 +1047,7 @@ impl Interpreter<'_> {
             (_, a, b) => Err(runtime(
                 span,
                 format!(
-                    "operator '{}' tidak mendukung tipe {} dan {}",
+                    "operator '{}' does not support types {} and {}",
                     op.symbol(),
                     a.type_name(),
                     b.type_name()
@@ -1051,10 +1056,10 @@ impl Interpreter<'_> {
         }
     }
 
-    /// Render nilai untuk penggabungan string, dengan ukuran
-    /// diperiksa sebelum display besar dialokasikan: nilai yang
-    /// perkiraan ukurannya saja sudah melewati batas string tidak
-    /// akan pernah muat sesudah dirender.
+    /// Render a value for string concatenation, with the size checked
+    /// before a large display is allocated: a value whose estimated
+    /// size alone already exceeds the string limit will never fit
+    /// after rendering.
     fn display_for_concat(&self, value: &Value, span: Span) -> Result<String, Error> {
         if self.limits.max_string_len > 0
             && !matches!(value, Value::String(_))
@@ -1063,8 +1068,8 @@ impl Interpreter<'_> {
             return Err(limit_error(
                 span,
                 format!(
-                    "nilai berukuran perkiraan {} byte terlalu besar untuk \
-                     digabung menjadi string (batas {} byte)",
+                    "value with an estimated size of {} bytes is too large to \
+                     concatenate into a string ({} byte limit)",
                     value.estimated_size(),
                     self.limits.max_string_len
                 ),
@@ -1080,7 +1085,7 @@ impl Interpreter<'_> {
         Ok(Rt::Value(Value::String(left)))
     }
 
-    // -- panggilan ------------------------------------------------------
+    // -- calls ----------------------------------------------------------
 
     fn eval_call(
         &mut self,
@@ -1089,28 +1094,29 @@ impl Interpreter<'_> {
         scope: &Rc<Scope>,
         span: Span,
     ) -> Result<Rt, Error> {
-        // Identifier yang terikat: fungsi pengguna menang atas
-        // builtin/host; variabel bukan fungsi adalah error, bukan
-        // jatuh ke host.
+        // A bound identifier: a user function wins over builtin/host; a
+        // non-function variable is an error, not a fall-through to the
+        // host.
         if let ExprKind::Ident(name) = &callee.kind {
             if scope.is_function(name) {
                 let Some(Rt::Function(func)) = scope.lookup(name) else {
-                    unreachable!("baru diperiksa fungsi");
+                    unreachable!("just checked it is a function");
                 };
                 return self.call_user(&func, arg_exprs, scope, span);
             }
             if let Some(type_name) = scope.bound_type_name(name) {
                 return Err(runtime(
                     span,
-                    format!("'{name}' bukan fungsi (tipe {type_name})"),
+                    format!("'{name}' is not a function (type {type_name})"),
                 ));
             }
             return self.call_named(name, arg_exprs, scope, span);
         }
 
-        // Rantai member/indeks string dari identifier diteruskan sebagai
-        // nama bertitik ke builtin lalu host, mis. `obj.metode(...)`
-        // menjadi `"obj.metode"`, kecuali akarnya fungsi pengguna.
+        // A member/string-index chain from an identifier is forwarded as
+        // a dotted name to the builtin then the host, e.g.
+        // `obj.method(...)` becomes `"obj.method"`, unless the root is a
+        // user function.
         if let Some(dotted) = dotted_name(callee) {
             let root = dotted.split('.').next().unwrap_or_default();
             let root_is_function = scope.is_function(root);
@@ -1119,17 +1125,17 @@ impl Interpreter<'_> {
             }
         }
 
-        // Callee umum: hasil panggilan lain, ekspresi fn, dan sebagainya.
+        // General callee: the result of another call, an fn expression, etc.
         match self.eval(callee, scope)? {
             Rt::Function(func) => self.call_user(&func, arg_exprs, scope, span),
             Rt::Value(value) => Err(runtime(
                 span,
-                format!("nilai bertipe {} tidak dapat dipanggil", value.type_name()),
+                format!("a value of type {} cannot be called", value.type_name()),
             )),
         }
     }
 
-    /// Panggilan bernama: builtin dulu, lalu host.
+    /// A named call: builtin first, then host.
     fn call_named(
         &mut self,
         name: &str,
@@ -1142,11 +1148,11 @@ impl Interpreter<'_> {
         for arg in arg_exprs {
             args.push(self.eval(arg, scope)?.into_value(arg.span)?);
         }
-        // Timeout melintasi host/builtin: periksa sebelum panggilan,
-        // beri tahu host deadline-nya agar operasi memblokirnya
-        // (sleep, send_request) menjepit diri ke sisa waktu, lalu
-        // periksa lagi sesudahnya — panggilan yang melewati deadline
-        // adalah error batas, bukan hasil yang diterima diam-diam.
+        // Timeout across host/builtin: check before the call, tell the
+        // host its deadline so its blocking operations (sleep,
+        // send_request) clamp themselves to the remaining time, then
+        // check again afterwards — a call that passes the deadline is a
+        // limit error, not a silently accepted result.
         self.check_deadline(span)?;
         let result = match stdlib::call_builtin_with_limits(name, &args, &self.limits) {
             Some(result) => result,
@@ -1171,11 +1177,11 @@ impl Interpreter<'_> {
     ) -> Result<Rt, Error> {
         self.tick(span)?;
         if arg_exprs.len() != func.params.len() {
-            let name = func.name.as_deref().unwrap_or("<anonim>");
+            let name = func.name.as_deref().unwrap_or("<anonymous>");
             return Err(runtime(
                 span,
                 format!(
-                    "fungsi '{name}' menerima {} argumen, diberikan {}",
+                    "function '{name}' takes {} arguments, {} given",
                     func.params.len(),
                     arg_exprs.len()
                 ),
@@ -1194,7 +1200,7 @@ impl Interpreter<'_> {
         if self.call_depth >= depth_limit {
             return Err(limit_error(
                 span,
-                format!("kedalaman panggilan fungsi melebihi batas {depth_limit}"),
+                format!("function call depth exceeds the limit of {depth_limit}"),
             ));
         }
 
@@ -1206,9 +1212,9 @@ impl Interpreter<'_> {
         self.call_depth += 1;
         let saved_loop_depth = self.loop_depth;
         self.loop_depth = 0;
-        // Badan di scope anak agar `let` di badan boleh membayangi
-        // parameter; penugasan ke parameter tetap menemukan scope
-        // parameter di induknya.
+        // The body is in a child scope so a `let` in the body may
+        // shadow a parameter; assignment to a parameter still finds
+        // the parameter scope in its parent.
         let body_scope = Scope::child(&call_scope);
         let result = self.exec_stmts(&func.body, &body_scope);
         self.loop_depth = saved_loop_depth;
@@ -1217,14 +1223,14 @@ impl Interpreter<'_> {
         match result?.0 {
             Flow::Return(value) => Ok(value),
             Flow::Normal => Ok(Rt::Value(Value::Null)),
-            // break/continue di dalam fungsi tanpa loop sudah ditolak
-            // saat statement-nya jalan; ini hanya pengaman.
-            Flow::Break | Flow::Continue => Err(runtime(span, "'break'/'continue' di luar loop")),
+            // break/continue inside a function without a loop is already
+            // rejected when its statement runs; this is only a guard.
+            Flow::Break | Flow::Continue => Err(runtime(span, "'break'/'continue' outside a loop")),
         }
     }
 }
 
-/// Nama bertitik untuk callee berbentuk `a.b.c` atau `a["b"].c`.
+/// Dotted name for a callee shaped like `a.b.c` or `a["b"].c`.
 fn dotted_name(expr: &Expr) -> Option<String> {
     match &expr.kind {
         ExprKind::Ident(name) => Some(name.clone()),
@@ -1248,8 +1254,8 @@ fn dotted_name(expr: &Expr) -> Option<String> {
     }
 }
 
-// Cast aman: indeks diperiksa berhingga/bulat dan dijepit ke rentang
-// koleksi sebelum diubah ke usize.
+// Safe cast: the index is checked finite/whole and clamped to the
+// collection range before conversion to usize.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
@@ -1259,7 +1265,7 @@ fn resolve_index(len: usize, index: f64, span: Span, allow_end: bool) -> Result<
     if !index.is_finite() || index.fract() != 0.0 {
         return Err(runtime(
             span,
-            format!("indeks harus bilangan bulat, diberikan {index}"),
+            format!("index must be a whole number, {index} given"),
         ));
     }
     let mut idx = index as i64;
@@ -1274,32 +1280,32 @@ fn resolve_index(len: usize, index: f64, span: Span, allow_end: bool) -> Result<
     if idx < 0 || idx as usize > upper || (!allow_end && len == 0) {
         return Err(runtime(
             span,
-            format!("indeks {index} di luar jangkauan koleksi sepanjang {len}"),
+            format!("index {index} is out of range for a collection of length {len}"),
         ));
     }
     Ok(idx as usize)
 }
 
-/// Hasil aritmetika: kebijakan angka non-finite bahasa ini adalah
-/// error runtime, bukan `inf`/`NaN` yang menyebar diam-diam (sama
-/// seperti pembagian dengan nol).
+/// Arithmetic result: this language's non-finite number policy is a
+/// runtime error, not a silently spreading `inf`/`NaN` (same as
+/// division by zero).
 fn finite_number(value: f64, span: Span) -> Result<Rt, Error> {
     if value.is_finite() {
         Ok(Rt::Value(Value::Number(value)))
     } else {
         Err(runtime(
             span,
-            "hasil operasi di luar rentang angka berhingga",
+            "operation result is outside the finite number range",
         ))
     }
 }
 
-/// Baca daun jalur `keys` dari `root` dengan meminjam: hanya daun
-/// yang disalin. Member/indeks pada `null` dan kunci map yang tidak
-/// ada menghasilkan `null` (sesuai dokumentasi), bukan error.
-/// Rekursi sedalam jalur (rantai parser dibatasi), agar hasil
-/// perantara milik sendiri (`length`, karakter string) tetap bisa
-/// dilanjutkan segmen berikutnya.
+/// Read the leaf of the `keys` path from `root` by borrowing: only
+/// the leaf is copied. Member/index on `null` and missing map keys
+/// yield `null` (as documented), not an error. Recursion is as deep as
+/// the path (parser chains are bounded), so owned intermediate results
+/// (`length`, string characters) can still be continued by the next
+/// segment.
 fn read_path(root: &Value, keys: &[AssignKey], span: Span) -> Result<Value, Error> {
     let Some((key, rest)) = keys.split_first() else {
         return Ok(root.clone());
@@ -1337,17 +1343,17 @@ fn read_path(root: &Value, keys: &[AssignKey], span: Span) -> Result<Value, Erro
         (Value::String(text), AssignKey::Index(Value::Number(n))) => {
             let count = text.chars().count();
             let idx = resolve_index(count, *n, span, false)?;
-            let ch = text.chars().nth(idx).expect("indeks terverifikasi");
+            let ch = text.chars().nth(idx).expect("index verified");
             read_path(&Value::String(ch.to_string()), rest, span)
         }
         (other, key) => Err(runtime(
             span,
             format!(
-                "nilai bertipe {} tidak dapat diakses dengan {}",
+                "a value of type {} cannot be accessed with {}",
                 other.type_name(),
                 match key {
                     AssignKey::Member(name) => format!("member '{name}'"),
-                    AssignKey::Index(index) => format!("indeks bertipe {}", index.type_name()),
+                    AssignKey::Index(index) => format!("index of type {}", index.type_name()),
                 }
             ),
         )),
@@ -1356,7 +1362,7 @@ fn read_path(root: &Value, keys: &[AssignKey], span: Span) -> Result<Value, Erro
 
 fn index_value(target: Rt, index: Rt, span: Span) -> Result<Rt, Error> {
     match (target, index) {
-        // Indeks pada null menghasilkan null, seperti kunci hilang.
+        // Indexing null yields null, like a missing key.
         (Rt::Value(Value::Null), _) => Ok(Rt::Value(Value::Null)),
         (Rt::Value(Value::List(items)), Rt::Value(Value::Number(n))) => {
             let idx = resolve_index(items.len(), n, span, false)?;
@@ -1368,7 +1374,7 @@ fn index_value(target: Rt, index: Rt, span: Span) -> Result<Rt, Error> {
         (Rt::Value(Value::String(s)), Rt::Value(Value::Number(n))) => {
             let count = s.chars().count();
             let idx = resolve_index(count, n, span, false)?;
-            let ch = s.chars().nth(idx).expect("indeks terverifikasi");
+            let ch = s.chars().nth(idx).expect("index verified");
             Ok(Rt::Value(Value::String(ch.to_string())))
         }
         (Rt::Value(Value::String(s)), Rt::Value(Value::String(key)))
@@ -1384,7 +1390,7 @@ fn index_value(target: Rt, index: Rt, span: Span) -> Result<Rt, Error> {
         (target, index) => Err(runtime(
             span,
             format!(
-                "nilai bertipe {} tidak dapat diindeks dengan {}",
+                "a value of type {} cannot be indexed with {}",
                 target.type_name(),
                 index.type_name()
             ),
@@ -1394,9 +1400,9 @@ fn index_value(target: Rt, index: Rt, span: Span) -> Result<Rt, Error> {
 
 fn member_value(target: Rt, name: &str, span: Span) -> Result<Rt, Error> {
     match target {
-        // Member pada null menghasilkan null, seperti kunci hilang:
-        // `response` null di fase pre-request, jadi
-        // `response.status` membaca null, bukan error.
+        // A member on null yields null, like a missing key: `response`
+        // is null in the pre-request phase, so `response.status` reads
+        // null, not an error.
         Rt::Value(Value::Null) => Ok(Rt::Value(Value::Null)),
         Rt::Value(Value::Map(map)) => Ok(Rt::Value(map.get(name).cloned().unwrap_or(Value::Null))),
         Rt::Value(Value::List(items)) if name == "length" || name == "len" => {
@@ -1408,16 +1414,17 @@ fn member_value(target: Rt, name: &str, span: Span) -> Result<Rt, Error> {
         other => Err(runtime(
             span,
             format!(
-                "nilai bertipe {} tidak memiliki member '{name}'",
+                "a value of type {} has no member '{name}'",
                 other.type_name()
             ),
         )),
     }
 }
 
-/// Tulis `value` ke dalam `root` mengikuti `keys`. Map perantara yang
-/// belum ada (atau `null`) dibuat otomatis; indeks list harus sudah ada,
-/// kecuali posisi terakhir boleh tepat di ujung (menambah elemen).
+/// Write `value` into `root` following `keys`. Intermediate maps that
+/// do not exist yet (or are `null`) are created automatically; list
+/// indexes must already exist, except the last position may be exactly
+/// at the end (appending an element).
 fn assign_into(
     root: &mut Value,
     keys: &[impl KeyLike],
@@ -1425,11 +1432,11 @@ fn assign_into(
     span: Span,
     limits: &Limits,
 ) -> Result<(), Error> {
-    let (first, rest) = keys.split_first().expect("kunci tidak kosong");
+    let (first, rest) = keys.split_first().expect("keys not empty");
     if rest.is_empty() {
         return assign_leaf(root, first, value, span, limits);
     }
-    // Turun satu tingkat, buat map perantara bila perlu.
+    // Descend one level, creating an intermediate map if needed.
     if matches!(root, Value::Null) {
         *root = Value::Map(std::collections::BTreeMap::new());
     }
@@ -1451,7 +1458,7 @@ fn assign_into(
         other => Err(runtime(
             span,
             format!(
-                "tidak dapat menugaskan member/indeks pada nilai bertipe {}",
+                "cannot assign a member/index on a value of type {}",
                 other.type_name()
             ),
         )),
@@ -1487,11 +1494,11 @@ fn assign_leaf(
             }
             Ok(())
         }
-        Value::String(_) => Err(runtime(span, "string tidak dapat diubah per indeks")),
+        Value::String(_) => Err(runtime(span, "a string cannot be mutated by index")),
         other => Err(runtime(
             span,
             format!(
-                "tidak dapat menugaskan member/indeks pada nilai bertipe {}",
+                "cannot assign a member/index on a value of type {}",
                 other.type_name()
             ),
         )),
@@ -1503,7 +1510,7 @@ fn check_len(len: usize, span: Span, limits: &Limits) -> Result<(), Error> {
         return Err(limit_error(
             span,
             format!(
-                "koleksi berisi {len} elemen melebihi batas {} elemen",
+                "collection of {len} elements exceeds the {} element limit",
                 limits.max_collection_len
             ),
         ));
@@ -1511,14 +1518,14 @@ fn check_len(len: usize, span: Span, limits: &Limits) -> Result<(), Error> {
     Ok(())
 }
 
-/// Jalur baca/tulis berakar identifier yang segmennya sudah
-/// dievaluasi tepat sekali.
+/// An identifier-rooted read/write path whose segments have already
+/// been evaluated exactly once.
 struct Place {
     root_name: String,
     keys: Vec<AssignKey>,
 }
 
-/// Satu segmen jalur penugasan yang sudah dievaluasi.
+/// One already-evaluated assignment path segment.
 enum AssignKey {
     Index(Value),
     Member(String),
@@ -1536,7 +1543,7 @@ impl KeyLike for AssignKey {
             AssignKey::Index(Value::String(key)) => Ok(key.clone()),
             AssignKey::Index(other) => Err(runtime(
                 span,
-                format!("kunci map harus string, diberikan {}", other.type_name()),
+                format!("map key must be a string, {} given", other.type_name()),
             )),
         }
     }
@@ -1546,11 +1553,11 @@ impl KeyLike for AssignKey {
             AssignKey::Index(Value::Number(n)) => resolve_index(len, *n, span, allow_end),
             AssignKey::Index(other) => Err(runtime(
                 span,
-                format!("indeks list harus number, diberikan {}", other.type_name()),
+                format!("list index must be a number, {} given", other.type_name()),
             )),
             AssignKey::Member(name) => Err(runtime(
                 span,
-                format!("list tidak memiliki member '{name}' yang dapat ditugaskan"),
+                format!("a list has no assignable member '{name}'"),
             )),
         }
     }

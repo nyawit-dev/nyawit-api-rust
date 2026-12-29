@@ -1,41 +1,41 @@
-//! Tipe error tunggal untuk seluruh engine.
+//! The single error type for the whole engine.
 //!
-//! Setiap error membawa pesan berbahasa Indonesia yang jelas dan, bila
-//! diketahui, posisi baris/kolom (1-based) di sumber skrip.
+//! Every error carries a clear English message and, when known, a
+//! line/column position (1-based) in the script source.
 
 use std::fmt;
 
-/// Kategori error, agar pemanggil bisa membedakan kegagalan sintaks,
-/// kegagalan runtime, pelanggaran batas sandbox, dan error dari host.
+/// Error category, so callers can tell syntax failures, runtime
+/// failures, sandbox limit violations, and host errors apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorKind {
-    /// Token tidak dikenal atau string/komentar tidak tertutup.
+    /// Unknown token, or an unterminated string/comment.
     Lex,
-    /// Struktur program tidak sesuai tata bahasa.
+    /// The program structure does not match the grammar.
     Parse,
-    /// Kesalahan saat program berjalan (tipe salah, variabel tak ada, ...).
+    /// A failure while the program runs (wrong type, missing variable, ...).
     Runtime,
-    /// Salah satu batas di [`crate::Limits`] terlampaui.
+    /// One of the limits in [`crate::Limits`] was exceeded.
     Limit,
-    /// Error yang dikembalikan implementasi [`crate::Host`].
+    /// An error returned by the [`crate::Host`] implementation.
     Host,
 }
 
 impl ErrorKind {
-    /// Nama kategori untuk ditampilkan ke pengguna.
+    /// Category name for display to the user.
     pub fn name(self) -> &'static str {
         match self {
-            ErrorKind::Lex => "leksikal",
-            ErrorKind::Parse => "sintaks",
+            ErrorKind::Lex => "lexical",
+            ErrorKind::Parse => "syntax",
             ErrorKind::Runtime => "runtime",
-            ErrorKind::Limit => "batas",
+            ErrorKind::Limit => "limit",
             ErrorKind::Host => "host",
         }
     }
 }
 
-/// Error engine. `line`/`column` bersifat 1-based dan `None` bila posisi
-/// tidak diketahui (misalnya error yang dibuat host).
+/// Engine error. `line`/`column` are 1-based and `None` when the
+/// position is unknown (for example, an error created by the host).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
     kind: ErrorKind,
@@ -45,7 +45,7 @@ pub struct Error {
 }
 
 impl Error {
-    /// Buat error tanpa posisi.
+    /// Create an error without a position.
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
@@ -55,7 +55,7 @@ impl Error {
         }
     }
 
-    /// Buat error dengan posisi baris/kolom 1-based.
+    /// Create an error with a 1-based line/column position.
     pub fn at(kind: ErrorKind, message: impl Into<String>, line: usize, column: usize) -> Self {
         Self {
             kind,
@@ -81,7 +81,7 @@ impl Error {
         Self::at(ErrorKind::Limit, message, line, column)
     }
 
-    /// Error dari host; posisi panggilan diisi interpreter bila belum ada.
+    /// A host error; the interpreter fills in the call position if absent.
     pub fn host(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::Host, message)
     }
@@ -102,8 +102,8 @@ impl Error {
         self.column
     }
 
-    /// Isi posisi bila error belum memilikinya (dipakai interpreter untuk
-    /// memberi konteks pada error host/builtin).
+    /// Fill in the position if the error does not have one yet (used by
+    /// the interpreter to give host/builtin errors context).
     pub(crate) fn with_position_if_missing(mut self, line: usize, column: usize) -> Self {
         if self.line.is_none() {
             self.line = Some(line);
@@ -117,7 +117,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (self.line, self.column) {
             (Some(line), Some(column)) => {
-                write!(f, "baris {line}, kolom {column}: {}", self.message)
+                write!(f, "line {line}, column {column}: {}", self.message)
             }
             _ => write!(f, "{}", self.message),
         }

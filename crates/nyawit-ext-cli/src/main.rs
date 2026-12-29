@@ -559,15 +559,15 @@ mod tests {
 
         scaffold_extension(
             &ext_dir,
-            "dev.contoh.my-theme",
+            "dev.example.my-theme",
             "My Theme",
             ExtensionKind::Theme,
-            "Contoh",
+            "Example",
             "MIT",
         )
         .expect("scaffold");
         let valid = validate_dir(&ext_dir).expect("validate");
-        assert_eq!(valid.id, "dev.contoh.my-theme");
+        assert_eq!(valid.id, "dev.example.my-theme");
 
         let (sha, size) = package_dir(&ext_dir, &archive).expect("package");
         assert!(size > 0);

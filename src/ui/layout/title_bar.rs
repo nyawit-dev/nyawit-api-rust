@@ -170,9 +170,9 @@ fn controls<'a>(state: &'a AppState, t: &'a Tokens) -> Element<'a, Message> {
     .into()
 }
 
-/// Warna tombol jendela mengikuti macOS, sesuai permintaan Tuan:
-/// minimize kuning, maximize biru, close merah. Layout dan ukurannya
-/// tidak berubah, hanya warnanya.
+/// The window-button colours follow macOS, as requested: minimize
+/// yellow, maximize blue, close red. The layout and sizes are
+/// unchanged, only the colours.
 #[cfg(not(target_os = "macos"))]
 const MAC_YELLOW: iced::Color = iced::Color::from_rgb8(0xFE, 0xBC, 0x2E);
 #[cfg(not(target_os = "macos"))]

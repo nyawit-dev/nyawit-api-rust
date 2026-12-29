@@ -1,79 +1,80 @@
-//! `nyawit-engine`: bahasa skrip kecil tersandbox untuk Nyawit API.
+//! `nyawit-engine`: a small sandboxed scripting language for Nyawit API.
 //!
-//! Inti bahasa ini ditulis dari kebutuhan, tanpa dependensi eksternal:
-//! lexer, parser recursive descent, dan interpreter tree-walking.
-//! Bahasa inti tidak punya akses file, sistem, atau jaringan; kemampuan
-//! tambahan hanya masuk lewat builtin ([`stdlib`]) dan [`Host`] yang
-//! disediakan pemanggil, dan semuanya dibatasi [`Limits`].
+//! The language core is written from scratch, with no external
+//! dependencies: a lexer, a recursive-descent parser, and a
+//! tree-walking interpreter. The core language has no file, system, or
+//! network access; extra capability enters only through the builtins
+//! ([`stdlib`]) and the caller-supplied [`Host`], and everything is
+//! bounded by [`Limits`].
 //!
-//! # Bahasa
+//! # The language
 //!
 //! ```text
-//! let nama = "dunia";
-//! let daftar = [1, 2, 3];
-//! let peta = {"kunci": true, lain: null};
+//! let name = "world";
+//! let list = [1, 2, 3];
+//! let map = {"key": true, other: null};
 //!
-//! fn sapa(siapa) { return "halo " + siapa; }
+//! fn greet(who) { return "hello " + who; }
 //!
-//! if daftar[0] == 1 && peta.kunci { nama = sapa(nama); }
+//! if list[0] == 1 && map.key { name = greet(name); }
 //! else if false { }
 //! else { }
 //!
 //! let total = 0;
-//! for x in daftar { total += x; }        // list: elemennya
-//! for kunci in peta { }                  // map: kuncinya, terurut
-//! for ch in "abc" { }                    // string: per karakter
-//! for i in range(3) { }                  // range dari builtin
+//! for x in list { total += x; }          // list: its elements
+//! for key in map { }                     // map: its keys, sorted
+//! for ch in "abc" { }                    // string: per character
+//! for i in range(3) { }                  // range from a builtin
 //! while total > 0 { total -= 1; if total == 2 { break; } }
 //! ```
 //!
-//! - Nilai: `null`, `bool`, `number` (`f64` berhingga — operasi yang
-//!   menghasilkan `inf`/`NaN` adalah error runtime, seperti pembagian
-//!   dengan nol), `string`, `list`, dan `map` string ke nilai. Indeks
-//!   `a[0]`/`a["k"]`, member `a.k`; indeks negatif menghitung dari
-//!   belakang; kunci map yang tidak ada dan member/indeks pada `null`
-//!   menghasilkan `null`; `a.length`/`a.len` untuk list dan string.
-//! - Operator: `+ - * / %` (`+` juga menggabung string dengan nilai apa
-//!   pun dan list dengan list), `== != < <= > >=`, `&& || !` (hasilnya
-//!   selalu `bool`, short-circuit), unary `-`, kurung. Penugasan majemuk
-//!   `+= -= *= /= %=` didukung, termasuk ke indeks/member bersarang;
-//!   map perantara yang belum ada dibuat otomatis dan indeks list tepat
-//!   di ujung menambah elemen.
-//! - Kebenaran: hanya `null`, `false`, `0`, dan string kosong yang
-//!   salah; list/map kosong benar.
-//! - Fungsi pengguna adalah closure leksikal: `fn nama(a, b) { ... }`
-//!   atau anonim `let f = fn(a) { return a * 2; };`. Fungsi bisa
-//!   disimpan di variabel, diteruskan, dan dikembalikan dari fungsi
-//!   lain, tetapi tidak bisa disimpan di list/map atau dikirim ke
-//!   builtin/host. Rekursi dibatasi `max_call_depth`.
-//! - Komentar `//` dan `/* ... */`. Titik koma opsional di akhir
-//!   statement sederhana; ekspresi diurai sejauh token berikutnya masih
-//!   bisa melanjutkannya.
-//! - Hasil program adalah nilai `return` di tingkat teratas, atau nilai
-//!   statement ekspresi/blok/`if` terakhir di tingkat teratas yang
-//!   menghasilkan nilai, atau `null`.
-//! - Panggilan bernama diselesaikan berurutan: fungsi pengguna yang
-//!   terikat pada nama itu, lalu builtin [`stdlib::call_builtin`], lalu
-//!   [`Host::call`]. Rantai member seperti `obj.metode(...)` diteruskan
-//!   ke builtin/host sebagai nama bertitik `"obj.metode"`. Nama efek
-//!   keluar seperti `log`/`print`/`test`/`set_var` sengaja **bukan**
-//!   builtin, jadi selalu sampai ke host.
-//! - Deklarasi ulang di scope yang sama ditolak, dan nama builtin,
-//!   nama host ([`Host::names`]), serta global yang disuntikkan
-//!   (`request`/`response`) terpesan: tidak dapat dideklarasikan,
-//!   dibayangi parameter/variabel `for`, atau ditugaskan. Global
-//!   bersifat baca-saja bagi skrip; perubahan request lewat host.
+//! - Values: `null`, `bool`, `number` (finite `f64` — an operation
+//!   producing `inf`/`NaN` is a runtime error, like division by zero),
+//!   `string`, `list`, and string-to-value `map`. Index `a[0]`/`a["k"]`,
+//!   member `a.k`; negative indexes count from the end; a missing map
+//!   key and member/index on `null` yield `null`; `a.length`/`a.len`
+//!   for lists and strings.
+//! - Operators: `+ - * / %` (`+` also concatenates a string with any
+//!   value and a list with a list), `== != < <= > >=`, `&& || !` (the
+//!   result is always `bool`, short-circuiting), unary `-`, parentheses.
+//!   Compound assignment `+= -= *= /= %=` is supported, including to
+//!   nested indexes/members; missing intermediate maps are created
+//!   automatically and a list index exactly at the end appends.
+//! - Truthiness: only `null`, `false`, `0`, and the empty string are
+//!   false; empty lists/maps are true.
+//! - User functions are lexical closures: `fn name(a, b) { ... }` or
+//!   anonymous `let f = fn(a) { return a * 2; };`. Functions can be
+//!   stored in variables, passed, and returned from other functions,
+//!   but cannot be stored in a list/map or sent to a builtin/host.
+//!   Recursion is bounded by `max_call_depth`.
+//! - `//` and `/* ... */` comments. Semicolons are optional at the end
+//!   of simple statements; an expression is parsed as far as the next
+//!   token can still continue it.
+//! - The program result is the top-level `return` value, or the value
+//!   of the last top-level expression/block/`if` statement that
+//!   produced a value, or `null`.
+//! - Named calls resolve in order: the user function bound to that
+//!   name, then the builtin [`stdlib::call_builtin`], then
+//!   [`Host::call`]. A member chain such as `obj.method(...)` is
+//!   forwarded to the builtin/host as the dotted name `"obj.method"`.
+//!   Outward-effect names such as `log`/`print`/`test`/`set_var` are
+//!   deliberately **not** builtins, so they always reach the host.
+//! - Redeclaration in the same scope is rejected, and builtin names,
+//!   host names ([`Host::names`]), and injected globals
+//!   (`request`/`response`) are reserved: they cannot be declared,
+//!   shadowed by a parameter/`for` variable, or assigned to. Globals
+//!   are read-only for scripts; request changes go through the host.
 //!
-//! # Contoh
+//! # Example
 //!
 //! ```
 //! use nyawit_engine::{Engine, Limits, NoHost, Value};
 //!
 //! let engine = Engine::new(Limits::default());
-//! let hasil = engine
+//! let result = engine
 //!     .run("let x = 6; x * 7", Vec::new(), &mut NoHost)
-//!     .expect("skrip jalan");
-//! assert_eq!(hasil, Value::Number(42.0));
+//!     .expect("script runs");
+//! assert_eq!(result, Value::Number(42.0));
 //! ```
 
 pub mod ast;
@@ -89,47 +90,46 @@ pub use error::{Error, ErrorKind};
 pub use limits::Limits;
 pub use value::Value;
 
-/// Jembatan ke kemampuan di luar bahasa inti.
+/// Bridge to capability outside the core language.
 ///
-/// Interpreter memanggil `call` untuk nama yang bukan fungsi pengguna dan
-/// bukan builtin, termasuk nama bertitik dari rantai member
-/// (`obj.metode(...)` menjadi `"obj.metode"`). Implementasi host yang
-/// memutuskan nama apa saja yang dikenal; nama tak dikenal sebaiknya
-/// dikembalikan sebagai [`Error::host`]. Error tanpa posisi akan diberi
-/// posisi panggilan oleh interpreter.
+/// The interpreter calls `call` for names that are neither user
+/// functions nor builtins, including dotted names from member chains
+/// (`obj.method(...)` becomes `"obj.method"`). The host implementation
+/// decides which names it knows; unknown names should be returned as
+/// [`Error::host`]. Errors without a position are given the call
+/// position by the interpreter.
 pub trait Host {
     fn call(&mut self, name: &str, args: &[Value]) -> Result<Value, Error>;
 
-    /// Nama-nama yang dikenal host ini. Nama-nama itu terpesan:
-    /// skrip tidak dapat mendeklarasikan/membayangi/menugaskannya,
-    /// jadi panggilan host tidak pernah tertelan diam-diam oleh
-    /// variabel skrip. Host yang tidak mengumumkannya tetap bekerja,
-    /// hanya tanpa perlindungan itu.
+    /// The names this host knows. Those names are reserved: scripts
+    /// cannot declare/shadow/assign them, so a host call is never
+    /// silently swallowed by a script variable. A host that does not
+    /// announce them still works, just without that protection.
     fn names(&self) -> &'static [&'static str] {
         &[]
     }
 
-    /// Deadline run saat ini, diteruskan interpreter tepat sebelum
-    /// setiap panggilan host. Host dengan operasi memblokir
-    /// (`sleep`, `send_request`) menjepit operasinya ke sisa waktu
-    /// ini; interpreter juga memeriksa deadline sebelum dan sesudah
-    /// panggilan, jadi melewatinya adalah error batas.
+    /// The current run's deadline, forwarded by the interpreter just
+    /// before every host call. A host with blocking operations
+    /// (`sleep`, `send_request`) clamps its operation to this remaining
+    /// time; the interpreter also checks the deadline before and after
+    /// the call, so passing it is a limit error.
     fn set_deadline(&mut self, _deadline: Option<std::time::Instant>) {}
 }
 
-/// Host kosong: semua panggilan bernama tak dikenal adalah error.
-/// Berguna untuk skrip murni dan tes.
+/// Empty host: every unknown named call is an error. Useful for pure
+/// scripts and tests.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoHost;
 
 impl Host for NoHost {
     fn call(&mut self, name: &str, _args: &[Value]) -> Result<Value, Error> {
-        Err(Error::host(format!("fungsi '{name}' tidak dikenal")))
+        Err(Error::host(format!("unknown function '{name}'")))
     }
 }
 
-/// Closure `FnMut(&str, &[Value]) -> Result<Value, Error>` langsung bisa
-/// dipakai sebagai host.
+/// An `FnMut(&str, &[Value]) -> Result<Value, Error>` closure can be
+/// used directly as a host.
 impl<F> Host for F
 where
     F: FnMut(&str, &[Value]) -> Result<Value, Error>,
@@ -139,9 +139,9 @@ where
     }
 }
 
-/// Mesin skrip dengan satu set [`Limits`]. `Engine` sendiri tidak
-/// menyimpan keadaan antar-run; setiap [`Engine::run`] mulai dari scope
-/// global baru berisi `globals` yang diberikan.
+/// Script engine with one set of [`Limits`]. `Engine` itself keeps no
+/// state between runs; every [`Engine::run`] starts from a fresh
+/// global scope holding the given `globals`.
 #[derive(Debug, Clone, Copy)]
 pub struct Engine {
     limits: Limits,
@@ -156,13 +156,13 @@ impl Engine {
         self.limits
     }
 
-    /// Urai dan jalankan `source`.
+    /// Parse and run `source`.
     ///
-    /// `globals` menjadi variabel global awal yang baca-saja dan
-    /// terpesan namanya. Ukuran sumber dibatasi
-    /// `Limits::max_source_bytes` sebelum diurai. Hasilnya nilai
-    /// `return` tingkat teratas, atau statement ekspresi terakhir
-    /// tingkat teratas, atau `null`.
+    /// `globals` become the initial global variables, read-only with
+    /// reserved names. Source size is bounded by
+    /// `Limits::max_source_bytes` before parsing. The result is the
+    /// top-level `return` value, or the last top-level expression
+    /// statement, or `null`.
     pub fn run(
         &self,
         source: &str,
@@ -190,7 +190,7 @@ mod tests {
     }
 
     fn run_ok(source: &str) -> Value {
-        run(source).expect("skrip harus jalan")
+        run(source).expect("script must run")
     }
 
     #[test]
@@ -215,7 +215,7 @@ mod tests {
         assert_eq!(run_ok("if \"\" { 1 } else { 2 }"), Value::Number(2.0));
         assert_eq!(run_ok("if [] { 1 } else { 2 }"), Value::Number(1.0));
         assert_eq!(run_ok("null || 0 || \"\""), Value::Bool(false));
-        // Short-circuit: sisi kanan yang error tidak dievaluasi.
+        // Short-circuit: the erroring right side is not evaluated.
         assert_eq!(run_ok("true || (1 / 0 == 0)"), Value::Bool(true));
         assert_eq!(run_ok("false && (1 / 0 == 0)"), Value::Bool(false));
     }
@@ -226,21 +226,21 @@ mod tests {
         assert_eq!(run_ok("let x = 1; { x = 2; } x"), Value::Number(2.0));
         assert_eq!(run_ok("let x; x"), Value::Null);
         assert!(run("y = 1").is_err());
-        assert!(run("tidak_ada").is_err());
+        assert!(run("does_not_exist").is_err());
     }
 
     #[test]
     fn collections_index_member_assign() {
         let source = r#"
-            let a = {"k": [1, 2, 3], lain: true};
+            let a = {"k": [1, 2, 3], other: true};
             a.k[1] = 20;
-            a.baru.dalam = "x";
+            a.new.inner = "x";
             a.k[3] = 4;
             a.k[-1] + a.k.length
         "#;
         assert_eq!(run_ok(source), Value::Number(8.0));
-        assert_eq!(run_ok("let m = {}; m.tidak_ada"), Value::Null);
-        assert_eq!(run_ok("\"halo\"[1]"), Value::String("a".to_string()));
+        assert_eq!(run_ok("let m = {}; m.missing"), Value::Null);
+        assert_eq!(run_ok("\"hello\"[1]"), Value::String("e".to_string()));
         assert_eq!(
             run_ok("[1] + [2, 3]"),
             Value::List(vec![
@@ -268,14 +268,14 @@ mod tests {
         "#;
         assert_eq!(run_ok(source), Value::Number(43.0));
 
-        // Map diiterasi kuncinya terurut; string per karakter.
+        // Maps iterate their keys sorted; strings per character.
         assert_eq!(
             run_ok("let s = \"\"; for k in {b: 1, a: 2} { s += k; } s"),
             Value::String("ab".to_string())
         );
         assert_eq!(
-            run_ok("let n = 0; for ch in \"halo\" { n += 1; } n"),
-            Value::Number(4.0)
+            run_ok("let n = 0; for ch in \"hello\" { n += 1; } n"),
+            Value::Number(5.0)
         );
         assert!(run("break;").is_err());
         assert!(run("for x in 42 { }").is_err());
@@ -301,11 +301,11 @@ mod tests {
         assert_eq!(run_ok(source), Value::Number(55.0));
 
         let counter = r#"
-            fn buat() {
+            fn make() {
                 let n = 0;
                 return fn() { n += 1; return n; };
             }
-            let c = buat();
+            let c = make();
             c();
             c();
             c()
@@ -318,26 +318,26 @@ mod tests {
     #[test]
     fn globals_and_host() {
         let mut map = BTreeMap::new();
-        map.insert("nama".to_string(), Value::String("Nyawit".to_string()));
+        map.insert("name".to_string(), Value::String("Nyawit".to_string()));
         let globals = vec![("ctx".to_string(), Value::Map(map))];
 
         let mut host = |name: &str, args: &[Value]| -> Result<Value, Error> {
             match (name, args) {
-                ("ganda", [Value::Number(n)]) => Ok(Value::Number(n * 2.0)),
-                ("obj.metode", []) => Ok(Value::String("dari host".to_string())),
-                _ => Err(Error::host(format!("fungsi '{name}' tidak dikenal"))),
+                ("double", [Value::Number(n)]) => Ok(Value::Number(n * 2.0)),
+                ("obj.method", []) => Ok(Value::String("from host".to_string())),
+                _ => Err(Error::host(format!("unknown function '{name}'"))),
             }
         };
         let engine = Engine::default();
-        let hasil = engine
+        let result = engine
             .run(
-                "ctx.nama + \":\" + ganda(21) + \":\" + obj.metode()",
+                "ctx.name + \":\" + double(21) + \":\" + obj.method()",
                 globals,
                 &mut host,
             )
-            .expect("jalan");
-        assert_eq!(hasil, Value::String("Nyawit:42:dari host".to_string()));
-        assert!(run("tidak_dikenal()").is_err());
+            .expect("runs");
+        assert_eq!(result, Value::String("Nyawit:42:from host".to_string()));
+        assert!(run("unknown_fn()").is_err());
     }
 
     #[test]
@@ -348,7 +348,7 @@ mod tests {
         });
         let err = engine
             .run("while true { }", Vec::new(), &mut NoHost)
-            .expect_err("harus kena batas langkah");
+            .expect_err("must hit the step limit");
         assert_eq!(err.kind(), ErrorKind::Limit);
 
         let engine = Engine::new(Limits {
@@ -357,7 +357,7 @@ mod tests {
         });
         let err = engine
             .run("fn f() { return f(); } f()", Vec::new(), &mut NoHost)
-            .expect_err("harus kena batas kedalaman");
+            .expect_err("must hit the depth limit");
         assert_eq!(err.kind(), ErrorKind::Limit);
 
         let engine = Engine::new(Limits {
@@ -383,23 +383,23 @@ mod tests {
         });
         let err = engine
             .run("let x = 0; while true { x += 1; }", Vec::new(), &mut NoHost)
-            .expect_err("harus kena batas waktu");
+            .expect_err("must hit the time limit");
         assert_eq!(err.kind(), ErrorKind::Limit);
     }
 
     #[test]
     fn errors_have_position() {
-        let err = run("let x = 1;\nlet y = x + true;").expect_err("harus gagal");
+        let err = run("let x = 1;\nlet y = x + true;").expect_err("must fail");
         assert_eq!(err.line(), Some(2));
         assert!(err.column().is_some());
-        let err = run("let x = ;").expect_err("harus gagal");
+        let err = run("let x = ;").expect_err("must fail");
         assert_eq!(err.kind(), ErrorKind::Parse);
     }
 
     #[test]
     fn memory_charge_catches_exponential_doubling() {
-        // Regresi sandbox: penggandaan list/map/klon identifier harus
-        // menabrak batas memori, bukan memori proses.
+        // Sandbox regression: list/map/identifier-clone doubling must
+        // hit the memory limit, not process memory.
         let engine = Engine::new(Limits {
             max_memory_bytes: 64 * 1024,
             max_steps: 0,
@@ -415,17 +415,17 @@ mod tests {
         ] {
             let err = engine
                 .run(source, Vec::new(), &mut NoHost)
-                .expect_err("penggandaan harus kena batas memori");
+                .expect_err("doubling must hit the memory limit");
             assert_eq!(err.kind(), ErrorKind::Limit, "{source}: {err}");
         }
     }
 
     #[test]
     fn deadline_checked_across_host_calls() {
-        // Host yang memblokir melewati deadline: error batas, bukan
-        // hasil yang diterima.
+        // A host blocking past the deadline: a limit error, not an
+        // accepted result.
         let mut host = |name: &str, _args: &[Value]| -> Result<Value, Error> {
-            assert_eq!(name, "lambat");
+            assert_eq!(name, "slow");
             std::thread::sleep(std::time::Duration::from_millis(60));
             Ok(Value::Null)
         };
@@ -434,8 +434,8 @@ mod tests {
             ..Limits::default()
         });
         let err = engine
-            .run("lambat()", Vec::new(), &mut host)
-            .expect_err("host lambat harus kena deadline");
+            .run("slow()", Vec::new(), &mut host)
+            .expect_err("slow host must hit the deadline");
         assert_eq!(err.kind(), ErrorKind::Limit);
     }
 
@@ -448,14 +448,14 @@ mod tests {
                     calls += 1;
                     Ok(Value::Number(0.0))
                 }
-                _ => Err(Error::host(format!("fungsi '{name}' tidak dikenal"))),
+                _ => Err(Error::host(format!("unknown function '{name}'"))),
             }
         };
-        let hasil = Engine::default()
+        let result = Engine::default()
             .run("let a = [10]; a[idx()] += 5; a[0]", Vec::new(), &mut host)
-            .expect("jalan");
-        assert_eq!(hasil, Value::Number(15.0));
-        assert_eq!(calls, 1, "indeks penugasan majemuk dievaluasi sekali");
+            .expect("runs");
+        assert_eq!(result, Value::Number(15.0));
+        assert_eq!(calls, 1, "compound assignment index evaluated once");
     }
 
     #[test]
@@ -480,16 +480,16 @@ mod tests {
             let globals = vec![("request".to_string(), Value::Null)];
             assert!(
                 Engine::default().run(source, globals, &mut NoHost).is_err(),
-                "{source} harus ditolak"
+                "{source} must be rejected"
             );
         }
-        // Pembayangan di scope anak tetap sah.
+        // Shadowing in a child scope is still legal.
         assert_eq!(run_ok("let x = 1; { let x = 2; } x"), Value::Number(1.0));
         assert_eq!(
             run_ok("fn f(x) { let x = x + 1; return x; } f(1)"),
             Value::Number(2.0)
         );
-        // Global tidak dapat ditugaskan.
+        // Globals cannot be assigned to.
         let globals = vec![("response".to_string(), Value::Null)];
         assert!(
             Engine::default()
@@ -506,7 +506,7 @@ mod tests {
         });
         let err = engine
             .run("let x = 123456789;", Vec::new(), &mut NoHost)
-            .expect_err("sumber terlalu besar");
+            .expect_err("source too large");
         assert_eq!(err.kind(), ErrorKind::Limit);
 
         let engine = Engine::new(Limits {
@@ -515,7 +515,7 @@ mod tests {
         });
         assert!(engine.run("[[[[1]]]]", Vec::new(), &mut NoHost).is_err());
         assert!(engine.run("[[[1]]]", Vec::new(), &mut NoHost).is_ok());
-        // Global yang terlalu dalam ditolak sebelum skrip jalan.
+        // An overly deep global is rejected before the script runs.
         let deep = Value::List(vec![Value::List(vec![Value::List(vec![Value::List(
             vec![],
         )])])]);
@@ -535,9 +535,9 @@ mod tests {
             "num(\"inf\")",
             "json_parse(\"1e999\")",
         ] {
-            assert!(run(source).is_err(), "{source} harus error");
+            assert!(run(source).is_err(), "{source} must error");
         }
-        // Global non-finite ditolak di batas.
+        // Non-finite globals are rejected at the boundary.
         assert!(
             Engine::default()
                 .run(

@@ -22,12 +22,12 @@ fn send(state: &mut AppState, msg: SidebarMsg) {
 #[test]
 fn folder_name_derivation_matches_bruno() {
     assert_eq!(
-        CreateCollectionDialog::derive_folder_name("toko/api"),
-        "toko-api"
+        CreateCollectionDialog::derive_folder_name("shop/api"),
+        "shop-api"
     );
     assert_eq!(
-        CreateCollectionDialog::derive_folder_name("Toko API"),
-        "Toko API"
+        CreateCollectionDialog::derive_folder_name("Shop API"),
+        "Shop API"
     );
 }
 
@@ -49,7 +49,7 @@ fn create_dialog_validates_and_writes_yaml() {
     std::fs::create_dir_all(&location).unwrap();
     send(
         &mut state,
-        SidebarMsg::CreateCollectionNameChanged("Toko API".into()),
+        SidebarMsg::CreateCollectionNameChanged("Shop API".into()),
     );
     send(
         &mut state,
@@ -58,15 +58,15 @@ fn create_dialog_validates_and_writes_yaml() {
     send(&mut state, SidebarMsg::CreateCollectionFolderEditToggled);
     send(
         &mut state,
-        SidebarMsg::CreateCollectionFolderNameChanged("toko-api".into()),
+        SidebarMsg::CreateCollectionFolderNameChanged("shop-api".into()),
     );
     send(&mut state, SidebarMsg::CreateCollectionConfirmed);
-    let root = location.join("toko-api");
+    let root = location.join("shop-api");
     let marker = std::fs::read_to_string(root.join("opencollection.yml")).unwrap();
-    assert!(marker.contains("name: Toko API"), "{marker}");
+    assert!(marker.contains("name: Shop API"), "{marker}");
     assert!(!root.join("environments").exists());
     assert!(
-        state.collections.iter().any(|c| c.name == "Toko API"),
+        state.collections.iter().any(|c| c.name == "Shop API"),
         "created collection is open"
     );
 }
@@ -75,18 +75,18 @@ fn create_dialog_validates_and_writes_yaml() {
 fn create_collision_gets_bruno_space_suffix() {
     let (mut state, dir) = app();
     let location = dir.path().join("picked");
-    std::fs::create_dir_all(location.join("toko-api")).unwrap();
+    std::fs::create_dir_all(location.join("shop-api")).unwrap();
     send(&mut state, SidebarMsg::CreateCollectionOpened);
     send(
         &mut state,
-        SidebarMsg::CreateCollectionNameChanged("toko-api".into()),
+        SidebarMsg::CreateCollectionNameChanged("shop-api".into()),
     );
     send(
         &mut state,
         SidebarMsg::CreateCollectionLocationChanged(location.display().to_string()),
     );
     send(&mut state, SidebarMsg::CreateCollectionConfirmed);
-    assert!(location.join("toko-api 1/opencollection.yml").exists());
+    assert!(location.join("shop-api 1/opencollection.yml").exists());
 }
 
 #[test]

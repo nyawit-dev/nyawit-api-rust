@@ -1,6 +1,6 @@
 //! The Extensions panel (its own rail menu, VS Code style): the
 //! catalog list with search, a detail page in the main area, and
-//! the on/off switches. It used to live in Settings; Tuan moved it
+//! the on/off switches. It used to live in Settings; the owner moved it
 //! out so extensions have a home of their own.
 //!
 //! The catalog has exactly one source: `nyawit_extensions::
@@ -61,6 +61,8 @@ use nyawit_extensions::{
 };
 
 use crate::app::AppState;
+#[cfg(test)]
+use crate::i18n::t;
 use crate::message::{Message, SidebarMsg};
 use crate::ui::components::button as btn;
 use crate::ui::components::{field, hairline, scroll, tooltip};
@@ -119,10 +121,9 @@ pub(crate) fn builtin(id: &str) -> Option<&'static CatalogEntry> {
 /// Ids the pre-catalog page used, mapped to the manifest ids that
 /// replaced them, so a session saved by that build keeps the user's
 /// choice (the auth sample above all) instead of silently resetting.
-const LEGACY_IDS: [(&str, &str); 4] = [
-    ("hutan-malam-theme", "dev.nyawit.theme-hutan"),
-    ("nyawit-icons", "dev.nyawit.icons-dasar"),
-    ("request-snippets", "dev.nyawit.snippets-dasar"),
+const LEGACY_IDS: [(&str, &str); 3] = [
+    ("nyawit-icons", "dev.nyawit.icons-basic"),
+    ("request-snippets", "dev.nyawit.snippets-basic"),
     ("example-auth", nyawit_extensions::EXAMPLE_AUTH_ID),
 ];
 
@@ -299,7 +300,7 @@ pub(crate) fn enabled_script_snippets(state: &AppState) -> Vec<nyawit_extensions
         .collect();
     records.sort_by_key(|record| {
         (
-            usize::from(record.id != nyawit_extensions::SNIPPETS_DASAR_ID),
+            usize::from(record.id != nyawit_extensions::SNIPPETS_BASIC_ID),
             record.id.as_str(),
         )
     });
@@ -1772,12 +1773,10 @@ pub(crate) fn fixture_catalog() -> Catalog {
         trust: nyawit_extensions::CatalogTrustMetadata::default(),
         extensions: vec![
             CatalogExtension {
-                id: "dev.nyawit.theme-sawit-senja".to_owned(),
-                name: "Sawit Senja Theme".to_owned(),
+                id: "dev.nyawit.theme-palm-dusk".to_owned(),
+                name: "Palm Dusk Theme".to_owned(),
                 publisher: "Nyawit Dev".to_owned(),
-                description:
-                    "Tema senja di atas lahan sawit: oranye tanah, hijau tua, teks hangat."
-                        .to_owned(),
+                description: t!("extensions.sample.palm_dusk_theme_desc").into_owned(),
                 kind: ExtensionKind::Theme,
                 target_apps: vec!["nyawit-api".to_owned()],
                 license: "GPL-3.0-or-later".to_owned(),
@@ -1785,13 +1784,13 @@ pub(crate) fn fixture_catalog() -> Catalog {
                 install_count: None,
                 versions: vec![
                     release(
-                        "dev.nyawit.theme-sawit-senja",
+                        "dev.nyawit.theme-palm-dusk",
                         Version::new(2, 0, 0),
                         &[],
                         "2026-12-20",
                     ),
                     release(
-                        "dev.nyawit.theme-sawit-senja",
+                        "dev.nyawit.theme-palm-dusk",
                         Version::new(1, 0, 0),
                         &[],
                         "2026-11-02",
@@ -1802,7 +1801,7 @@ pub(crate) fn fixture_catalog() -> Catalog {
                 id: "dev.nyawit.snippets-graphql".to_owned(),
                 name: "GraphQL Snippets".to_owned(),
                 publisher: "Nyawit Dev".to_owned(),
-                description: "Snippet query, mutation, dan fragment GraphQL siap pakai.".to_owned(),
+                description: t!("extensions.sample.graphql_snippets_desc").into_owned(),
                 kind: ExtensionKind::Snippets,
                 target_apps: vec!["nyawit-api".to_owned()],
                 license: "GPL-3.0-or-later".to_owned(),
@@ -1827,8 +1826,7 @@ pub(crate) fn fixture_catalog() -> Catalog {
                 id: "acme.importer-postman-plus".to_owned(),
                 name: "Postman Importer Plus".to_owned(),
                 publisher: "Acme Tools".to_owned(),
-                description: "Impor collection Postman beserta environment dan skripnya."
-                    .to_owned(),
+                description: t!("extensions.sample.postman_importer_desc").into_owned(),
                 kind: ExtensionKind::Importer,
                 target_apps: vec!["nyawit-api".to_owned()],
                 license: "MIT".to_owned(),
@@ -1854,11 +1852,10 @@ pub(crate) fn fixture_catalog() -> Catalog {
                 ],
             },
             CatalogExtension {
-                id: "komunitas.auth-jwt-helper".to_owned(),
+                id: "community.auth-jwt-helper".to_owned(),
                 name: "JWT Auth Helper".to_owned(),
-                publisher: "Komunitas Nyawit".to_owned(),
-                description: "Menandatangani request dengan JWT RS256 dari variabel environment."
-                    .to_owned(),
+                publisher: t!("extensions.sample.community_publisher").into_owned(),
+                description: t!("extensions.sample.jwt_auth_helper_desc").into_owned(),
                 kind: ExtensionKind::Auth,
                 target_apps: vec!["nyawit-api".to_owned()],
                 license: "MIT".to_owned(),
@@ -1866,13 +1863,13 @@ pub(crate) fn fixture_catalog() -> Catalog {
                 install_count: None,
                 versions: vec![
                     release(
-                        "komunitas.auth-jwt-helper",
+                        "community.auth-jwt-helper",
                         Version::new(1, 2, 0),
                         &[Permission::AuthSign, Permission::VariablesRead],
                         "2026-12-10",
                     ),
                     release(
-                        "komunitas.auth-jwt-helper",
+                        "community.auth-jwt-helper",
                         Version::new(1, 0, 0),
                         &[Permission::AuthSign],
                         "2026-08-19",
@@ -2806,7 +2803,7 @@ fn select_area<'a>(
         .into()
 }
 
-/// Verification is an icon only (Tuan's call): a check in an accent
+/// Verification is an icon only (the owner's call): a check in an accent
 /// disc when verified, a muted alert when not. The word lives in
 /// the tooltip, so the row stays compact without losing meaning.
 fn verified_chip<'a>(t: &'static Tokens, verified: bool) -> Element<'a, Message> {

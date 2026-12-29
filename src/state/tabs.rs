@@ -366,8 +366,8 @@ pub struct RequestTabState {
     /// The device code prompt to show while polling: user code and
     /// verification URI (never the device code itself). Runtime-only.
     pub oauth_device_prompt: Option<OAuthDevicePrompt>,
-    /// Editor script buatan Nyawit Dev (adapter iced di atas library
-    /// `nyawit-editor`), bukan widget `iced-code-editor` lama.
+    /// Nyawit Dev's own script editor (the iced adapter over the
+    /// `nyawit-editor` library), not the old `iced-code-editor` widget.
     pub pre_request_editor: NyawitEditor,
     pub test_editor: NyawitEditor,
     pub active_request_tab: crate::message::RequestTab,
@@ -399,8 +399,8 @@ pub struct RequestTabState {
     /// pin in the strip; persisted with the session.
     pub pinned: bool,
     pub body_indent_tabs: bool,
-    /// Viewer response read-only buatan Nyawit Dev, sama seperti editor
-    /// script di atas.
+    /// Nyawit Dev's own read-only response viewer, like the script
+    /// editor above.
     pub response_editor: NyawitEditor,
     pub response_viewer_lines: usize,
     /// `Some(full_len)` when the body shown in `response_editor` is only part

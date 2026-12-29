@@ -92,16 +92,26 @@ fn badge(source: &VariableSource) -> &'static str {
 fn source_label(state: &AppState, resolved: &crate::message::ResolvedVariable) -> String {
     match &resolved.source {
         VariableSource::Environment { name, kind, .. } => match kind {
-            VariableEnvironmentKind::Active => format!("Environment aktif · {name}"),
-            VariableEnvironmentKind::Folder => format!("Environment collection · {name}"),
-            VariableEnvironmentKind::Global => format!("Global · {name}"),
+            VariableEnvironmentKind::Active => {
+                crate::i18n::tr_format("Active environment · {name}", &[("name", name.clone())])
+            }
+            VariableEnvironmentKind::Folder => {
+                crate::i18n::tr_format("Collection environment · {name}", &[("name", name.clone())])
+            }
+            VariableEnvironmentKind::Global => {
+                crate::i18n::tr_format("Global · {name}", &[("name", name.clone())])
+            }
         },
-        VariableSource::Collection { name, .. } => format!("Collection · {name}"),
-        VariableSource::ProcessEnv => "process.env · .env workspace".to_owned(),
-        VariableSource::Dynamic => "Dinamis · dibuat saat request dikirim".to_owned(),
-        VariableSource::Unknown => format!(
-            "Tidak dikenal · akan dibuat di {}",
-            state.variable_create_target_name()
+        VariableSource::Collection { name, .. } => {
+            crate::i18n::tr_format("Collection · {name}", &[("name", name.clone())])
+        }
+        VariableSource::ProcessEnv => crate::i18n::tr("process.env · workspace .env").to_owned(),
+        VariableSource::Dynamic => {
+            crate::i18n::tr("Dynamic · generated when the request is sent").to_owned()
+        }
+        VariableSource::Unknown => crate::i18n::tr_format(
+            "Unknown · will be created in {target}",
+            &[("target", state.variable_create_target_name())],
         ),
     }
 }
@@ -133,7 +143,7 @@ fn card<'a>(state: &'a AppState, hover: &'a VariableHover, t: &'a Tokens) -> Ele
             })
             .width(Length::Fill),
         container(
-            text(badge(&resolved.source))
+            text(crate::i18n::tr(badge(&resolved.source)))
                 .size(TEXT_CAPTION)
                 .color(t.text_muted)
         )
@@ -152,7 +162,7 @@ fn card<'a>(state: &'a AppState, hover: &'a VariableHover, t: &'a Tokens) -> Ele
 
     let mut body = column![header].spacing(SPACE_MD);
     if hover.editing {
-        let input = text_input("Value", &hover.draft)
+        let input = text_input(crate::i18n::tr("Value"), &hover.draft)
             .id(EDIT_INPUT_ID)
             .on_input(|value| Message::Variable(VariableMsg::DraftChanged(value)))
             .on_submit(Message::Variable(VariableMsg::Save))
@@ -169,13 +179,19 @@ fn card<'a>(state: &'a AppState, hover: &'a VariableHover, t: &'a Tokens) -> Ele
                 button_on(
                     t,
                     Surface::Raised,
-                    "Cancel",
+                    crate::i18n::tr("Cancel"),
                     Variant::Secondary,
                     Size::Compact
                 )
                 .on_press(Message::Variable(VariableMsg::Cancel)),
-                button_on(t, Surface::Raised, "Save", Variant::Primary, Size::Compact)
-                    .on_press(Message::Variable(VariableMsg::Save)),
+                button_on(
+                    t,
+                    Surface::Raised,
+                    crate::i18n::tr("Save"),
+                    Variant::Primary,
+                    Size::Compact,
+                )
+                .on_press(Message::Variable(VariableMsg::Save)),
             ]
             .spacing(SPACE_MD)
             .align_y(Alignment::Center),
@@ -195,15 +211,25 @@ fn card<'a>(state: &'a AppState, hover: &'a VariableHover, t: &'a Tokens) -> Ele
             .is_some_and(|value| !value.is_empty())
         {
             actions = actions.push(
-                button_with_icon(t, icons::copy(), "Copy", Variant::Ghost, Size::Compact)
-                    .on_press(Message::Variable(VariableMsg::Copy)),
+                button_with_icon(
+                    t,
+                    icons::copy(),
+                    crate::i18n::tr("Copy"),
+                    Variant::Ghost,
+                    Size::Compact,
+                )
+                .on_press(Message::Variable(VariableMsg::Copy)),
             );
         }
         actions = actions.push(
             button_with_icon(
                 t,
                 icons::edit(),
-                if known { "Edit" } else { "Add" },
+                if known {
+                    crate::i18n::tr("Edit")
+                } else {
+                    crate::i18n::tr("Add")
+                },
                 Variant::Primary,
                 Size::Compact,
             )
@@ -246,19 +272,23 @@ fn value_box<'a>(
 ) -> Element<'a, Message> {
     let resolved = settings.resolve(&hover.name);
     let (shown, note) = match &resolved.value {
-        None => ("(belum ada nilai)".to_owned(), None),
+        None => (crate::i18n::tr("(no value yet)").to_owned(), None),
         Some(raw) if raw.is_empty() => (
             if resolved.secret {
-                "•••••••• (secret, belum ada nilai)".to_owned()
+                crate::i18n::tr("•••••••• (secret, no value yet)").to_owned()
             } else {
-                "(kosong)".to_owned()
+                crate::i18n::tr("(empty)").to_owned()
             },
             None,
         ),
         Some(raw) => match settings.expanded(&hover.name) {
-            Some((_, true)) => ("••••••••".to_owned(), Some("secret".to_owned())),
+            Some((_, true)) => (
+                "••••••••".to_owned(),
+                Some(crate::i18n::tr("secret").to_owned()),
+            ),
             Some((expanded, false)) => {
-                let note = (expanded != *raw).then(|| format!("Tersimpan: {raw}"));
+                let note = (expanded != *raw)
+                    .then(|| crate::i18n::tr_format("Stored: {value}", &[("value", raw.clone())]));
                 (expanded, note)
             }
             None => (raw.clone(), None),

@@ -854,13 +854,13 @@ mod tests {
     #[test]
     fn table_from_array_of_objects_unions_columns() {
         let value = json!([
-            {"id": 1, "name": "Sawit", "meta": {"a": 1}},
+            {"id": 1, "name": "Palm", "meta": {"a": 1}},
             {"id": 2, "extra": true}
         ]);
         let (wrapper, table) = json_table(&value).unwrap();
         assert_eq!(wrapper, None);
         assert_eq!(table.columns, ["id", "name", "meta", "extra"]);
-        assert_eq!(table.rows[0], ["1", "Sawit", "{\"a\":1}", ""]);
+        assert_eq!(table.rows[0], ["1", "Palm", "{\"a\":1}", ""]);
         assert_eq!(table.rows[1], ["2", "", "", "true"]);
     }
 

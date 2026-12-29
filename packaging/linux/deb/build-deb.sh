@@ -81,7 +81,7 @@ install -m 0644 "$DESKTOP" "$PKG/usr/share/applications/$APP_ID.desktop"
 install -m 0644 "$ICON" "$PKG/usr/share/icons/hicolor/256x256/apps/$APP_ID.png"
 # Licence texts ship inside the package: the combined binary is
 # GPL-3.0-or-later (Nyawit Dev contributions and nyawit-editor-components)
-# with the Rustman heritage under MIT; see docs/LISENSI.md.
+# with the Rustman heritage under MIT; see docs/LICENSE.en.md.
 install -m 0644 "$ROOT_DIR/LICENSE" "$PKG/usr/share/doc/nyawit/LICENSE"
 install -m 0644 "$ROOT_DIR/LICENSE-MIT" "$PKG/usr/share/doc/nyawit/LICENSE-MIT"
 install -m 0644 "$ROOT_DIR/LICENSE-GPL-3.0-or-later" \
@@ -100,9 +100,9 @@ Source: https://github.com/nyawit-dev/nyawit-api-rust
 Files: *
 Copyright: Nyawit Dev; Rustman heritage (c) 2026 Animesh Chaudhri
 License: GPL-3.0-or-later AND MIT
- Kontribusi Nyawit Dev berlisensi GPL-3.0-or-later; bagian warisan
- Rustman tetap MIT. Teks lengkap ada di LICENSE, LICENSE-MIT, dan
- LICENSE-GPL-3.0-or-later di direktori ini.
+ Nyawit Dev contributions are licensed under GPL-3.0-or-later; the
+ Rustman heritage remains MIT. The full texts are in LICENSE,
+ LICENSE-MIT, and LICENSE-GPL-3.0-or-later in this directory.
 COPYRIGHT
 
 INSTALLED_SIZE="$(du -sk "$PKG" | cut -f1)"

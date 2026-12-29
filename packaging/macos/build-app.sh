@@ -17,7 +17,7 @@
 # Licence texts ship in Contents/Resources: the combined binary is
 # GPL-3.0-or-later (Nyawit Dev contributions and
 # nyawit-editor-components) with the Rustman heritage under MIT;
-# see docs/LISENSI.md.
+# see docs/LICENSE.en.md.
 
 set -euo pipefail
 umask 022
