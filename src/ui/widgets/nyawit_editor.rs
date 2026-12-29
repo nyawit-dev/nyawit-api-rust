@@ -109,6 +109,79 @@ fn expand_tabs(text: &str, start_col: usize) -> String {
     out
 }
 
+/// Potong teks segmen (tab sudah diekspansi) ke jendela kolom
+/// terlihat `[first_col, end_col)`. Segmen yang digambar utuh dari
+/// posisi tergeser mendatar menimpa gutter/nomor baris karena clip
+/// renderer teks tidak menahan glif di luar clip; jadi yang
+/// digambar hanya potongan terlihat. Karakter lebar terpotong tepi
+/// diganti spasi selebar sisa terlihatnya; tanda gabung tanpa
+/// karakter dasar terlihat dibuang.
+fn clip_segment_to_columns(
+    expanded: &str,
+    start_col: usize,
+    first_col: usize,
+    end_col: usize,
+) -> (String, usize) {
+    let mut col = start_col;
+    let mut out = String::new();
+    let mut out_start = first_col.max(start_col);
+    let mut base_visible = false;
+    for c in expanded.chars() {
+        let cells = char_cells(c);
+        if cells == 0 {
+            if base_visible && col <= end_col {
+                out.push(c);
+            }
+            continue;
+        }
+        let char_end = col + cells;
+        if char_end <= first_col || col >= end_col {
+            base_visible = false;
+            col = char_end;
+            continue;
+        }
+        if col < first_col || char_end > end_col {
+            let visible_start = col.max(first_col);
+            let visible_end = char_end.min(end_col);
+            if out.is_empty() {
+                out_start = visible_start;
+            }
+            for _ in visible_start..visible_end {
+                out.push(' ');
+            }
+            base_visible = false;
+        } else {
+            if out.is_empty() {
+                out_start = col;
+            }
+            out.push(c);
+            base_visible = true;
+        }
+        col = char_end;
+    }
+    (out, out_start)
+}
+
+/// Hitungan klik beruntun: klik berikutnya dalam 400 ms dan
+/// berdekatan menaikkan hitungan 1 → 2 → 3 → 1 (klik tunggal,
+/// dobel klik blok kata, triple klik blok baris).
+fn next_click_count(
+    previous: Option<(std::time::Instant, Point, u8)>,
+    now: std::time::Instant,
+    point: Point,
+) -> u8 {
+    match previous {
+        Some((at, prev_point, count))
+            if now.duration_since(at) <= std::time::Duration::from_millis(400)
+                && (point.x - prev_point.x).abs() <= 6.0
+                && (point.y - prev_point.y).abs() <= 6.0 =>
+        {
+            count % 3 + 1
+        }
+        _ => 1,
+    }
+}
+
 /// Indeks karakter pada kolom visual `target` di `line` (batas terdekat).
 fn char_index_at_visual_col(line: &str, target: f32) -> usize {
     let mut col = 0usize;
@@ -154,8 +227,13 @@ pub enum Msg {
     Copy,
     /// Potong seleksi ke clipboard.
     Cut,
-    /// Klik pada offset byte; `extend` untuk Shift+klik.
-    Click { offset: usize, extend: bool },
+    /// Klik pada offset byte; `extend` untuk Shift+klik, `count`
+    /// hitungan klik beruntun (2 = blok kata, 3 = blok baris).
+    Click {
+        offset: usize,
+        extend: bool,
+        count: u8,
+    },
     /// Seret seleksi ke offset byte.
     Drag { offset: usize },
     /// Lepas tombol mouse.
@@ -617,7 +695,11 @@ impl NyawitEditor {
                     self.reveal_cursor();
                 }
             }
-            Msg::Click { offset, extend } => {
+            Msg::Click {
+                offset,
+                extend,
+                count,
+            } => {
                 self.focused = true;
                 let offset = (*offset).min(self.state.buffer().len_bytes());
                 if *extend {
@@ -625,6 +707,17 @@ impl NyawitEditor {
                     self.state.set_selection(Selection::new(anchor, offset));
                 } else {
                     self.state.set_selection(Selection::cursor(offset));
+                    // Dobel klik memblok kata utuh, triple klik
+                    // memblok baris, memakai batas kata library.
+                    match count {
+                        2 => {
+                            self.state.apply(Action::SelectWord);
+                        }
+                        3.. => {
+                            self.state.apply(Action::SelectLine);
+                        }
+                        _ => {}
+                    }
                 }
             }
             Msg::Drag { offset } => {
@@ -814,6 +907,10 @@ fn merge_overrides(
 struct WidgetState {
     dragging: bool,
     viewport_sent: Option<Size>,
+    /// Klik terakhir (waktu, titik, hitungan) untuk dobel/triple klik.
+    last_click: Option<(std::time::Instant, Point, u8)>,
+    /// Modifier terakhir, untuk Shift+roda = gulir mendatar.
+    modifiers: Modifiers,
 }
 
 impl EditorWidget<'_> {
@@ -953,6 +1050,12 @@ where
             };
             let line = line.as_str();
             let y = row_top(area.y, row, editor.scroll_y);
+            // Baris di luar area widget tidak digambar: baris
+            // terbawah tadinya bocor menimpa footer/komentar di
+            // bawah panel editor.
+            if y + EDITOR_LINE_HEIGHT <= area.y || y >= area.y + area.height {
+                continue;
+            }
             // The diff editor's removed/added tint, under everything
             // else on the row but over the plain background.
             if let Some(tint) = editor.line_tints.get(&index) {
@@ -1010,24 +1113,36 @@ where
             }
 
             let content_x = area.x + GUTTER_WIDTH + PADDING - editor.scroll_x;
-            // Latar seleksi pada baris ini.
+            // Jendela kolom terlihat: teks di luar ini tidak digambar
+            // sama sekali, supaya tidak menimpa gutter/nomor baris
+            // saat tergeser mendatar.
+            let first_col = (editor.scroll_x / cw).ceil().max(0.0) as usize;
+            let end_col = ((editor.scroll_x + (area.width - GUTTER_WIDTH - PADDING).max(0.0)) / cw)
+                .ceil() as usize
+                + 1;
+            // Latar seleksi pada baris ini, dijepit ke area kode.
             let sel_start = selection.start.max(start);
             let sel_end = selection.end.min(start + line.len());
             if sel_start < sel_end {
                 let before = &line[..sel_start - start];
                 let inside = &line[sel_start - start..sel_end - start];
-                fill(
-                    renderer,
-                    Rectangle {
-                        x: content_x + visual_col(before) as f32 * cw,
-                        y,
-                        width: (visual_col(&format!("{before}{inside}")) - visual_col(before))
-                            as f32
-                            * cw,
-                        height: EDITOR_LINE_HEIGHT,
-                    },
-                    to_iced(theme.selection),
-                );
+                let rect_x = content_x + visual_col(before) as f32 * cw;
+                let rect_w =
+                    (visual_col(&format!("{before}{inside}")) - visual_col(before)) as f32 * cw;
+                let clipped_x = rect_x.max(area.x + GUTTER_WIDTH);
+                let clipped_w = (rect_x + rect_w).min(area.x + area.width) - clipped_x;
+                if clipped_w > 0.0 {
+                    fill(
+                        renderer,
+                        Rectangle {
+                            x: clipped_x,
+                            y,
+                            width: clipped_w,
+                            height: EDITOR_LINE_HEIGHT,
+                        },
+                        to_iced(theme.selection),
+                    );
+                }
             }
 
             // Segmen teks per span highlight; sisanya warna foreground.
@@ -1070,30 +1185,43 @@ where
                     continue;
                 }
                 let col = visual_col(&line[..s - start]);
+                let (clipped, clipped_start) =
+                    clip_segment_to_columns(&expand_tabs(slice, col), col, first_col, end_col);
+                if clipped.is_empty() {
+                    continue;
+                }
                 draw_text(
                     renderer,
-                    expand_tabs(slice, col),
+                    clipped,
                     TEXT_MD,
                     text::Alignment::Left,
-                    Point::new(content_x + col as f32 * cw, y),
+                    Point::new(content_x + clipped_start as f32 * cw, y),
                     color,
                 );
             }
-            // Penanda wilayah terlipat di ujung baris kepala.
+            // Penanda wilayah terlipat di ujung baris kepala, hanya
+            // bila ujungnya masih di dalam area kode.
             if editor.folded.contains(&index) {
-                draw_text(
-                    renderer,
-                    " \u{22ef}".into(),
-                    TEXT_MD,
-                    text::Alignment::Left,
-                    Point::new(content_x + visual_col(line) as f32 * cw, y),
-                    to_iced(theme.line_number),
-                );
+                let marker_x = content_x + visual_col(line) as f32 * cw;
+                if marker_x >= area.x + GUTTER_WIDTH && marker_x < area.x + area.width {
+                    draw_text(
+                        renderer,
+                        " \u{22ef}".into(),
+                        TEXT_MD,
+                        text::Alignment::Left,
+                        Point::new(marker_x, y),
+                        to_iced(theme.line_number),
+                    );
+                }
             }
 
-            if index == cursor_line && editor.focused {
-                let prefix: String = line.chars().take(cursor_col).collect();
-                let cursor_x = content_x + visual_col(&prefix) as f32 * cw;
+            let cursor_prefix: String = line.chars().take(cursor_col).collect();
+            let cursor_x = content_x + visual_col(&cursor_prefix) as f32 * cw;
+            if index == cursor_line
+                && editor.focused
+                && cursor_x >= area.x + GUTTER_WIDTH
+                && cursor_x < area.x + area.width
+            {
                 // IME preedit: composed text at the cursor, underlined,
                 // not yet part of the buffer.
                 if !editor.preedit.is_empty() {
@@ -1236,10 +1364,14 @@ where
                         return;
                     }
                     state.dragging = true;
+                    let count =
+                        next_click_count(state.last_click, std::time::Instant::now(), point);
+                    state.last_click = Some((std::time::Instant::now(), point, count));
                     shell.publish(Msg::FocusGained);
                     shell.publish(Msg::Click {
                         offset: self.offset_at(area, point),
-                        extend: false,
+                        extend: state.modifiers.shift(),
+                        count,
                     });
                     shell.capture_event();
                 } else if self.editor.focused {
@@ -1256,12 +1388,22 @@ where
                 state.dragging = false;
                 shell.publish(Msg::Release);
             }
+            Event::Keyboard(iced::keyboard::Event::ModifiersChanged(modifiers)) => {
+                state.modifiers = *modifiers;
+            }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(area) => {
                 let (dx, dy) = match delta {
                     mouse::ScrollDelta::Lines { x, y } => {
                         (-x * char_width() * 3.0, -y * EDITOR_LINE_HEIGHT * 3.0)
                     }
                     mouse::ScrollDelta::Pixels { x, y } => (-x, -y),
+                };
+                // Shift+roda menggulir mendatar (macOS menukar sumbu
+                // roda saat Shift, jadi dx yang membawa gerakan).
+                let (dx, dy) = if state.modifiers.shift() {
+                    (if dx != 0.0 { dx } else { dy }, 0.0)
+                } else {
+                    (dx, dy)
                 };
                 shell.publish(Msg::Scrolled { dx, dy });
                 shell.capture_event();
@@ -1434,6 +1576,56 @@ mod tests {
         let mut editor = NyawitEditor::new("{\"a\": 1}", "json", false);
         let _ = editor.update(&Msg::Action(Action::SelectAll));
         assert_eq!(editor.state.selected_text(), "{\"a\": 1}");
+    }
+
+    #[test]
+    fn double_click_blocks_word_and_triple_click_blocks_line() {
+        let mut editor =
+            NyawitEditor::new("{\"title\": \"Batam news\"}\n{\"id\": 19}", "json", true);
+        let _ = editor.update(&Msg::Click {
+            offset: 12,
+            extend: false,
+            count: 2,
+        });
+        assert_eq!(editor.state.selected_text(), "Batam");
+        let _ = editor.update(&Msg::Click {
+            offset: 12,
+            extend: false,
+            count: 3,
+        });
+        // Blok baris menyertakan newline-nya, seperti editor lazim.
+        assert_eq!(
+            editor.state.selected_text(),
+            "{\"title\": \"Batam news\"}\n"
+        );
+    }
+
+    #[test]
+    fn click_count_cycles_within_window_and_distance() {
+        let now = std::time::Instant::now();
+        let point = Point::new(100.0, 50.0);
+        assert_eq!(next_click_count(None, now, point), 1);
+        assert_eq!(next_click_count(Some((now, point, 1)), now, point), 2);
+        assert_eq!(next_click_count(Some((now, point, 2)), now, point), 3);
+        assert_eq!(next_click_count(Some((now, point, 3)), now, point), 1);
+        let far = Point::new(200.0, 50.0);
+        assert_eq!(next_click_count(Some((now, point, 1)), now, far), 1);
+        let later = now + std::time::Duration::from_millis(500);
+        assert_eq!(next_click_count(Some((now, point, 1)), later, point), 1);
+    }
+
+    #[test]
+    fn segments_clip_to_visible_columns_when_scrolled_sideways() {
+        // Regresi screenshot Tuan: baris JSON panjang tergeser
+        // mendatar menimpa gutter/nomor baris. Hanya potongan
+        // jendela kolom terlihat yang boleh digambar.
+        let text = "0123456789".repeat(30);
+        let (clipped, start) = clip_segment_to_columns(&text, 0, 250, 290);
+        assert_eq!(start, 250);
+        assert_eq!(clipped, "0123456789".repeat(4));
+        let (clipped, start) = clip_segment_to_columns("a\u{4e2d}b", 0, 2, 4);
+        assert_eq!(start, 2);
+        assert_eq!(clipped, " b");
     }
 
     #[test]
