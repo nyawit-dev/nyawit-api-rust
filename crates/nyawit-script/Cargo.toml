@@ -1,6 +1,6 @@
 [package]
 name = "nyawit-script"
-description = "Nyawit API's pre-request and test scripts: JavaScript with Bruno's API, and the legacy nyawit-engine language"
+description = "Nyawit API's pre-request and test scripts: the nyawit-engine language over the standard Nyawit surface"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 nyawit-core.workspace = true
 nyawit-engine.workspace = true
-rquickjs.workspace = true
+regex.workspace = true
 serde_json.workspace = true
 ureq.workspace = true
 # Provider TLS aws-lc untuk ureq (satu stack crypto dengan reqwest/tonic).
@@ -21,4 +21,5 @@ workspace = true
 
 [dev-dependencies]
 nyawit-http.workspace = true
+serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }

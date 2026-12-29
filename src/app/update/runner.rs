@@ -429,7 +429,7 @@ fn persist_env(
 }
 
 /// Writes collection variables a run's scripts set
-/// (`bru.setCollectionVar`) back to their collections, when they
+/// (`set_collection_var`) back to their collections, when they
 /// actually changed, as a single send's would.
 fn persist_collection_variables(
     state: &mut AppState,

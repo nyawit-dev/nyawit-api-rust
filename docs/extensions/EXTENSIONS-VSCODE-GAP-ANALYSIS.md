@@ -127,7 +127,7 @@ Daftar item kritis dari analisis sebelumnya (`711446b`) dan status terkininya:
 ## 6. Batas yang Disengaja (Trade-off)
 
 1. **Tidak memakai Webview/Chromium bebas** hanya demi HTML/CSS/JS seperti VS Code — menghindari lonjakan RAM, ukuran binary, dan celah keamanan.
-2. **Pemisahan script vs ekstensi dipertahankan:** `rquickjs` di `nyawit-script` untuk script per-request (`bru.*`); **WASM** untuk ekstensi terpasang.
+2. **Pemisahan script vs ekstensi dipertahankan:** bahasa nyawit-engine sendiri (crate workspace `crates/nyawit-engine`, tanpa mesin JavaScript) untuk script per-request; **WASM** untuk ekstensi terpasang.
 3. **Tidak membuka akses OS/proses bebas di sandbox default.** Integrasi CLI/SDK/LSP lokal di masa depan sebaiknya memakai mekanisme **sidecar stdio/JSON-RPC opt-in** dengan izin eksplisit.
 
 ---

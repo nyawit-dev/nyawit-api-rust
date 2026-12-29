@@ -2298,8 +2298,7 @@ fn extension_manage_screenshots() {
         &mut state,
         Message::Request(RequestMsg::TestScriptEdited(
             crate::ui::widgets::nyawit_editor::Msg::Paste(
-                "test('status is 200', function () {\n  expect(res.getStatus()).to.equal(200);\n});"
-                    .to_owned(),
+                "test(\"status is 200\", response.status == 200);".to_owned(),
             ),
         )),
     );

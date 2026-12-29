@@ -496,7 +496,7 @@ direkam untuk `example.from_last_response` sebelum dibentuk.
 collection. `protocol.probe` melakukan satu pertukaran terbatas WebSocket,
 SSE, atau gRPC (daftar service, atau satu panggilan unary; streaming gRPC
 belum) dengan aturan host yang sama. `request.debug_script` menjalankan
-script pre-request/test tanpa mengirim (`bru.sendRequest` ditolak saat
+script pre-request/test tanpa mengirim (`send_request` ditolak saat
 debug), mengembalikan request final ter-resolve termasking, log console,
 perubahan variabel, dan hasil test terhadap mock response opsional.
 

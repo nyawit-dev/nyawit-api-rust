@@ -1880,7 +1880,7 @@ mod tests {
             false,
         );
         tab.test_editor = NyawitEditor::new(
-            "test(\"saw the sent body\", body() == \"sent\")",
+            "test(\"saw the sent body\", request.body == \"sent\")",
             "js",
             false,
         );
@@ -1908,7 +1908,7 @@ mod tests {
         assert_eq!(
             results,
             [("saw the sent body", true)],
-            "body() in a test is the body sent"
+            "request.body in a test is the body sent"
         );
     }
 

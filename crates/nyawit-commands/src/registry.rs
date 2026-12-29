@@ -139,7 +139,7 @@ pub(crate) fn request_fields() -> Value {
         "follow_redirects": {"type": "boolean"},
         "max_redirects": {"type": "integer", "minimum": 0, "maximum": 50},
         "pre_request_script": {"type": "string"},
-        "test_script": {"type": "string", "description": "Bruno-style tests: test('name', () => { expect(res.status).to.equal(200) })"},
+        "test_script": {"type": "string", "description": "nyawit-engine test script: test(\"name\", response.status == 200); set_var/get_var, log, assert_eq (see docs/SCRIPTING.md). Bruno/Postman JavaScript is refused with a migration error."},
         "assertions": {
             "type": "array",
             "items": {
@@ -867,7 +867,7 @@ pub fn tools() -> Vec<ToolDef> {
         ToolDef {
             name: "request.debug_script",
             title: "Debug a request's scripts without sending",
-            description: "Runs the global + defaults + request pre-request scripts (and, with a mock response, the test scripts and assertions) without sending anything: bru.sendRequest is refused inside. Returns console logs, variable changes, the final resolved request (credentials masked) and test results — so a script can be debugged instead of guessed at.",
+            description: "Runs the global + defaults + request pre-request scripts (and, with a mock response, the test scripts and assertions) without sending anything: send_request is refused inside. Returns console logs, variable changes, the final resolved request (credentials masked) and test results — so a script can be debugged instead of guessed at.",
             group: Group::Read,
             input_schema: schema(
                 with_collection(json!({

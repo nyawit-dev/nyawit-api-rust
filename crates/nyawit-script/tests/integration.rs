@@ -1,7 +1,7 @@
-//! End to end against a local HTTP server: a JavaScript pre-request
-//! script changes the request that goes out, `bru.sendRequest` reaches the
+//! End to end against a local HTTP server: a nyawit-engine pre-request
+//! script changes the request that goes out, `send_request` reaches the
 //! same server, and the test script plus declarative assertions judge the
-//! response — the whole Bruno scripting loop in one run.
+//! response — the whole Nyawit scripting loop in one run.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -84,19 +84,15 @@ async fn scripts_change_the_request_and_assertions_judge_the_response() {
     saved.body_type = BodyType::Raw(RawBodyType::Json);
     saved.body = "{\"a\": 1}".into();
     saved.pre_request_script = format!(
-        "const ping = await bru.sendRequest({{ url: '{base}/ping', method: 'POST', data: {{ via: 'sendRequest' }} }});\n\
-         bru.setVar('pingVia', ping.data.via);\n\
-         req.setHeader('X-From-Script', bru.getEnvVar('token'));\n\
-         req.setBody({{ a: 2, coll: bru.getCollectionVar('coll'), via: bru.getVar('pingVia') }});\n\
-         console.log('pre-request ran');"
+        "let ping = send_request({{ url: \"{base}/ping\", method: \"POST\", body: {{ via: \"send_request\" }} }});\n\
+         set_var(\"pingVia\", ping.data.via);\n\
+         set_header(\"X-From-Script\", get_env(\"token\"));\n\
+         set_body(json_stringify({{ a: 2, coll: get_collection_var(\"coll\"), via: get_var(\"pingVia\") }}));\n\
+         log(\"pre-request ran\");"
     );
-    saved.test_script = "test('echoed', () => {\n\
-            expect(res.status).to.equal(200);\n\
-            expect(res.body.a).to.eql(2);\n\
-            expect(res.body.seenHeader).to.equal('env-token');\n\
-            expect(res.body.via).to.equal('sendRequest');\n\
-        });\n\
-        bru.setEnvVar('saved', String(res.body.a));"
+    saved.test_script = "let data = json_parse(response.body);\n\
+            test(\"echoed\", response.status == 200 && data.a == 2 && data.seenHeader == \"env-token\" && data.via == \"send_request\");\n\
+            set_env(\"saved\", str(data.a));"
         .into();
     saved.assertions = vec![
         Assertion::new("res.status".into(), "eq".into(), "200".into()),

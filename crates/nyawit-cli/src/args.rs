@@ -130,7 +130,7 @@ the current folder and `git stage ../api a.yml` stages in ../api; use
 --path when a file or branch name could be mistaken for a folder.
 
 A data file's row variables are available as {{variables}} and through
-bru.getVar for that iteration, over --env and --var. Variables that scripts
+get_var for that iteration, over --env and --var. Variables that scripts
 set carry over to the requests after them, across iterations too. A request
 fails when no response came back, its status is 400 or more, or a test or
 assertion failed. Exit status: 0 when no request failed (and for a git

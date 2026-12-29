@@ -1402,7 +1402,7 @@
 <section class="scripts-section" id="scripts">
   <div class="sec-label">Scripting</div>
   <h2 style="font-size:clamp(1.6rem,3vw,2.2rem);font-weight:800;letter-spacing:-0.03em;margin-bottom:.75rem">A scripting language built in Rust, not borrowed from Node.</h2>
-  <p style="font-size:.95rem;color:var(--dim);max-width:560px;line-height:1.75;margin-bottom:2rem">Pre-request and test scripts run on <strong style="color:var(--text)">rustman-engine</strong>, a small interpreted language written in Rust. There is no embedded JS runtime and no <code style="font-family:'JetBrains Mono',monospace;font-size:.85em;background:var(--bg3);padding:.1em .35em;border-radius:4px;color:var(--accent);border:1px solid var(--bord2)">pm.*</code> API to memorize. It covers env vars, headers, cookies, JWT decoding, base64 and JSON assertions, in a syntax small enough for an LLM to write correctly from a plain-English request. A pre-request script's <code style="font-family:'JetBrains Mono',monospace;font-size:.85em;background:var(--bg3);padding:.1em .35em;border-radius:4px;color:var(--accent);border:1px solid var(--bord2)">set_env</code> applies to the request it runs for. The grammar and built-ins are on the <a href="scripting.html">scripting docs page</a>.</p>
+  <p style="font-size:.95rem;color:var(--dim);max-width:560px;line-height:1.75;margin-bottom:2rem">Pre-request and test scripts run on <strong style="color:var(--text)">nyawit-engine</strong>, Nyawit Dev's own small interpreted language written in Rust (a workspace crate, GPL-3.0-or-later). There is no embedded JS runtime and no <code style="font-family:'JetBrains Mono',monospace;font-size:.85em;background:var(--bg3);padding:.1em .35em;border-radius:4px;color:var(--accent);border:1px solid var(--bord2)">pm.*</code> API to memorize. It covers env vars, headers, cookies, JWT decoding, base64 and JSON assertions, in a syntax small enough for an LLM to write correctly from a plain-English request. A pre-request script's <code style="font-family:'JetBrains Mono',monospace;font-size:.85em;background:var(--bg3);padding:.1em .35em;border-radius:4px;color:var(--accent);border:1px solid var(--bord2)">set_env</code> applies to the request it runs for. The grammar and built-ins are on the <a href="scripting.html">scripting docs page</a>.</p>
   <div class="scripts-grid">
     <div class="script-card">
       <div class="sc-head"><div class="scdot sd-pre"></div><span>Pre-request script</span></div>
@@ -1513,10 +1513,10 @@
       </div>
       <div class="rm-item">
         <div class="rm-item-top">
-          <div class="rm-item-t">JavaScript scripting + Assert</div>
+          <div class="rm-item-t">Scripting + Assert</div>
           <span class="rm-chip ch-ship">Shipped in 0.7.0</span>
         </div>
-        <div class="rm-item-d">Full JavaScript pre-request and test scripts with Bruno's <code>bru.*</code> surface, plus a declarative Assert tab.</div>
+        <div class="rm-item-d">Pre-request and test scripts — today in Nyawit Dev's own <code>nyawit-engine</code> language — plus a declarative Assert tab.</div>
       </div>
       <div class="rm-item">
         <div class="rm-item-top">

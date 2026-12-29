@@ -3,7 +3,7 @@
 //!
 //! ```json
 //! {"snippets": [{"name": "Assert status 200", "prefix": "assert-200",
-//!                "language": "javascript", "body": "test(...)"}]}
+//!                "language": "nyawit", "body": "test(...)"}]}
 //! ```
 //!
 //! The host only reads the pack when the extension is installed
@@ -36,6 +36,17 @@ pub struct Snippet {
     #[serde(default)]
     pub language: String,
     pub body: String,
+}
+
+impl Snippet {
+    /// Whether this snippet belongs in the script editor's insert
+    /// row: `language: "nyawit"` (the script language), plus the
+    /// legacy `"javascript"` label older packs used for the same
+    /// row, so an installed pack does not vanish on upgrade.
+    pub fn is_script_snippet(&self) -> bool {
+        self.language.eq_ignore_ascii_case("nyawit")
+            || self.language.eq_ignore_ascii_case("javascript")
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -124,6 +135,14 @@ mod tests {
         assert_eq!(snippets.len(), 2);
         assert_eq!(snippets[1].prefix, "assert-200");
         assert_eq!(snippets[1].language, "javascript");
+        assert!(snippets[1].is_script_snippet());
+        assert!(!snippets[0].is_script_snippet());
+        let nyawit = parse_snippets(
+            br#"{"snippets":[{"name":"Status","prefix":"s","language":"nyawit",
+             "body":"test(\"ok\", response.status == 200);"}]}"#,
+        )
+        .expect("nyawit pack parses");
+        assert!(nyawit[0].is_script_snippet());
     }
 
     #[test]

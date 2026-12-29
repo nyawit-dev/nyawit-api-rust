@@ -356,7 +356,7 @@ pub(crate) fn enabled_script_snippets(state: &AppState) -> Vec<nyawit_extensions
         {
             snippets.extend(
                 pack.into_iter()
-                    .filter(|snippet| snippet.language.eq_ignore_ascii_case("javascript")),
+                    .filter(|snippet| snippet.is_script_snippet()),
             );
         }
     }

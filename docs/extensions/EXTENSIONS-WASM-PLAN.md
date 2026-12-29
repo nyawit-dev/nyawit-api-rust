@@ -16,7 +16,7 @@ lewat kontrak antarmuka berversi.
 Keputusan dasar yang sudah diambil Tuan:
 
 - Ekstensi resmi memakai **WASM**, bukan Lua. Lua/script yang sudah ada
-  tetap untuk script request (`bru.*`), bukan untuk ekstensi.
+  tetap untuk script request (kini bahasa nyawit-engine), bukan untuk ekstensi.
 - Cakupan akhirnya **semua yang dibutuhkan**: tema, ikon, feature lengkap
   sampai UI, dan komponen yang bisa di-custom user.
 - Pengembangan di branch `feature-experimental`; `master` dan
@@ -107,7 +107,7 @@ menyentuh yang diizinkan, dan izin terlihat jelas oleh user.**
 
 - MCP tetap satu-satunya jalur AI; ekstensi bukan jalur AI dan tidak bisa
   memberi AI akses baru.
-- Script `bru.*` tetap untuk logika per-request. Ekstensi adalah paket
+- Script nyawit-engine tetap untuk logika per-request. Ekstensi adalah paket
   terpasang dengan izin, versi, dan distribusi — bukan pengganti script.
 
 ## 2. Registry GitHub mode Zed

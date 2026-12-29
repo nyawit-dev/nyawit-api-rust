@@ -53,7 +53,7 @@ Nothing you do in it leaves your machine.
 - **Secrets encrypted.** Environment secret values are stored encrypted (AES-256-GCM) in local app data, with an end-to-end secret suite covering MCP, export, Git, cookies, headers, environments and query parameters, MCP audit-log retention, and a panic log instead of silent aborts.
 - **Search, cookies, network.** Global full-text search and replace across collections, a persistent cookie jar with its own UI, per-request network settings (redirects, TLS, proxy) and per-environment manual HTTP/HTTPS/SOCKS5 proxy with bypass plus DNS/hosts overrides, connection diagnostics (DNS/TCP/TLS/TTFB, remote IP, certificate expiry), and higher-fidelity Postman/Insomnia import.
 - **Response tools.** Diff against examples, history and previous runs, JSONPath query, array-of-objects table view, custom HTTP methods, and raw/binary file bodies.
-- **Runner and scripting.** `setNextRequest`/`skipRequest` flow control and a `pm.*` shim, JSON Schema/OpenAPI contract validation, visual request chaining, dynamic variables and faker tokens, favorites/pinned/tag filtering and bulk edit (open the chain panel from Ctrl+K, "Open Request Chain").
+- **Runner and scripting.** `set_next_request`/`skip_request` flow control in Nyawit Dev's own nyawit-engine script language (not JavaScript; Bruno's `bru.*` and Postman's `pm.*` are refused with a migration message), JSON Schema/OpenAPI contract validation, visual request chaining, dynamic variables and faker tokens, favorites/pinned/tag filtering and bulk edit (open the chain panel from Ctrl+K, "Open Request Chain").
 - **Tools and codegen.** JWT/base64/timestamp/UUID tools, OpenAPI generation from a collection, CLI parity (ad-hoc request, import/export, codegen, validate, parallel runner), extra MCP tools inside the same guardrails, and codegen for Rust, Kotlin, C#, Swift and Node.
 - **Faster and lighter.** The editor draws only the visible viewport, workspace saving tracks dirty collections, the watcher is incremental, one crypto/TLS stack instead of three, and the dependency tree shrank from 755 to 674 packages.
 - **Responsive everywhere.** Request and response tab bars scroll horizontally with a visible overflow chevron instead of cutting tabs off on small windows, the response pane fills from the top with no empty gap, the OAuth2 form shows only the main fields with the rest folded into Advanced, the sidebar has a 224px minimum so Collections and New are never truncated, and the app boots straight into your saved theme, collections and environment instead of a black default frame.
@@ -80,7 +80,7 @@ Nothing you do in it leaves your machine.
 - **Hover a `{{variable}}`** anywhere it appears to see its value and edit it in place.
 - **Lazy per-folder loading.** Opening a large collection reads the folder tree first and loads each folder's requests when the folder is opened, VS Code style, in the background with a spinner on the folder row. Restored session tabs lazy-load their editors too.
 - **Enterprise auth.** Digest, NTLM, AWS Signature v4, OAuth 1.0 and OAuth2 client-credentials join the existing auth types.
-- **Full JavaScript scripting** for pre-request and test scripts, plus a declarative Assert tab.
+- **Full JavaScript scripting** for pre-request and test scripts, plus a declarative Assert tab. (Historical: scripts are written in the nyawit-engine language now — see [Scripting](#scripting).)
 - **Runner reports and data-driven runs.** JUnit, HTML and JSON reports, with CSV/JSON data files driving iterations.
 - **Standalone HTML docs** generated from a collection, secrets masked; Bruno docs, tags and assertions have a full home in the request file.
 - **Create Collection dialog and collection menu** following Bruno, and environment secret values now persist in local app data across restarts.
@@ -122,7 +122,7 @@ clients most people come from.
 | WebSocket / SSE / gRPC | Yes, incl. gRPC streaming | WebSocket | Yes | No |
 | Git for collections | Yes (workspace, collection and hybrid, Bruno's three ways) | Yes | No | Yes |
 | Command palette | Yes | Yes | Yes | Yes |
-| Pre/post scripts | Yes (JavaScript `bru.*`/`pm.*`, plus assertions) | Own scripting language | Yes | Yes |
+| Pre/post scripts | Yes (own nyawit-engine language, plus assertions) | Own scripting language | Yes | Yes |
 | Command line runner | Yes (`nyawit-cli`) | Yes | Yes (Newman) | Yes (Bruno CLI) |
 | Large files and responses | Streamed to/from disk, minimal RAM | In memory | No | No |
 | AI agents (MCP) | Yes, off by default, per-collection permission | No | No | No |
@@ -130,7 +130,7 @@ clients most people come from.
 
 What Nyawit API adds over upstream Rustman: the Bruno workspace/collection
 model with two-way Bruno interoperability and optional `.bru` migration,
-Postman-standard body types, full JavaScript scripting, the Android
+Postman-standard body types, its own nyawit-engine scripting language, the Android
 Studio-style Git UI with a Zed-style Log graph, MCP for AI agents inside
 collections you check, encrypted environment secrets, giant-file streaming,
 and the responsive tab/pane UI. What stays Rustman's: the native iced GUI,
@@ -162,7 +162,7 @@ so combined binaries follow GPL obligations).
 - **GraphQL subscriptions.** Write a `subscription { … }` operation in a GraphQL body and hit **Subscribe**: it runs over WebSocket against the same endpoint (`http(s)://` becomes `ws(s)://`), speaking modern `graphql-ws` or the legacy Apollo `subscriptions-transport-ws` dialect (toggle beside the button). Variables and `{{environment}}` expansion work as for a send, enabled header rows ride the handshake (an `Authorization` row also goes in the `connection_init` payload), payloads stream into a feed under the variables editor, and a dropped socket reconnects with backoff (1 s doubling to 30 s, 10 attempts) until you hit **Stop**.
 - **WebSocket, SSE and gRPC.** Start one from the "+" menu on the tab strip, the sidebar New menu, or the command palette — or type a `ws://`, `sse://` or `grpc://` URL and the panel switches mode. The URL bar's protocol menu converts a tab between HTTP, WebSocket, SSE and gRPC. Binary frames show as size and hex, and the message list keeps the newest 1,000.
 - **Code editor.** Syntax highlighting and line numbers for the request body and the response, with full text selection.
-- **Scripting.** Pre-request and test scripts in full JavaScript, plus a declarative Assert tab. See [Scripting](#scripting).
+- **Scripting.** Pre-request and test scripts in Nyawit Dev's own nyawit-engine language (not JavaScript), plus a declarative Assert tab. See [Scripting](#scripting).
 
 ### Import and export
 
@@ -213,24 +213,31 @@ Settings → About → Updates checks GitHub releases and installs a newer one i
 
 ![Nyawit API Scripting](docs/nyawit-scripting.png)
 
-Pre-request and test scripts are full JavaScript with Bruno's `bru.*`, `req.*`
-and `res.*` surface, plus `test(...)`/`expect(...)` assertions that land in
-the response's **Tests** tab and a **Console** for `console.log(...)`. A
-declarative **Assert** tab covers checks that need no code. **Global
-scripts** (Settings → General) run before every request's own scripts, so
-common setup isn't copied into each request. Scripts from the older
-built-in language still run. Imported Postman scripts run as written:
-Postman's `pm.*` surface (`pm.test`, `pm.environment`,
-`pm.response.to.have.status/jsonBody/jsonSchema`, `pm.variables`,
-`pm.sendRequest`, the legacy `postman`/`tests[…]` spellings) sits on
-the same state. In a collection run — the app's runner dialog, the
-CLI, or MCP's `runner.run` — `pm.execution.setNextRequest(name)`
-jumps to another request (backwards too, for polling loops; a loop
-that never ends is stopped and reported), `setNextRequest(null)`
-ends the iteration, and `pm.execution.skipRequest()` in a
-pre-request script leaves the request unsent, reported as skipped
-rather than failed. `bru.setNextRequest`/`bru.skipRequest` and
-`bru.validateSchema(schema, value)` spell the same things Bruno-side.
+Pre-request and test scripts are written in **nyawit-engine**, Nyawit
+Dev's own small scripting language (a workspace crate, not
+JavaScript): `let`/`fn`/`if`/`for`/`while`, list and map literals,
+closures, and a standard surface — the `request` and `response` maps,
+`get_env`/`set_env`, `get_var`/`set_var`,
+`get_collection_var`/`set_collection_var`, `get_header`/`set_header`,
+`set_body`/`set_url`/`set_method`, `test(name, passed)`, `log(...)`
+(also spelled `print(...)`), `send_request(...)`, and
+`assert`/`assert_eq` builtins. Test results land in the response's
+**Tests** tab and `log` lines in the **Console**. A declarative
+**Assert** tab covers checks that need no code. **Global scripts**
+(Settings → General) run before every request's own scripts, so
+common setup isn't copied into each request. The engine is sandboxed
+(step, time, memory and call-depth limits; no file, process or
+network access beyond `send_request`, which the MCP allowed-host
+guard judges like any other send). Bruno's `bru.*` and Postman's
+`pm.*` JavaScript is not run: a script still written against them is
+refused with a migration error naming what to write instead (see
+[docs/SCRIPTING.en.md](docs/SCRIPTING.en.md)). In a collection run —
+the app's runner dialog, the CLI, or MCP's `runner.run` —
+`set_next_request(name)` jumps to another request (backwards too,
+for polling loops; a loop that never ends is stopped and reported),
+`set_next_request(null)` ends the iteration, and `skip_request()` in
+a pre-request script leaves the request unsent, reported as skipped
+rather than failed.
 
 ## Command line
 
@@ -256,7 +263,7 @@ target/release/nyawit-cli run api.postman_collection.json --var base_url=https:/
 - Pre-request and test scripts run, plus the app's global scripts for a saved collection. What one request's scripts set, the next one reads. `--no-scripts` turns them off.
 - `--json` prints the results as JSON. `--timeout <MS>` (default 30000), `--insecure` and `--data-dir <DIR>` cover the rest; `nyawit-cli --help` lists everything.
 - Reports, with Bruno's option names: `--reporter-json <PATH>`, `--reporter-html <PATH>` and `--reporter-junit <PATH>` write each format (the JSON is Bruno's per-iteration shape, the JUnit one suite per request per iteration, the HTML a standalone page with a section per iteration), and `-o <PATH> -f json|junit|html` writes one of them. `--html`/`--junit` still work as aliases.
-- Data-driven runs, as in Bruno: `--csv-file-path <PATH>` runs the collection once per CSV row (the header names the variables) and `--json-file-path <PATH>` once per object of a JSON array; `--iteration-count <N>` repeats it N times instead. A row's variables are available as `{{variables}}` and through `bru.getVar` for that iteration. `--bail` stops at the first failure, `--tests-only` skips requests without tests or assertions, and `--delay <MS>` waits between requests. The app's collection runner dialog takes the same CSV/JSON data file and exports the same three reports.
+- Data-driven runs, as in Bruno: `--csv-file-path <PATH>` runs the collection once per CSV row (the header names the variables) and `--json-file-path <PATH>` once per object of a JSON array; `--iteration-count <N>` repeats it N times instead. A row's variables are available as `{{variables}}` and through `get_var` for that iteration. `--bail` stops at the first failure, `--tests-only` skips requests without tests or assertions, and `--delay <MS>` waits between requests. The app's collection runner dialog takes the same CSV/JSON data file and exports the same three reports.
 - `--contract <PATH>` checks every exchange against an OpenAPI/Swagger document (JSON or YAML): the operation must exist, the status must be declared, required response headers must be present and fit their schemas, and the request and response JSON bodies must fit theirs (JSON Schema, `$ref`s included). A violation fails the request and is listed under it. The app's runner dialog takes the same contract file beside its data file.
 - A request fails when no response came back, its status is 400 or more, a test or assertion failed, or it broke the contract. A request its script skipped is reported as skipped, not failed. The exit status is 0 when nothing failed, 1 when a request failed, and 2 when nothing could be run.
 
@@ -358,7 +365,7 @@ cargo test --workspace
 - **Collection version control.** git2 (vendored libgit2) for local work, and your system git for remotes. Git follows Bruno's three shapes: workspace-level, collection-level, or a collection connected to its own repo inside a workspace (Connect to Git), with a Git icon beside connected collections.
 - **Code editor and highlighting.** Every editor surface — request body, GraphQL, scripts, response viewer, examples, Git diff and the gRPC request JSON — uses [nyawit-editor-components](https://github.com/nyawit-dev/nyawit-editor-components), Nyawit Dev's own editor and component library, through an iced adapter themed from the app.
 - **Self update.** self-replace.
-- **Scripting.** Full JavaScript (`bru.*`/`req.*`/`res.*`) through rquickjs in `nyawit-script`; the older built-in language still runs for old scripts.
+- **Scripting.** Nyawit Dev's own nyawit-engine language — a workspace crate (`crates/nyawit-engine`, GPL-3.0-or-later) with a sandboxed tree-walking interpreter — behind the standard surface in `nyawit-script`. No JavaScript engine is linked.
 
 ## Documentation
 
@@ -370,9 +377,9 @@ cargo test --workspace
 
 ## Thanks
 
-One thing Nyawit API relies on lives in its own repo, pinned by tag and fetched by cargo.
-
-- **[nyawit-engine](https://github.com/nyawit-dev/nyawit-engine)** is the scripting language, written for Nyawit API.
+The scripting language, **nyawit-engine**, lives in this repository as
+a workspace crate (`crates/nyawit-engine`), written for Nyawit API and
+licensed GPL-3.0-or-later like the rest of Nyawit Dev's own code.
 
 Nyawit API also stands on [iced](https://github.com/iced-rs/iced), [reqwest](https://github.com/seanmonstar/reqwest), [tokio](https://github.com/tokio-rs/tokio) and [git2-rs](https://github.com/rust-lang/git2-rs).
 

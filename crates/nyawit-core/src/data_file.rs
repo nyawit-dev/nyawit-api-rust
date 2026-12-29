@@ -31,7 +31,7 @@ impl DataKind {
 
 /// One iteration's variables, in the order the file lists them. Values keep
 /// their JSON type (a JSON data file's numbers and booleans reach
-/// `bru.getVar` as numbers and booleans); CSV values are strings.
+/// `get_var` as numbers and booleans); CSV values are strings.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DataRow {
     pub vars: Vec<(String, Value)>,

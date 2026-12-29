@@ -964,7 +964,7 @@ pub(super) fn collection_settings_dialog(state: &AppState) -> Element<'_, Messag
             Space::new().height(SPACE_MD),
             label(t, "Test script"),
             text_editor(&settings.test_editor)
-                .placeholder("test('status is 200', () => expect(res.status).to.equal(200));")
+                .placeholder("test(\"status is 200\", response.status == 200);")
                 .on_action(|a| side(SidebarMsg::SettingsScriptChanged(true, a)))
                 .height(150.0)
                 .padding(SPACE_MD)

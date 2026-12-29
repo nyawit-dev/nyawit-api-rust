@@ -10,7 +10,7 @@ use super::AppState;
 
 /// The variable scopes beside the environment for a request of
 /// `collection_id`: its collection variables, which scripts read with
-/// `bru.getCollectionVar`. Folder and request variables are merged into
+/// `get_collection_var`. Folder and request variables are merged into
 /// those on import, so those scopes stay empty.
 pub(crate) fn scopes_for(state: &AppState, collection_id: Option<&str>) -> VarScopes {
     VarScopes {
@@ -26,7 +26,7 @@ pub(crate) fn scopes_for(state: &AppState, collection_id: Option<&str>) -> VarSc
     }
 }
 
-/// Applies the collection variables a script set (`bru.setCollectionVar`)
+/// Applies the collection variables a script set (`set_collection_var`)
 /// to the collection and saves it, as a manual edit would.
 pub(crate) fn apply_collection_var_changes(
     state: &mut AppState,
@@ -64,10 +64,10 @@ pub(crate) fn save_env_changes(state: &AppState, env_id: Option<&str>, outcome: 
             .iter()
             .find(|e| Some(e.id.as_str()) == env_id)
     {
-        // A secret a script set (bru.setEnvVar) persists like a manual
+        // A secret a script set (set_env) persists like a manual
         // edit: value in local app data, name only in the file.
         super::boot::sync_env_secrets(state);
-        // Runtime variables (`bru.setVar`) ride the live
+        // Runtime variables (`set_var`) ride the live
         // environment for resolution, but the saved copy puts
         // those names back as they were: runtime state must not
         // leak into the environment file just because another
@@ -230,8 +230,8 @@ mod tests {
 
     #[test]
     fn test_input_carries_the_request_body_distinct_from_the_response_body() {
-        // body() in a test script means "what did I send" (for debugging),
-        // which is different from response.text()/response.json() ("what
+        // request.body in a test script means "what did I send" (for
+        // debugging), which is different from response.body ("what
         // came back") — the two must not be conflated.
         let mut tab = RequestTabState::new();
         tab.body_type =

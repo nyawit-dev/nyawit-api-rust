@@ -254,7 +254,7 @@ fn check_host(
 /// or metadata address is refused. This is the check installed as
 /// the send's host guard, so it runs again after the pre-request
 /// scripts (which may rewrite the URL or the variables in it), at
-/// every redirect hop, and inside `bru.sendRequest` — not only on
+/// every redirect hop, and inside `send_request` — not only on
 /// the saved request before anything runs. The DNS answer is
 /// checked, then the transport resolves again: a rebinding race
 /// between the two lookups is narrowed, not eliminated, and the
@@ -346,7 +346,7 @@ fn is_private(ip: std::net::IpAddr) -> bool {
 
 /// The allowed-host guard for one send/run, shared by the runner
 /// (post-script URL, redirect hops) and the script engine
-/// (`bru.sendRequest`).
+/// (`send_request`).
 fn host_guard(allowed: &AllowedCollection) -> nyawit_core::run::HostGuard {
     let allowed = allowed.clone();
     std::sync::Arc::new(move |url: &str| check_url(&allowed, url))
@@ -856,7 +856,7 @@ pub(crate) fn run(
     // The allowed-host list guards the send itself, not just the
     // saved request: the runner re-checks after the pre-request
     // scripts and at redirect hops, and the script engine checks
-    // `bru.sendRequest`, so neither a script rewriting the URL
+    // `send_request`, so neither a script rewriting the URL
     // nor one sending on its own can reach an unapproved host
     // with the environment's secrets.
     let guard = host_guard(allowed);
@@ -868,7 +868,7 @@ pub(crate) fn run(
         engine: Engine::with_send_guard(guard.clone()),
     };
     // Collection variables as the scripts leave them: a
-    // `bru.setCollectionVar` carries to the next request of the
+    // `set_collection_var` carries to the next request of the
     // run (scope reads and `{{variable}}` alike), as in the GUI
     // and CLI runners, instead of vanishing after one request.
     let mut collection_vars: Vec<(String, String)> = loaded
@@ -879,7 +879,7 @@ pub(crate) fn run(
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let mut collection_vars_changed = false;
-    // Runtime variables (`bru.setVar`) carry within the run and
+    // Runtime variables (`set_var`) carry within the run and
     // are never persisted, as in the GUI runner.
     let mut runtime_vars: std::collections::BTreeMap<String, Option<String>> =
         std::collections::BTreeMap::new();
@@ -1230,7 +1230,7 @@ pub(crate) fn run(
 
 /// `request.debug_script`: the pre-request phase (global +
 /// defaults + request) and, with a mock response, the test phase,
-/// without sending. `bru.sendRequest` is refused by the guard, so
+/// without sending. `send_request` is refused by the guard, so
 /// debugging can never become a send the human did not approve.
 /// Nothing is persisted: variable changes are reported, not saved.
 #[allow(clippy::too_many_lines)] // one command outcome, assembled whole
@@ -1269,7 +1269,7 @@ fn debug_script(
     let host = Scripting {
         engine: Engine::with_send_guard(std::sync::Arc::new(|url: &str| {
             Err(format!(
-                "bru.sendRequest to {} is refused while debugging scripts; use request.send or request.probe",
+                "send_request to {} is refused while debugging scripts; use request.send or request.probe",
                 redact_url(url)
             ))
         })),

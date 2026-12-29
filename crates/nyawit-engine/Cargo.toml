@@ -1,0 +1,20 @@
+[package]
+name = "nyawit-engine"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license = "GPL-3.0-or-later"
+description = "Bahasa skrip kecil tersandbox untuk Nyawit API: lexer, parser, dan interpreter tree-walking tanpa akses file/sistem/jaringan"
+publish = false
+
+# Inti bahasa (lexer/parser/interpreter/nilai/error) tanpa dependensi.
+# Tiga dependensi ini hanya untuk stdlib: regex linear-time yang aman
+# dari ReDoS, SHA-256, dan UUID v4 — kriptografi/acak tidak ditulis
+# tangan. Semuanya sudah ada di workspace.dependencies root.
+[dependencies]
+regex.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

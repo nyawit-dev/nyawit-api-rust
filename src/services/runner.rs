@@ -235,7 +235,7 @@ pub struct CollectionRun {
     pub env: Option<AppEnvironment>,
     /// Collection variables as the scripts left them, by
     /// collection id, for the caller to persist like a single
-    /// send's `bru.setCollectionVar` — a run's changes used to
+    /// send's `set_collection_var` — a run's changes used to
     /// vanish when the dialog closed.
     pub collection_variables: Vec<(String, std::collections::BTreeMap<String, String>)>,
     pub cancelled: bool,
@@ -252,7 +252,7 @@ pub struct CollectionRun {
 /// With `data_rows` non-empty the whole run repeats once per row, as a
 /// Bruno data file drives `bru run`: the row's variables overlay every
 /// other layer for `{{variables}}` and seed the script runtime, so
-/// `bru.getVar` reads them typed. Row names the next row doesn't carry are
+/// `get_var` reads them typed. Row names the next row doesn't carry are
 /// dropped, row values are never written back into the active environment,
 /// and after the run the row names leave the shared engine again so they
 /// don't leak into later single sends.
@@ -310,7 +310,7 @@ pub async fn run_collection(
             .iter()
             .map(|c| (c.collection.id.clone(), c.collection.variables.clone()))
             .collect();
-    // Runtime variables (`bru.setVar`) as the scripts leave them.
+    // Runtime variables (`set_var`) as the scripts leave them.
     // They overlay each request's resolution view, but they are
     // never written back into the active environment: that leak
     // persisted runtime state into the saved environment file.
@@ -525,9 +525,9 @@ pub async fn run_collection(
                 // Write back only what the scripts changed in the merged
                 // view; the lower layers' variables stay theirs, a
                 // data row's variables are the row's, runtime
-                // (`bru.setVar`) and collection variables belong to
+                // (`set_var`) and collection variables belong to
                 // their own layers — never the environment's.
-                // Deletions write back too: `bru.deleteEnvVar`
+                // Deletions write back too: `delete_env`
                 // used to vanish here, so the variable came back
                 // on the next request and in the saved file.
                 if let (Some(scoped_now), Some(before), Some(active)) =
@@ -1303,8 +1303,7 @@ mod tests {
         let collection = Collection::new("Shop".into());
         let mut request = SavedRequest::new_in(collection.id.clone(), "Echo".into());
         request.url = "{{base}}/echo/{{name}}".into();
-        request.test_script =
-            "test('row', () => expect(bru.getVar('name')).to.be.a('string'));".into();
+        request.test_script = r#"test("row", type_of(get_var("name")) == "string");"#.into();
         let imported = ImportedCollection {
             collection,
             requests: vec![request],
@@ -1349,7 +1348,7 @@ mod tests {
         assert!(!env.variables.contains_key("name"), "{:?}", env.variables);
         let effects = Engine::shared()
             .run(
-                "test('gone', () => expect(bru.getVar('name')).to.be.undefined);",
+                r#"test("gone", get_var("name") == null);"#,
                 ScriptInput::default(),
             )
             .unwrap();
@@ -1388,15 +1387,13 @@ mod tests {
         let collection = Collection::new("Vars".into());
         let mut first = SavedRequest::new_in(collection.id.clone(), "First".into());
         first.url = "{{base}}/first".into();
-        first.test_script = "bru.setCollectionVar('coll', 'from-first'); \
-                             bru.setVar('runtime', 'runtime-value'); \
-                             bru.deleteEnvVar('gone');"
+        first.test_script = "set_collection_var(\"coll\", \"from-first\"); \
+                             set_var(\"runtime\", \"runtime-value\"); \
+                             delete_env(\"gone\");"
             .into();
         let mut second = SavedRequest::new_in(collection.id.clone(), "Second".into());
         second.url = "{{base}}/second/{{coll}}/{{runtime}}".into();
-        second.test_script =
-            "test('coll', () => expect(bru.getCollectionVar('coll')).to.equal('from-first'));"
-                .into();
+        second.test_script = r#"test("coll", get_collection_var("coll") == "from-first");"#.into();
         let imported = ImportedCollection {
             collection,
             requests: vec![first, second],
@@ -1516,17 +1513,12 @@ mod tests {
         let imported = ImportedCollection {
             collection: collection.clone(),
             requests: vec![
-                make(
-                    "First",
-                    "/first",
-                    "",
-                    "pm.execution.setNextRequest('Third');",
-                ),
+                make("First", "/first", "", r#"set_next_request("Third");"#),
                 make("Second", "/second", "", ""),
                 make(
                     "Third",
                     "/third",
-                    "pm.execution.skipRequest(); pm.execution.setNextRequest(null);",
+                    "skip_request(); set_next_request(null);",
                     "",
                 ),
                 make("Fourth", "/fourth", "", ""),

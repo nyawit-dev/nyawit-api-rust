@@ -4,6 +4,12 @@
 //! Each phase runs the global script, then the request's own. A script's
 //! effects are applied when it ends: environment changes at once, so the next
 //! script reads them, and everything else collected in a [`ScriptsOutcome`].
+//! Effects a script already asked for before it failed are kept too
+//! ([`ScriptError::effects`]): a `test`/`log`/`set_var` before the error
+//! stays recorded, exactly as it happened. Only applying pre-request
+//! header/body/url/method changes to the outgoing request is gated on
+//! the phase succeeding ([`prepare_scoped`]), because a half-prepared
+//! request must not be sent as if it were whole.
 
 use std::error::Error;
 use std::fmt;
@@ -19,8 +25,8 @@ use crate::domain::response::HttpResponse;
 /// Bruno names them: the collection's variables, the folder's and the
 /// request's own. Nyawit API stores collection variables; folder and
 /// request variables are merged into those on import, so those two are
-/// normally empty and `bru.getFolderVar`/`getRequestVar` answer
-/// `undefined` — the scopes exist so the API is whole.
+/// normally empty; scripts read the merged collection scope through
+/// `get_collection_var`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VarScopes {
     pub collection: Vec<(String, String)>,
@@ -35,7 +41,7 @@ pub struct ScriptInput {
     pub scopes: VarScopes,
     /// The request's enabled headers before it is sent; the response's after.
     pub headers: Vec<(String, String)>,
-    /// The request's enabled headers in both phases, for `req.getHeaders()`
+    /// The request's enabled headers in both phases, for `request.headers`
     /// after the response (when `headers` holds the response's).
     pub request_headers: Vec<(String, String)>,
     pub cookies: Vec<(String, String)>,
@@ -44,7 +50,7 @@ pub struct ScriptInput {
     pub url: String,
     /// The request's method as it goes on the wire (`GET`, `POST`, …).
     pub method: String,
-    /// The request's name, for `req.getName()`.
+    /// The request's name, for `request.name`.
     pub name: String,
     pub response: Option<ScriptResponse>,
 }
@@ -54,7 +60,7 @@ pub struct ScriptResponse {
     pub status: u16,
     pub status_text: String,
     pub body: String,
-    /// How long the response took, for `res.responseTime`.
+    /// How long the response took, for `response.response_time_ms`.
     pub response_time_ms: u64,
 }
 
@@ -65,11 +71,11 @@ pub enum Effect {
         name: String,
         value: String,
     },
-    /// `bru.deleteEnvVar`: the environment variable goes.
+    /// `delete_env`: the environment variable goes.
     DeleteEnv {
         name: String,
     },
-    /// `bru.setVar` / `deleteVar`: a runtime variable (`None` deletes).
+    /// `set_var` / `delete_var`: a runtime variable (`None` deletes).
     /// It rides the environment for `{{variable}}` resolution during the
     /// run without marking it changed, so it is not saved as an
     /// environment variable on its own.
@@ -77,7 +83,7 @@ pub enum Effect {
         name: String,
         value: Option<String>,
     },
-    /// `bru.setCollectionVar` / `deleteCollectionVar` (`None` deletes).
+    /// `set_collection_var` / `delete_collection_var` (`None` deletes).
     SetCollectionVar {
         name: String,
         value: Option<String>,
@@ -86,14 +92,14 @@ pub enum Effect {
         name: String,
         value: String,
     },
-    /// `req.deleteHeader`.
+    /// `delete_header`.
     DeleteHeader {
         name: String,
     },
     SetBody(String),
-    /// `req.setUrl`.
+    /// `set_url`.
     SetUrl(String),
-    /// `req.setMethod`, as typed; an unknown method is ignored on apply.
+    /// `set_method`, as typed; an unknown method is ignored on apply.
     SetMethod(String),
     Test {
         name: String,
@@ -102,11 +108,11 @@ pub enum Effect {
         error: Option<String>,
     },
     Log(String),
-    /// `pm.execution.setNextRequest(name)`: after this request, the
+    /// `set_next_request(name)`: after this request, the
     /// runner jumps to the named one instead of the next in line.
-    /// `None` is `setNextRequest(null)`: the iteration ends here.
+    /// `None` is `set_next_request(null)`: the iteration ends here.
     SetNextRequest(Option<String>),
-    /// `pm.execution.skipRequest()`: in a pre-request script, this
+    /// `skip_request()`: in a pre-request script, this
     /// request is not sent at all.
     SkipRequest,
 }
@@ -130,19 +136,51 @@ pub enum NextRequest {
     End,
 }
 
-/// Why a script didn't run to the end, worded for the user.
+/// Why a script didn't run to the end, worded for the user, plus the
+/// effects it had already asked for before failing. Those partial
+/// effects are applied/recorded like a successful script's (tests,
+/// logs, variables, environment), so what the script did before the
+/// error is never silently dropped.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScriptError(String);
+pub struct ScriptError {
+    message: String,
+    effects: Vec<Effect>,
+}
 
 impl ScriptError {
     pub fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
+        Self {
+            message: message.into(),
+            effects: Vec::new(),
+        }
+    }
+
+    /// An error carrying the effects collected before it happened.
+    pub fn with_effects(message: impl Into<String>, effects: Vec<Effect>) -> Self {
+        Self {
+            message: message.into(),
+            effects,
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// The partial effects from before the failure.
+    pub fn effects(&self) -> &[Effect] {
+        &self.effects
+    }
+
+    /// Split into the message and the partial effects.
+    pub fn into_parts(self) -> (String, Vec<Effect>) {
+        (self.message, self.effects)
     }
 }
 
 impl fmt::Display for ScriptError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 
@@ -213,17 +251,17 @@ pub struct ScriptsOutcome {
     pub headers: Vec<(String, String)>,
     /// The body last set, to send instead of the request's.
     pub body: Option<String>,
-    /// The URL last set by `req.setUrl`, to send to instead.
+    /// The URL last set by `set_url`, to send to instead.
     pub url: Option<String>,
-    /// The method last set by `req.setMethod`.
+    /// The method last set by `set_method`.
     pub method: Option<String>,
-    /// Headers `req.deleteHeader` removed, in order.
+    /// Headers `delete_header` removed, in order.
     pub removed_headers: Vec<String>,
     /// Collection variables set or deleted (`None`), in order, for the
     /// caller to keep: the collection itself is the caller's to save.
     pub collection_var_changes: Vec<(String, Option<String>)>,
-    /// Runtime variables set or deleted (`None`) by `bru.setVar` /
-    /// `deleteVar`, in order. They ride the environment for
+    /// Runtime variables set or deleted (`None`) by `set_var` /
+    /// `delete_var`, in order. They ride the environment for
     /// `{{variable}}` resolution during the run, but they are not
     /// environment variables: a caller persisting the environment
     /// must leave these names out (restoring
@@ -243,17 +281,18 @@ pub struct ScriptsOutcome {
     /// Whether a script changed the environment, which then needs saving.
     pub env_changed: bool,
     /// What the scripts directed the runner to do next
-    /// (`setNextRequest` / `skipRequest`); the last word wins.
+    /// (`set_next_request` / `skip_request`); the last word wins.
     pub flow: FlowDirective,
     /// `"<script> error: <why>"` for the script that failed. The scripts
-    /// after it didn't run, and its own effects were dropped.
+    /// after it didn't run; its own effects from before the error were
+    /// still applied/recorded (see [`ScriptError::effects`]).
     pub error: Option<String>,
 }
 
 impl ScriptsOutcome {
     /// Puts the runtime-touched names in `env` back to what they
     /// held before this phase, for a copy of the environment that
-    /// is about to be persisted: `bru.setVar` values are runtime
+    /// is about to be persisted: `set_var` values are runtime
     /// state, never saved environment variables. The live
     /// environment keeps them, so `{{variable}}` still resolves.
     pub fn restore_runtime_vars(&self, env: &mut AppEnvironment) {
@@ -423,7 +462,7 @@ pub fn prepare(
 }
 
 /// [`prepare`] with the variable scopes beside the environment, which the
-/// scripts read through `bru.getCollectionVar` and friends.
+/// scripts read through `get_collection_var` and friends.
 pub fn prepare_scoped(
     host: &impl ScriptHost,
     global: &str,
@@ -507,7 +546,7 @@ pub fn run_tests_scoped(
     });
     if outcome.error.is_none() && request.assertions.iter().any(|a| a.enabled) {
         // Assertions see the environment as the test scripts left it, so
-        // `bru.getEnvVar` and `{{var}}` in a value read the same pairs.
+        // `get_env` and `{{var}}` in a value read the same pairs.
         let input = sent.input(
             request,
             env.as_deref(),
@@ -546,11 +585,13 @@ fn run_scripts(
 ) -> ScriptsOutcome {
     let mut outcome = ScriptsOutcome::default();
     for &(script, source) in scripts.iter().filter(|(_, s)| !s.trim().is_empty()) {
-        let effects = match host.run(source, input(&outcome, env.as_deref())) {
-            Ok(effects) => effects,
+        // Efek parsial sebelum error tetap diterapkan/dicatat: test,
+        // log, dan set_var yang sudah terjadi tidak dibuang diam-diam.
+        let (effects, failure) = match host.run(source, input(&outcome, env.as_deref())) {
+            Ok(effects) => (effects, None),
             Err(e) => {
-                outcome.error = Some(format!("{} error: {e}", script.label()));
-                break;
+                let (message, effects) = e.into_parts();
+                (effects, Some(message))
             }
         };
         for effect in effects {
@@ -620,6 +661,10 @@ fn run_scripts(
                 Effect::SkipRequest => outcome.flow.skip = true,
             }
         }
+        if let Some(message) = failure {
+            outcome.error = Some(format!("{} error: {message}", script.label()));
+            break;
+        }
     }
     outcome
 }
@@ -674,6 +719,14 @@ pub(crate) mod tests {
             self.inputs.borrow_mut().push((source.to_owned(), input));
             if source == "fail" {
                 return Err(ScriptError::new("line 1: boom"));
+            }
+            if source == "fail-partial" {
+                let effects = self
+                    .effects
+                    .iter()
+                    .find(|(name, _)| *name == source)
+                    .map_or_else(Vec::new, |(_, effects)| effects.clone());
+                return Err(ScriptError::with_effects("line 2: boom", effects));
             }
             Ok(self
                 .effects
@@ -1141,8 +1194,52 @@ pub(crate) mod tests {
         assert!(!saved.variables.contains_key("fresh"));
     }
 
+    /// Effects asked for before a script fails stay recorded: the test
+    /// result, the log line, and the runtime variable survive the error.
+    #[test]
+    fn partial_effects_before_an_error_are_kept() {
+        let host = FakeHost {
+            effects: vec![(
+                "fail-partial",
+                vec![
+                    Effect::Test {
+                        name: "before".into(),
+                        passed: true,
+                        error: None,
+                    },
+                    Effect::Log("hello".into()),
+                    Effect::SetVar {
+                        name: "saved".into(),
+                        value: Some("7".into()),
+                    },
+                    set_env("token", "fresh"),
+                ],
+            )],
+            ..FakeHost::default()
+        };
+        let sent = request("", "fail-partial");
+        let mut environment = env();
+        let outcome = run_tests(
+            &host,
+            "",
+            &sent,
+            &HttpResponse::default(),
+            Some(&mut environment),
+        );
+        assert!(outcome.error.is_some());
+        assert_eq!(outcome.tests.len(), 1);
+        assert_eq!(outcome.tests[0].name, "before");
+        assert_eq!(outcome.logs.len(), 1);
+        assert_eq!(
+            outcome.runtime_var_changes,
+            [("saved".to_owned(), Some("7".to_owned()))]
+        );
+        assert_eq!(environment.variables["token"], "fresh");
+        assert_eq!(environment.variables["saved"], "7");
+    }
+
     /// Assertions read the environment as the test scripts left it, not an
-    /// empty one: `{{token}}` and `bru.getEnvVar` see the fresh value.
+    /// empty one: `{{token}}` and `get_env` see the fresh value.
     #[test]
     fn assertions_see_the_environment_after_the_test_script() {
         let host = FakeHost {

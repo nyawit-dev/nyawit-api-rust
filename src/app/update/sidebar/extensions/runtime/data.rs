@@ -231,10 +231,7 @@ pub(crate) fn apply_data_extensions(state: &mut AppState, prefer: Option<&str>) 
             continue;
         }
         if let Ok(pack) = nyawit_extensions::load_snippets(&dir, &id) {
-            let js_count = pack
-                .iter()
-                .filter(|s| s.language.eq_ignore_ascii_case("javascript"))
-                .count();
+            let js_count = pack.iter().filter(|s| s.is_script_snippet()).count();
             let display_name = state
                 .extension_ui
                 .installed(&id)

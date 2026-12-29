@@ -31,12 +31,12 @@ pub fn view<'a>(
     let mut parts: Vec<Element<'a, Message>> = vec![
         script_section_header(
             "Pre-request Script",
-            "JavaScript, as in Bruno · bru.getEnvVar(), req.setHeader(), await bru.sendRequest()",
+            "nyawit-engine · get_env(\"token\"), set_header(\"X-Token\", …)",
         ),
         container(pre_request).height(Length::FillPortion(1)).into(),
         script_section_header(
             "Test Script",
-            "JavaScript · test(name, () => { expect(res.status).to.equal(200); })",
+            "nyawit-engine · test(\"status 200\", response.status == 200)",
         ),
     ];
     // Snippet Dasar (when installed and enabled): one click

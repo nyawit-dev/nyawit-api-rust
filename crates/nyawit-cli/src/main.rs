@@ -125,7 +125,7 @@ impl log::Log for StderrLog {
 }
 
 /// The scripting engine, or nothing with `--no-scripts`. One engine for
-/// the whole run, so `bru.setVar` runtime variables carry between
+/// the whole run, so `set_var` runtime variables carry between
 /// requests, as Bruno's do.
 struct Scripting {
     enabled: bool,
@@ -261,7 +261,7 @@ fn select_requests<'a>(
 /// finishes, and returns how many failed. A data row's variables overlay
 /// the environment for its iteration (over `--env` and `--var`, as in
 /// Bruno) and seed the script runtime, so both `{{name}}` and
-/// `bru.getVar('name')` read them; names a later row doesn't carry are
+/// `get_var('name')` read them; names a later row doesn't carry are
 /// dropped again. Everything scripts set otherwise carries across
 /// requests and iterations, as Bruno's runtime variables do.
 #[allow(clippy::too_many_lines)]

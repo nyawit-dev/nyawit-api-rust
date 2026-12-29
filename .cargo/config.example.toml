@@ -11,7 +11,7 @@
 #    mengandung spasi (mis. "D:\My Apps Project\...") membuat build
 #    gagal di GNU toolchain.
 # 2. CC/AR menunjuk compiler MinGW (w64devkit) untuk crate yang punya
-#    kode C (ring, rquickjs).
+#    kode C (mis. ring).
 #
 # Catatan: folder w64devkit juga sudah ditambahkan ke PATH user.
 

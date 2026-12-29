@@ -644,14 +644,13 @@ fn a_bruno_workspace_folder_runs_its_collections_with_folder_env_and_dotenv() {
 }
 
 /// Two requests that read the iteration's row both ways: `{{name}}` in the
-/// URL and `bru.getVar` in the test script, plus a declarative assertion.
+/// URL and `get_var` in the test script, plus a declarative assertion.
 fn data_collection_file(dir: &TempDir) -> String {
     let (collection, _) = collection();
     let mut echo = request(&collection, "Echo", "/echo/{{name}}/{{n}}", 0);
-    echo.test_script = "test('row vars', () => { \
-        expect(bru.getVar('name')).to.be.a('string'); \
-        expect(bru.getVar('name').length).to.be.above(0); });"
-        .into();
+    echo.test_script =
+        r#"test("row vars", type_of(get_var("name")) == "string" && len(get_var("name")) > 0);"#
+            .into();
     echo.assertions = vec![Assertion {
         expression: "res.status".into(),
         operator: "eq".into(),
@@ -659,7 +658,7 @@ fn data_collection_file(dir: &TempDir) -> String {
         enabled: true,
     }];
     let mut second = request(&collection, "Second", "/second/{{name}}", 1);
-    second.test_script = "test('second ok', () => expect(res.getStatus()).to.equal(200));".into();
+    second.test_script = r#"test("second ok", response.status == 200);"#.into();
     let path = dir.path().join("data-shop.json");
     let file = ImportedCollection {
         collection,
@@ -1132,7 +1131,7 @@ fn parallel_runner_reports_in_collection_order() {
 }
 
 #[test]
-fn postman_scripts_steer_the_run_and_a_contract_checks_it() {
+fn scripts_steer_the_run_and_a_contract_checks_it() {
     let dir = TempDir::new("cli-flow-contract");
     let (base, server) = serve();
     let item = |name: &str, path: &str, event: serde_json::Value| {
@@ -1151,16 +1150,16 @@ fn postman_scripts_steer_the_run_and_a_contract_checks_it() {
             item("First", "/first", serde_json::json!([{
                 "listen": "test",
                 "script": { "exec": [
-                    "pm.test('ok', function () { pm.response.to.have.status(200); });",
-                    "pm.execution.setNextRequest('Third');"
+                    "test(\"ok\", response.status == 200);",
+                    "set_next_request(\"Third\");"
                 ] }
             }])),
             item("Second", "/second", serde_json::json!([])),
             item("Third", "/third", serde_json::json!([{
                 "listen": "prerequest",
                 "script": { "exec": [
-                    "pm.execution.skipRequest();",
-                    "pm.execution.setNextRequest(null);"
+                    "skip_request();",
+                    "set_next_request(null);"
                 ] }
             }])),
             item("Fourth", "/fourth", serde_json::json!([]))

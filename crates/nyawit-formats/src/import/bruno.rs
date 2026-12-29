@@ -1328,15 +1328,17 @@ impl YamlImporter {
         let mut var_scripts: Vec<(bool, String)> = Vec::new();
         match field(&runtime, "variables") {
             Some(Value::Array(vars)) => {
-                var_scripts.extend(vars.iter().filter_map(|var| yaml_var_script(var, None)));
+                var_scripts.extend(
+                    vars.iter()
+                        .filter_map(|var| yaml_var_script(var, None, name, &mut self.warnings)),
+                );
             }
             Some(Value::Object(phases)) => {
                 for (phase, vars) in phases {
                     if let Some(vars) = vars.as_array() {
-                        var_scripts.extend(
-                            vars.iter()
-                                .filter_map(|var| yaml_var_script(var, Some(phase))),
-                        );
+                        var_scripts.extend(vars.iter().filter_map(|var| {
+                            yaml_var_script(var, Some(phase), name, &mut self.warnings)
+                        }));
                     }
                 }
             }
@@ -1350,7 +1352,7 @@ impl YamlImporter {
                 }
                 let kind = text_of(field(action, "type"));
                 if matches!(kind.as_str(), "set-variable" | "setVariable" | "set-var") {
-                    if let Some(script) = yaml_action_script(action) {
+                    if let Some(script) = yaml_action_script(action, name, &mut self.warnings) {
                         var_scripts.push(script);
                     }
                 } else if !kind.is_empty() && !unknown.contains(&kind) {
@@ -1417,11 +1419,15 @@ fn post_phase(phase: &str) -> bool {
 
 /// The script setting one variable, as (runs after the response, code).
 fn set_var_script(name: &str, value: &str, scope: &str, phase: &str) -> (bool, String) {
+    // Generated scripts are written in the nyawit-engine language.
+    // There is no folder-variable setter in that surface (folder
+    // variables read merged into the collection scope), so a folder
+    // row lands in the collection layer, the closest persisted one;
+    // the caller warns about that widening (see `yaml_var_script`).
     let setter = match scope.to_ascii_lowercase().as_str() {
-        "environment" | "env" => "bru.setEnvVar",
-        "collection" => "bru.setCollectionVar",
-        "folder" => "bru.setFolderVar",
-        _ => "bru.setVar",
+        "environment" | "env" => "set_env",
+        "collection" | "folder" => "set_collection_var",
+        _ => "set_var",
     };
     (
         post_phase(phase),
@@ -1429,26 +1435,165 @@ fn set_var_script(name: &str, value: &str, scope: &str, phase: &str) -> (bool, S
     )
 }
 
+/// Whether `rest` is a plain member/index path (`id`, `a.b[0]`,
+/// `['x y']`), the only shape reference translation understands.
+/// Anything else (`id + 1`, `id.toString()`) is an expression, and
+/// translating its head would silently read a missing field as null.
+fn path_like(rest: &str) -> bool {
+    let mut chars = rest.chars().peekable();
+    // First segment may be a bare name (body paths) or a bracket.
+    if chars
+        .peek()
+        .is_some_and(|c| c.is_alphabetic() || *c == '_' || *c == '$')
+    {
+        while chars
+            .peek()
+            .is_some_and(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
+        {
+            chars.next();
+        }
+    }
+    loop {
+        match chars.next() {
+            None => return true,
+            Some('.') => {
+                if !chars
+                    .peek()
+                    .is_some_and(|c| c.is_alphabetic() || *c == '_' || *c == '$')
+                {
+                    return false;
+                }
+                while chars
+                    .peek()
+                    .is_some_and(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
+                {
+                    chars.next();
+                }
+            }
+            Some('[') => {
+                let mut closed = false;
+                for ch in chars.by_ref() {
+                    if ch == ']' {
+                        closed = true;
+                        break;
+                    }
+                }
+                if !closed {
+                    return false;
+                }
+            }
+            Some(_) => return false,
+        }
+    }
+}
+
 /// A runtime variable's value as a script expression: an `expression`, a
-/// `$res`/`$req` reference, or a literal.
-fn var_value_script(var: &Value) -> String {
+/// `$res`/`$req` reference, or a literal. References are translated to
+/// the nyawit-engine surface the generated script runs in:
+/// `$res.body.id` reads the JSON body, `$res.status` the status,
+/// `$res.statusText`/`$res.responseTime` map to the response map's
+/// `status_text`/`response_time_ms`, `$req.url` the request. An
+/// expression that cannot be translated is carried verbatim **with an
+/// import warning** naming it — never silently turned into a read of
+/// a missing field (null) — and the migration error at run time then
+/// tells the author to rewrite it.
+fn var_value_script(
+    var: &Value,
+    var_name: &str,
+    request_name: &str,
+    warnings: &mut Vec<String>,
+) -> String {
+    fn reference(text: &str) -> Option<String> {
+        // Bruno writes both `$res.body.id` and bare `res.body.token`.
+        let text = text.strip_prefix('$').unwrap_or(text);
+        if let Some(rest) = text.strip_prefix("res.body.") {
+            return path_like(rest).then(|| format!("json_get(response.body, {})", json!(rest)));
+        }
+        if let Some(rest) = text.strip_prefix("res.body[") {
+            let path = format!("[{rest}");
+            return path_like(&path).then(|| format!("json_get(response.body, {})", json!(path)));
+        }
+        if text == "res.body" {
+            return Some("json_parse(response.body)".to_owned());
+        }
+        // `res.`/`req.` only — never `response.`/`request.` already
+        // written in the new surface. Bruno's camelCase response
+        // fields map to the response map's snake_case names.
+        for (old, new, fields) in [
+            (
+                "res",
+                "response",
+                [
+                    ("statusText", "status_text"),
+                    ("responseTime", "response_time_ms"),
+                ],
+            ),
+            ("req", "request", [("", ""), ("", "")]),
+        ] {
+            if let Some(rest) = text.strip_prefix(old)
+                && (rest.is_empty() || rest.starts_with(['.', '[']))
+            {
+                if rest.is_empty() {
+                    return Some(new.to_owned());
+                }
+                if !path_like(rest) {
+                    return None;
+                }
+                let mut rest = rest.to_owned();
+                for (camel, snake) in fields {
+                    if !camel.is_empty()
+                        && let Some(tail) = rest.strip_prefix(&format!(".{camel}"))
+                        && (tail.is_empty() || tail.starts_with(['.', '[']))
+                    {
+                        rest = format!(".{snake}{tail}");
+                        break;
+                    }
+                }
+                return Some(format!("{new}{rest}"));
+            }
+        }
+        None
+    }
+    fn looks_like_javascript(text: &str) -> bool {
+        [
+            "bru.", "pm.", "res.", "req.", "$res", "$req", "console.", "=>", "function", "const ",
+            "var ", "JSON.", "expect(", "await ", "async ", "===", "!==",
+        ]
+        .iter()
+        .any(|marker| text.contains(marker))
+    }
+    let mut warn_untranslated = |expression: &str| {
+        warnings.push(format!(
+            "\"{}\" sets variable \"{var_name}\" from the expression `{expression}`, \
+             which Nyawit API could not translate to its script language; it was \
+             carried verbatim and must be rewritten by hand",
+            if request_name.is_empty() {
+                "a request"
+            } else {
+                request_name
+            }
+        ));
+    };
     if let Some(expression) = field(var, "expression") {
         let expression = text_of(Some(expression));
-        if let Some(rest) = expression.strip_prefix("$res") {
-            return format!("res{rest}");
+        if let Some(translated) = reference(&expression) {
+            return translated;
         }
-        if let Some(rest) = expression.strip_prefix("$req") {
-            return format!("req{rest}");
+        if looks_like_javascript(&expression) {
+            warn_untranslated(&expression);
         }
         return expression;
     }
     match field(var, "value") {
         Some(Value::String(text)) => {
-            if let Some(rest) = text.strip_prefix("$res") {
-                format!("res{rest}")
-            } else if let Some(rest) = text.strip_prefix("$req") {
-                format!("req{rest}")
+            if let Some(translated) = reference(text) {
+                translated
             } else {
+                if (text.starts_with("$res") || text.starts_with("$req"))
+                    && looks_like_javascript(text)
+                {
+                    warn_untranslated(text);
+                }
                 json!(text).to_string()
             }
         }
@@ -1457,8 +1602,15 @@ fn var_value_script(var: &Value) -> String {
     }
 }
 
-/// One `runtime.variables` row as the script that sets it.
-fn yaml_var_script(var: &Value, phase: Option<&str>) -> Option<(bool, String)> {
+/// One `runtime.variables` row as the script that sets it. A
+/// folder-scope row warns: the script surface has no folder setter,
+/// so it lands in the collection layer and applies collection-wide.
+fn yaml_var_script(
+    var: &Value,
+    phase: Option<&str>,
+    request_name: &str,
+    warnings: &mut Vec<String>,
+) -> Option<(bool, String)> {
     if var.get("disabled").and_then(Value::as_bool) == Some(true)
         || var.get("enabled").and_then(Value::as_bool) == Some(false)
     {
@@ -1478,16 +1630,33 @@ fn yaml_var_script(var: &Value, phase: Option<&str>) -> Option<(bool, String)> {
         },
         str::to_owned,
     );
+    let scope = text_of(field(var, "scope"));
+    if scope.eq_ignore_ascii_case("folder") {
+        warnings.push(format!(
+            "\"{}\" sets folder variable \"{name}\", but Nyawit API scripts have no \
+             folder-variable setter, so it is stored as a collection variable and \
+             applies to every request rather than only its folder",
+            if request_name.is_empty() {
+                "a request"
+            } else {
+                request_name
+            }
+        ));
+    }
     Some(set_var_script(
         &name,
-        &var_value_script(var),
-        &text_of(field(var, "scope")),
+        &var_value_script(var, &name, request_name, warnings),
+        &scope,
         &phase,
     ))
 }
 
 /// One `runtime.actions` set-variable action as the script that sets it.
-fn yaml_action_script(action: &Value) -> Option<(bool, String)> {
+fn yaml_action_script(
+    action: &Value,
+    request_name: &str,
+    warnings: &mut Vec<String>,
+) -> Option<(bool, String)> {
     let variable = field(action, "variable").cloned().unwrap_or(Value::Null);
     let (name, scope) = match &variable {
         Value::String(name) => (name.clone(), text_of(field(action, "scope"))),
@@ -1505,9 +1674,21 @@ fn yaml_action_script(action: &Value) -> Option<(bool, String)> {
     } else {
         action.clone()
     };
+    if scope.eq_ignore_ascii_case("folder") {
+        warnings.push(format!(
+            "\"{}\" sets folder variable \"{name}\", but Nyawit API scripts have no \
+             folder-variable setter, so it is stored as a collection variable and \
+             applies to every request rather than only its folder",
+            if request_name.is_empty() {
+                "a request"
+            } else {
+                request_name
+            }
+        ));
+    }
     Some(set_var_script(
         &name,
-        &var_value_script(&source),
+        &var_value_script(&source, &name, request_name, warnings),
         &scope,
         &text_of(field(action, "phase").or_else(|| field(action, "when"))),
     ))
@@ -3049,6 +3230,40 @@ mod tests {
     }
 
     #[test]
+    fn var_expressions_map_camel_case_fields_and_warn_when_untranslated() {
+        let mut warnings = Vec::new();
+        let value = |expression: &str, warnings: &mut Vec<String>| {
+            var_value_script(
+                &json!({"expression": expression}),
+                "saved",
+                "Login",
+                warnings,
+            )
+        };
+        assert_eq!(
+            value("$res.statusText", &mut warnings),
+            "response.status_text"
+        );
+        assert_eq!(
+            value("res.responseTime", &mut warnings),
+            "response.response_time_ms"
+        );
+        assert_eq!(
+            value("$res.body.user.id", &mut warnings),
+            "json_get(response.body, \"user.id\")"
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        // An expression that is not a plain path is warned about and
+        // carried verbatim, never silently read as a missing field.
+        let carried = value("res.body.id + 1", &mut warnings);
+        assert_eq!(carried, "res.body.id + 1");
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("could not translate"), "{warnings:?}");
+        assert!(warnings[0].contains("saved"), "{warnings:?}");
+    }
+
+    #[test]
     fn a_custom_method_and_file_body_round_trip_through_yaml() {
         let text = "\
 info:
@@ -3501,7 +3716,7 @@ http:
         assert!(
             nested
                 .pre_request_script
-                .contains("bru.setVar(\"tenant\", \"acme\");")
+                .contains("set_var(\"tenant\", \"acme\");")
         );
         assert!(nested.pre_request_script.contains("collectionPre();"));
         assert!(nested.pre_request_script.contains("folderPre();"));
@@ -3509,12 +3724,12 @@ http:
         assert!(
             nested
                 .test_script
-                .contains("bru.setVar(\"userId\", res.body.id);")
+                .contains("set_var(\"userId\", json_get(response.body, \"id\"));")
         );
         assert!(
             nested
                 .test_script
-                .contains("bru.setEnvVar(\"savedToken\", res.body.token);")
+                .contains("set_env(\"savedToken\", json_get(response.body, \"token\"));")
         );
         assert_eq!(
             nested.assertions,

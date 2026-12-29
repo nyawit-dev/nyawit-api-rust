@@ -119,7 +119,7 @@ Baselines are bound to the fonts, OS, iced version and rasterizer that produced 
 
 ### Fuzz and property tests
 
-`crates/nyawit-formats/tests/fuzz_curl.rs`, `fuzz_import.rs` and `fuzz_html.rs`, and `crates/nyawit-core/tests/fuzz_template.rs`, drive the parsers with a seeded generator, so every run is deterministic. They check three properties: no input panics (release builds abort on panic), large inputs parse in linear time, and a request exported as cURL imports back as the same request. `NYAWIT_FUZZ_CASES` scales the case counts up for long runs; the defaults keep each test under two seconds in a debug build. rustman-engine has its own fuzz tests in its repo.
+`crates/nyawit-formats/tests/fuzz_curl.rs`, `fuzz_import.rs` and `fuzz_html.rs`, and `crates/nyawit-core/tests/fuzz_template.rs`, drive the parsers with a seeded generator, so every run is deterministic. They check three properties: no input panics (release builds abort on panic), large inputs parse in linear time, and a request exported as cURL imports back as the same request. `NYAWIT_FUZZ_CASES` scales the case counts up for long runs; the defaults keep each test under two seconds in a debug build. The nyawit-engine crate carries its own limit/sandbox regression tests beside its interpreter.
 
 ### Wire tests
 
@@ -142,16 +142,26 @@ Releases are cut from master only (`release.yml` refuses a tag whose commit is n
 
 ## Decisions worth remembering
 
-### The editor library and the engine live in their own repos
+### The editor library lives in its own repo; the engine is a workspace crate
 
-Two dependencies are separate repos, used as Cargo dependencies pinned by revision/tag. Contributors clone only this repo; cargo fetches both on the first build.
+The editor library is a separate repo, used as a Cargo dependency pinned
+by version. Contributors clone only this repo; cargo fetches it on the
+first build.
 
-- **[nyawit-editor-components](https://github.com/nyawit-dev/nyawit-editor-components)** is Nyawit Dev's own editor and component library (GPL-3.0-or-later). Every editor surface — body, GraphQL, scripts, response, examples, Git diff, gRPC request JSON — runs on it through the iced adapter in `src/ui/widgets/nyawit_editor.rs`, themed from the app's tokens; the GraphQL completion menu's state is its `CompletionPopup` model and the Git Log graph is its `GitLogGraph` model. It is pinned by `rev` in `Cargo.toml`.
-- **[nyawit-engine](https://github.com/nyawit-dev/nyawit-engine)** is the scripting language: Nyawit Dev's fork of `rustman-engine` (MIT, by Animesh Chaudhri), extended with `*`/`/`/`%` operators and hash/HMAC, regex, string, JSON-path and collection helper built-ins (v0.2.0). It is a git dependency pinned to `tag = "v0.2.0"`; keep `upstream` (rust-man-org) reachable in the fork for syncs.
+- **[nyawit-editor-components](https://github.com/nyawit-dev/nyawit-editor-components)** is Nyawit Dev's own editor and component library (GPL-3.0-or-later). Every editor surface — body, GraphQL, scripts, response, examples, Git diff, gRPC request JSON — runs on it through the iced adapter in `src/ui/widgets/nyawit_editor.rs`, themed from the app's tokens; the GraphQL completion menu's state is its `CompletionPopup` model and the Git Log graph is its `GitLogGraph` model. It is pinned by version in `Cargo.toml`. Its highlight registry knows a fixed set of languages and no custom registration, so script editors use the `nyawit` syntax name mapped to the closest (JavaScript) grammar for colouring only; the language that runs is nyawit-engine.
+- **`crates/nyawit-engine`** is the scripting language: Nyawit Dev's own clean-room tree-walking interpreter (lexer, parser, stdlib, sandbox limits), a workspace crate under GPL-3.0-or-later with the full licence text in the crate. It is not JavaScript and not a fork of any engine; Bruno's `bru.*` and Postman's `pm.*` scripts are refused with a migration message. The app surface (`request`/`response`, `get_env`/`set_env`, `test`, `send_request`, ...) lives in `crates/nyawit-script`.
 
-A build only moves when a pin in `Cargo.toml` moves. To bump either: push the change to its repo, update the `rev`/`tag` here, and build once so `Cargo.lock` records the new commit.
+A build only moves when a pin in `Cargo.toml` moves. To bump the editor
+library: publish the change to its repo, update the version here, and
+build once so `Cargo.lock` records the new release.
 
-Things to watch. The editor library evolves with the app: a new component or editor behaviour is a commit there, then a `rev` bump here, and the workspace tests exercise the adapter against it. The engine evolves the same way: a new built-in is a commit there, a new tag, and a tag bump here. Keep both as plain Cargo dependencies, with no submodules and no committed sibling path deps, or clone-and-build breaks for contributors.
+Things to watch. The editor library evolves with the app: a new
+component or editor behaviour is a release there, then a version bump
+here, and the workspace tests exercise the adapter against it. Keep it a
+plain Cargo dependency, with no submodules and no committed sibling path
+deps, or clone-and-build breaks for contributors. The engine evolves in
+this repo: a new built-in is a commit here, exercised by the engine and
+script tests in the same change.
 
 ### Large files and responses
 
@@ -226,7 +236,7 @@ The order is load bearing. A template like `{{API_BACKEND}}/graphql` has no lite
 | WebSocket | works | A `ws://` or `wss://` URL switches the panel to WebSocket mode; so do the tab strip's "+" kind menu, the sidebar New menu, the command palette ("New WebSocket Request"), and the protocol entries in the URL bar's method menu (likewise for SSE and gRPC). Events stream in over a subscription per connected tab; binary frames show as size and hex; the list keeps the newest 1,000 messages. The URL comes back with the session, but the connection doesn't. |
 | Import cURL | works | Shell splitting for bash, Windows cmd and PowerShell, option grammar and flag handling in `nyawit-formats` (`curl/`). Pasted into the URL bar, or Ctrl/Cmd+I from the clipboard. Unsupported options are reported as notes. Unit and fuzz tested. |
 | Import HTTPie | works | Detected from the URL bar like cURL. |
-| Import Postman v2.0/v2.1 | works, lossy | Folders, auth including inherited auth, raw (text, XML, JSON), URL-encoded, form-data with file fields, GraphQL, and disabled rows. JavaScript pre-request and test scripts are imported, with collection and folder scripts inherited by their requests as Postman runs them, and collection variables are imported as an environment named after the collection. Descriptions and saved response examples have nowhere to go and are reported as warnings. |
+| Import Postman v2.0/v2.1 | works, lossy | Folders, auth including inherited auth, raw (text, XML, JSON), URL-encoded, form-data with file fields, GraphQL, and disabled rows. Pre-request and test scripts are imported verbatim (collection and folder scripts inherited by their requests as Postman runs them); JavaScript ones are refused at run time with a migration message, since scripts now run in the nyawit-engine language, and collection variables are imported as an environment named after the collection. Descriptions and saved response examples have nowhere to go and are reported as warnings. |
 | Import OpenAPI | works | JSON or YAML, both offered by the file picker. Security schemes map to auth (basic/bearer/apiKey/OAuth2/OpenID Connect). |
 | Open project folder | works | The import dialog and sidebar New menu open a whole project folder, detected as a Nyawit native project (`nyawit.collection.json` + `requests/*.nyawit.json` + `environments/*.yml|*.toml`) or an OpenCollection tree (`opencollection.yml`, or a `bruno.json` manifest, + nested `.yml`). Bounded walk (2,000 files, 2 MiB each, text whitelist). |
 | Export Nyawit project | works | The export dialog writes a project folder in the same layout it imports: manifest, `requests/*.nyawit.json`, the OpenCollection YAML tree, `environments/` as both `.yml` and `.toml`, and a README. Secrets follow the "Include secrets" switch. |

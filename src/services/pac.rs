@@ -6,11 +6,11 @@
 //! # Evaluation: a documented subset, not a JavaScript engine
 //!
 //! A PAC file is JavaScript (`FindProxyForURL(url, host)` plus helper
-//! functions). The app's scripting engine (`rustman-engine`, exposed as
+//! functions). The app's scripting engine (`nyawit-engine`, exposed as
 //! `nyawit_script::Engine` / `nyawit_core::script::ScriptHost`) cannot run
-//! one: it has no function definitions, no `if`/`return`, no string return
-//! channel (its effects are `set_env`/`set_header`/`set_body`/`test`/`print`),
-//! and none of the PAC helper built-ins. Rather than pretend otherwise, this
+//! one: PAC is JavaScript, and the engine deliberately refuses
+//! JavaScript surfaces instead of emulating them, and it has none of the
+//! PAC helper built-ins. Rather than pretend otherwise, this
 //! module implements a small, deterministic evaluator for the PAC patterns
 //! corporate files actually use. Anything outside the subset is an error
 //! with a clear message, and the caller falls back to sending directly.

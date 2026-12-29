@@ -586,7 +586,7 @@ fn vars_script(blocks: &[Block], block_name: &str) -> String {
             if enabled {
                 let key = serde_json::to_string(&key).unwrap_or_else(|_| "\"\"".to_owned());
                 let value = serde_json::to_string(&value).unwrap_or_else(|_| "\"\"".to_owned());
-                lines.push(format!("bru.setVar({key}, {value});"));
+                lines.push(format!("set_var({key}, {value});"));
             }
         }
     }

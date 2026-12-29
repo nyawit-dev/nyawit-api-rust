@@ -1109,8 +1109,8 @@ impl RequestTabState {
             oauth_advanced_open: false,
             oauth_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             oauth_device_prompt: None,
-            pre_request_editor: NyawitEditor::new(text.pre_request_script, "js", false),
-            test_editor: NyawitEditor::new(text.test_script, "js", false),
+            pre_request_editor: NyawitEditor::new(text.pre_request_script, "nyawit", false),
+            test_editor: NyawitEditor::new(text.test_script, "nyawit", false),
             active_request_tab: crate::message::RequestTab::Params,
             active_response_tab: crate::message::ResponseTab::Body,
             ws: WsState::default(),
@@ -1171,8 +1171,8 @@ impl RequestTabState {
         };
         self.body_editor = make_nyawit_editor(&deferred.body, &deferred.body_syntax);
         self.graphql_variables_editor = make_nyawit_editor(&deferred.graphql_variables, "json");
-        self.pre_request_editor = NyawitEditor::new(&deferred.pre_request_script, "js", false);
-        self.test_editor = NyawitEditor::new(&deferred.test_script, "js", false);
+        self.pre_request_editor = NyawitEditor::new(&deferred.pre_request_script, "nyawit", false);
+        self.test_editor = NyawitEditor::new(&deferred.test_script, "nyawit", false);
         self.docs_editor = NyawitEditor::new(&deferred.docs, "md", false);
     }
 

@@ -500,7 +500,7 @@ recorded for `example.from_last_response` before shaping.
 collection. `protocol.probe` makes one bounded WebSocket, SSE, or gRPC
 exchange (service listing, or one unary call; gRPC streaming not yet) under
 the same host rules. `request.debug_script` runs pre-request/test scripts
-without sending (`bru.sendRequest` is refused while debugging), returning
+without sending (`send_request` is refused while debugging), returning
 the masked resolved final request, console logs, variable changes, and test
 results against an optional mock response.
 

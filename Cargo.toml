@@ -31,16 +31,12 @@ nyawit-script = { path = "crates/nyawit-script" }
 nyawit-store = { path = "crates/nyawit-store" }
 nyawit-testkit = { path = "crates/nyawit-testkit" }
 nyawit-update = { path = "crates/nyawit-update" }
-# The pre-request/test scripting language: its own repo under rust-man-org.
-# Bump the tag to pick up engine changes. For local engine work, point the
-# override at a checkout instead:
-#   [patch."https://github.com/nyawit-dev/nyawit-engine"]
-#   nyawit-engine = { path = "../rust-man-org/nyawit-engine" }
-nyawit-engine = { git = "https://github.com/nyawit-dev/nyawit-engine", tag = "v0.2.0" }
-# JavaScript scripting (Bruno-compatible API): QuickJS, the engine Bruno's
-# own sandbox runs, through its Rust bindings. MIT, like QuickJS itself.
-rquickjs = "0.15"
-# The blocking HTTP client behind `bru.sendRequest` in scripts.
+# The pre-request/test scripting language: Nyawit Dev's own engine, a
+# workspace crate (GPL-3.0-or-later, like the rest of Nyawit API's own
+# code). Scripts are written in it over the standard Nyawit surface;
+# Bruno/Postman JavaScript is not run.
+nyawit-engine = { path = "crates/nyawit-engine" }
+# The blocking HTTP client behind `send_request` in scripts.
 # rustls-no-provider: provider-nya aws-lc yang sama dengan reqwest/tonic,
 # dipasang eksplisit di nyawit-script; feature "rustls" menarik ring.
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "platform-verifier", "json"] }
@@ -50,7 +46,7 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 # Environment secrets at rest (AES-256-GCM; already in the tree transitively).
 aes-gcm = "0.11"
 async-compression = { version = "0.4", features = ["tokio", "gzip", "zlib", "brotli", "zstd"] }
-base64 = "0.23" # nyawit-engine juga 0.23; reqwest/tonic masih 0.22
+base64 = "0.23" # reqwest/tonic masih 0.22
 bytes = "1"
 dirs = "7"
 flate2 = "1"

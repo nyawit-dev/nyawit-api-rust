@@ -326,10 +326,20 @@ impl Msg {
 }
 
 /// Bahasa library dari nama sintaks lama aplikasi.
+///
+/// Batas registri syntax: `nyawit-editor` 0.4.0 hanya mengenal
+/// bahasa tetap (Rust/JSON/Kotlin/TypeScript/JavaScript/Python/
+/// Markdown/YAML/TOML/teks polos) dan tidak menyediakan registrasi
+/// bahasa custom, jadi belum ada grammar khusus nyawit-engine.
+/// Sintaks `"nyawit"` untuk editor script dipetakan ke grammar
+/// JavaScript terdekat (string, komentar `//`/`/* */`, angka, dan
+/// kata kunci bersama seperti `let`/`if`/`for`/`while`/`return`
+/// ter-highlight; `fn` dan builtin nyawit tidak). Ini hanya
+/// pewarnaan: bahasa yang dijalankan tetap nyawit-engine.
 pub fn language_for(syntax: &str) -> Language {
     match syntax {
         "json" => Language::Json,
-        "js" | "javascript" => Language::JavaScript,
+        "nyawit" | "js" | "javascript" => Language::JavaScript,
         "ts" | "typescript" => Language::TypeScript,
         "yaml" | "yml" => Language::Yaml,
         "toml" => Language::Toml,
@@ -2046,6 +2056,14 @@ mod tests {
         assert!(!json.spans.is_empty());
         let js = NyawitEditor::new("const x = 1; // hi", "js", false);
         assert!(!js.spans.is_empty());
+        // Editor script memakai sintaks nyawit (highlight terdekat
+        // dari registri library; lihat language_for).
+        let nyawit = NyawitEditor::new(
+            "let x = 1; // hi\ntest(\"ok\", response.status == 200);",
+            "nyawit",
+            false,
+        );
+        assert!(!nyawit.spans.is_empty());
     }
 
     #[test]
