@@ -334,7 +334,10 @@ fn scan_folder(root: &Path) -> Result<Vec<(String, String)>> {
                 continue;
             }
             if is_dir {
-                if !SKIP_DIRS.contains(&name.as_str())
+                // `scenarios/` at the root is reserved for Nyawit API
+                // scenario files, like `environments/`: never requests.
+                if !(dir == root && name == nyawit_core::scenario::SCENARIOS_DIR)
+                    && !SKIP_DIRS.contains(&name.as_str())
                     && !name.starts_with('.')
                     && descendable(&path, root_canonical, visited)
                 {
@@ -432,7 +435,8 @@ fn managed_yaml_files(root: &Path) -> BTreeSet<String> {
                 continue;
             }
             if is_dir {
-                if !SKIP_DIRS.contains(&name.as_str())
+                if !(dir == root && name == nyawit_core::scenario::SCENARIOS_DIR)
+                    && !SKIP_DIRS.contains(&name.as_str())
                     && !name.starts_with('.')
                     && descendable(&path, root_canonical, visited)
                 {
@@ -467,6 +471,11 @@ fn managed_yaml_files(root: &Path) -> BTreeSet<String> {
 fn is_managed_file(path: &Path, relative: &str) -> bool {
     if relative == OPENCOLLECTION_YML {
         return true;
+    }
+    if relative.starts_with("scenarios/") {
+        // Scenario files are managed as scenarios, not as requests:
+        // a collection save leaves them exactly as they are.
+        return false;
     }
     let name = relative.rsplit('/').next().unwrap_or(relative);
     let Ok(text) = fs::read_to_string(path) else {
@@ -616,7 +625,8 @@ pub fn scan_collection_files(root: &Path) -> Vec<CollectionFileEntry> {
             if is_dir {
                 if !SKIP_DIRS.contains(&name.as_str())
                     && !name.starts_with('.')
-                    && !(dir == root && name == "environments")
+                    && !(dir == root
+                        && (name == "environments" || name == nyawit_core::scenario::SCENARIOS_DIR))
                     && descendable(&path, root_canonical, visited)
                 {
                     collect(&path, root, root_canonical, ignore, visited, out);
@@ -1078,6 +1088,7 @@ pub fn read(root: &Path) -> Result<ImportOutcome> {
         ((path.ends_with(".yml") || path.ends_with(".yaml")) && path != OPENCOLLECTION_YML
             || path.ends_with(".bru"))
             && !path.starts_with("environments/")
+            && !path.starts_with("scenarios/")
             && !matches!(
                 Path::new(path).file_name().and_then(|n| n.to_str()),
                 Some("folder.yml" | "folder.yaml" | "folder.bru" | "collection.bru")
@@ -2486,7 +2497,9 @@ fn scan_dir(root: &Path, chain: &[String], legacy_bru: bool, group_seqs: bool) -
             continue;
         }
         if is_dir {
-            if chain.is_empty() && name == "environments" {
+            if chain.is_empty()
+                && (name == "environments" || name == nyawit_core::scenario::SCENARIOS_DIR)
+            {
                 continue;
             }
             if !SKIP_DIRS.contains(&name.as_str()) && !name.starts_with('.') {

@@ -29,6 +29,8 @@ pub enum Message {
     ModifiersChanged(iced::keyboard::Modifiers),
     /// The collection runner dialog and its run.
     Runner(RunnerMsg),
+    /// The scenario tester dialog (Flow Simulation / Performance-Load).
+    Scenario(ScenarioMsg),
     Productivity(ProductivityMsg),
     /// The developer-tools dialog (JWT/Base64/timestamp/UUID/OpenAPI/GraphQL).
     Tools(ToolsMsg),
@@ -2528,4 +2530,48 @@ pub enum ToolsMsg {
     GqlFieldSelected(String),
     /// Insert the snippet into the active tab's query and close.
     GqlInsertSnippet,
+}
+
+// ── Scenario tester ─────────────────────────────────────────────────────
+
+/// Messages for the scenario tester dialog: the collection's scenarios,
+/// the step editor, the two run modes, live charts and reports.
+#[derive(Debug, Clone)]
+pub enum ScenarioMsg {
+    /// Open the dialog on the collection with this id.
+    Opened(String),
+    Closed,
+    Selected(String),
+    NewNameChanged(String),
+    Created,
+    RenameChanged(String),
+    Renamed,
+    Duplicated,
+    Deleted,
+    Saved,
+    ModeSelected(nyawit_core::scenario::ScenarioMode),
+    UsersChanged(String),
+    IterationsChanged(String),
+    DurationChanged(String),
+    RampChanged(String),
+    ThinkChanged(String),
+    PresetChanged(String),
+    ConfirmNonLocalToggled(bool),
+    AddRequestChanged(String),
+    StepAdded(&'static str),
+    StepRemoved(usize),
+    StepMoved(usize, bool),
+    StepNameChanged(usize, String),
+    StepWhenChanged(usize, String),
+    StepDetailChanged(usize, String),
+    StepEnabledToggled(usize, bool),
+    RunRequested,
+    StopRequested,
+    Finished {
+        generation: u64,
+        result: Result<Box<nyawit_core::scenario::ScenarioReport>, String>,
+    },
+    ExportReport(crate::state::scenario::ScenarioReportKind),
+    ReportSaved(Result<String, String>),
+    MigrateChain,
 }

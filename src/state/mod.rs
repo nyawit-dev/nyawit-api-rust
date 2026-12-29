@@ -4,6 +4,7 @@ pub mod git;
 pub mod productivity;
 pub mod response_tools;
 pub mod response_view;
+pub mod scenario;
 pub mod session;
 pub mod sidebar;
 pub mod source;

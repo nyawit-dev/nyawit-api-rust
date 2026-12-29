@@ -28,6 +28,7 @@ mod collab;
 pub(crate) mod collection;
 mod locations;
 mod runner;
+mod scenario;
 mod source;
 mod tools;
 mod workspaces;
@@ -204,6 +205,9 @@ pub(super) fn export_dialog(state: &AppState) -> Element<'_, Message> {
     // `export_dialog_collection` to its collection id so this branch is
     // reached. When it is open it wins over the export choices below,
     // which a runner dialog never sits under.
+    if state.scenario_dialog.is_some() {
+        return scenario::scenario_dialog(state);
+    }
     if state.runner_dialog.is_some() {
         return runner::runner_dialog(state);
     }

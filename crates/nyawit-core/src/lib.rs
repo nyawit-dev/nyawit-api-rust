@@ -15,6 +15,7 @@ pub mod productivity;
 pub mod response_tools;
 pub mod retry;
 pub mod run;
+pub mod scenario;
 pub mod script;
 pub mod search;
 pub mod secrets;

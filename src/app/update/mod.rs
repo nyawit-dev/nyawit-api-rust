@@ -16,6 +16,7 @@ pub(crate) mod request;
 mod response;
 pub(crate) mod runner;
 mod save_dialog;
+pub(crate) mod scenario;
 pub(crate) mod settings;
 mod sidebar;
 mod sse;
@@ -370,6 +371,7 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
             | Message::Grpc(_)
             | Message::Workspace(_)
             | Message::Runner(_)
+            | Message::Scenario(_)
             | Message::Tools(_)
             | Message::Palette(
                 crate::message::PaletteMsg::Open
@@ -463,6 +465,7 @@ fn dispatch(state: &mut AppState, message: Message) -> Task<Message> {
         Message::Git(msg) => git::handle(state, msg),
         Message::Import(msg) => import::handle(state, msg),
         Message::Runner(msg) => runner::handle(state, msg),
+        Message::Scenario(msg) => scenario::handle(state, msg),
         Message::Productivity(msg) => productivity::handle(state, msg),
         Message::Tools(msg) => tools::handle(state, msg),
         Message::App(msg) => app_msg::handle(state, msg),

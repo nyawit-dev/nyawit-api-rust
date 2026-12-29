@@ -18,6 +18,7 @@ mod gui_server;
 mod ops;
 mod protocol;
 mod registry;
+pub mod scenario_runtime;
 mod send;
 mod validate;
 

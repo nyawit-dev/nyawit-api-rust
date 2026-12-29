@@ -288,6 +288,9 @@ pub struct AppState {
     /// rendering rides `export_dialog_collection`'s modal slot, but the
     /// run state itself lives here.
     pub runner_dialog: Option<crate::services::runner::RunnerDialogState>,
+    /// The open scenario tester dialog, if any. Rides the same modal
+    /// slot as the runner dialog.
+    pub scenario_dialog: Option<crate::state::scenario::ScenarioDialogState>,
     pub save_dialog: Option<crate::state::sidebar::SaveDialog>,
     pub example_dialog: Option<crate::state::sidebar::ExampleDialog>,
     pub git_log: Vec<crate::services::vcs::CommitInfo>,

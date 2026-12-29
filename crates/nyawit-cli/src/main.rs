@@ -12,6 +12,7 @@ mod extensions;
 mod git;
 mod mcp;
 mod report;
+mod scenario;
 mod source;
 mod tools;
 
@@ -79,6 +80,14 @@ fn main() -> ExitCode {
         },
         Ok(Command::Git(options)) => match git::run(&options) {
             Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("nyawit-cli: {e}");
+                ExitCode::from(2)
+            }
+        },
+        Ok(Command::Scenario(options)) => match scenario::run(&options) {
+            Ok(0) => ExitCode::SUCCESS,
+            Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
             Err(e) => {
                 eprintln!("nyawit-cli: {e}");
                 ExitCode::from(2)

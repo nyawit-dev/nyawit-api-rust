@@ -1795,6 +1795,7 @@ pub(crate) fn load_inner(data_dir: PathBuf, full: bool) -> AppState {
         extension_ui: Default::default(),
         export_dialog_collection: None,
         runner_dialog: None,
+        scenario_dialog: None,
         save_dialog: None,
         example_dialog: None,
         git_log: Vec::new(),

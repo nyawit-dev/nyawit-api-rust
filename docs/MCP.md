@@ -357,7 +357,7 @@ kosong atau tool ditolak, lihat [bagian 8](#8-pemecahan-masalah).
 
 ## 4. Daftar tool
 
-Registry berisi **53 tool**. Tabel ini di-generate dari registry yang sama
+Registry berisi **56 tool**. Tabel ini di-generate dari registry yang sama
 yang dijalankan server (`tools_markdown()` di `crates/nyawit-commands`), jadi
 daftarnya tidak bisa basi terhadap kode; judul tool berbahasa Inggris seperti
 yang dilihat agent. Kolom **Permission** adalah kelompok izin per collection
@@ -406,6 +406,9 @@ valid dan MCP yang menyala.
 | `environment.delete` | Delete collection environment | Delete |
 | `runner.run` | Run collection | Send |
 | `runner.report` | Write runner report | Send |
+| `scenario.list` | List scenarios | Read |
+| `scenario.run` | Run scenario | Send |
+| `scenario.report` | Write scenario report | Send |
 | `git.status` | Git status (collection only) | Read |
 | `git.diff` | Git diff (collection only) | Read |
 | `example.list` | List examples | Read |

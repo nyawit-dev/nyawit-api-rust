@@ -7,6 +7,7 @@ pub mod file_store;
 pub mod legacy_workspace;
 pub mod oauth_tokens;
 pub mod panic_log;
+pub mod scenario_files;
 pub mod templates;
 
 mod data_dir;

@@ -6,7 +6,7 @@ use crate::i18n::t;
 use crate::app::AppState;
 use crate::message::{
     FolderDialogMsg, GitMsg, ImportMsg, Message, RefreshMsg, RequestMsg, ResponseMsg, RunnerMsg,
-    SidebarMsg, ToolsMsg, WorkspaceMsg,
+    ScenarioMsg, SidebarMsg, ToolsMsg, WorkspaceMsg,
 };
 use crate::state::sidebar::{DeleteTarget, NewFileKind, RenameTarget};
 use crate::ui::components::menu::{self, Entry, Item};
@@ -65,6 +65,10 @@ pub fn row_menu(
                 new_file_msg(id.clone(), true, NewFileKind::Js),
             ));
             entries.push(item("Run", Message::Runner(RunnerMsg::Opened(id.clone()))));
+            entries.push(item(
+                "Scenarios…",
+                Message::Scenario(ScenarioMsg::Opened(id.clone())),
+            ));
             entries.push(shortcut_item(
                 "Clone",
                 "tree_clone",

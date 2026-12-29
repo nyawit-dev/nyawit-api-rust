@@ -1135,6 +1135,9 @@ pub(crate) fn run(
         | "request.debug_script" => {
             return send::run(executor, allowed, tool, args);
         }
+        "scenario.list" | "scenario.run" | "scenario.report" => {
+            return send::scenario(executor, allowed, tool, args);
+        }
         "collection.search"
         | "request.codegen"
         | "collection.export"

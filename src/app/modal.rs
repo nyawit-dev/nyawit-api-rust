@@ -95,7 +95,9 @@ impl AppState {
         );
         push(
             ModalKind::ExportOrRunner,
-            self.export_dialog_collection.is_some() || self.runner_dialog.is_some(),
+            self.export_dialog_collection.is_some()
+                || self.runner_dialog.is_some()
+                || self.scenario_dialog.is_some(),
         );
         push(ModalKind::ImportClash, self.sidebar.import_clash.is_some());
         push(ModalKind::Refresh, self.refresh.is_some());

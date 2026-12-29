@@ -361,7 +361,7 @@ collection is visible. If the list is empty or tools are rejected, see
 
 ## 4. Tool list
 
-The registry contains **53 tools**. This table is generated from the same
+The registry contains **56 tools**. This table is generated from the same
 registry the server runs (`tools_markdown()` in `crates/nyawit-commands`), so
 it cannot go stale against the code. **Permission** is the per-collection
 permission group the tool needs (see [section 5](#5-per-collection-permissions)):
@@ -409,6 +409,9 @@ and MCP switched on.
 | `environment.delete` | Delete collection environment | Delete |
 | `runner.run` | Run collection | Send |
 | `runner.report` | Write runner report | Send |
+| `scenario.list` | List scenarios | Read |
+| `scenario.run` | Run scenario | Send |
+| `scenario.report` | Write scenario report | Send |
 | `git.status` | Git status (collection only) | Read |
 | `git.diff` | Git diff (collection only) | Read |
 | `example.list` | List examples | Read |

@@ -1888,3 +1888,187 @@ mod last_response_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+// ── Scenario tester over MCP ────────────────────────────────────────────
+//
+// `scenario.list` / `scenario.run` / `scenario.report`: the same
+// engine the GUI and CLI run, bounded tighter — only a checked
+// collection, the send permission, the allowed-host guard on every
+// request (scripts included), GET-only honoured, and at most
+// `MCP_MAX_USERS` virtual users. Load mode is allowed inside those
+// bounds; nothing here can widen them.
+
+#[allow(clippy::too_many_lines)] // list/run/report share the guards
+pub(crate) fn scenario(
+    executor: &Executor,
+    allowed: &AllowedCollection,
+    tool: &str,
+    args: &Value,
+) -> Result<Value, String> {
+    use nyawit_core::scenario::{
+        LoadPreset, MCP_MAX_USERS, RunControl, RunOverrides, ScenarioMode, ThinkTime,
+        parse_duration, report_html, report_json, report_junit,
+    };
+
+    let loaded = load(allowed)?;
+    if tool == "scenario.list" {
+        let scenarios = nyawit_store::scenario_files::list_scenarios(&loaded.root);
+        return Ok(json!({
+            "scenarios": scenarios.iter().map(|file| json!({
+                "stem": file.stem,
+                "name": file.name,
+                "path": file.relative,
+                "error": file.error,
+            })).collect::<Vec<_>>(),
+        }));
+    }
+    let reference = args
+        .get("scenario")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing required argument 'scenario'".to_owned())?;
+    let (stem, scenario) = nyawit_store::scenario_files::read_scenario(&loaded.root, reference)?;
+    // GET-only is judged on the saved methods the scenario references.
+    if allowed.permissions.send_get_only {
+        let paths =
+            crate::scenario_runtime::collection_scenario_paths(&loaded.root, &loaded.imported);
+        let aliases = nyawit_store::scenario_files::request_file_aliases(&loaded.root);
+        for wanted in scenario.request_references() {
+            if let Some(resolved) = nyawit_core::scenario::resolve_reference(&wanted, &paths)
+                && let path = aliases
+                    .iter()
+                    .find(|(alias, _)| alias == resolved)
+                    .map_or(resolved, |(_, display)| display)
+                && let Ok(saved) = crate::ops::find_request(&loaded.imported, path)
+                && !matches!(saved.method.as_str(), "GET" | "HEAD")
+            {
+                return Err(format!(
+                    "this collection is GET-only for AI sends; scenario step '{wanted}' is {} — ask the user to lift GET-only in the MCP menu",
+                    saved.method.as_str()
+                ));
+            }
+        }
+    }
+    let mode = match args.get("mode").and_then(Value::as_str) {
+        Some(text) => Some(
+            ScenarioMode::parse(text)
+                .ok_or_else(|| format!("mode '{text}' is not flow or load"))?,
+        ),
+        None => None,
+    };
+    let preset = match args.get("preset").and_then(Value::as_str) {
+        Some(text) => Some(
+            LoadPreset::parse(text)
+                .ok_or_else(|| format!("preset '{text}' is not fixed, ramp-up, spike or peak"))?,
+        ),
+        None => None,
+    };
+    let duration = |key: &str| -> Result<Option<std::time::Duration>, String> {
+        match args.get(key) {
+            Some(Value::String(text)) => parse_duration(text).map(Some),
+            Some(Value::Number(number)) => {
+                Ok(number.as_u64().map(std::time::Duration::from_millis))
+            }
+            _ => Ok(None),
+        }
+    };
+    let overrides = RunOverrides {
+        mode,
+        executor: None,
+        users: args
+            .get("users")
+            .and_then(Value::as_u64)
+            .map(|users| u32::try_from(users).unwrap_or(u32::MAX)),
+        iterations_per_user: args
+            .get("iterations")
+            .and_then(Value::as_u64)
+            .map(|iterations| u32::try_from(iterations).unwrap_or(u32::MAX)),
+        total_iterations: None,
+        duration: duration("duration")?,
+        ramp_up: duration("ramp_up")?,
+        preset,
+        think_time: duration("think_time")?.map(ThinkTime::fixed),
+        max_users_cap: Some(MCP_MAX_USERS),
+    };
+    let env = resolve_env(&loaded, args, executor.state_dir())?;
+    let session = session_settings(executor.state_dir(), &loaded.root);
+    let config = crate::scenario_runtime::ScenarioRuntimeConfig {
+        env,
+        global: session.global,
+        timeout: session.timeout_ms.map_or(
+            std::time::Duration::from_secs(30),
+            std::time::Duration::from_millis,
+        ),
+        insecure: session.tls.accept_invalid_certs,
+        host_guard: Some(host_guard(allowed)),
+        scripts_enabled: true,
+        contract: None,
+    };
+    let report = crate::scenario_runtime::run_collection_scenario(
+        &loaded.root,
+        &loaded.imported,
+        &stem,
+        &overrides,
+        config,
+        &RunControl::new(),
+        None,
+        true,
+    )
+    .map_err(|errors| errors.join("; "))?;
+    let mut result = json!({
+        "scenario": report.scenario,
+        "mode": report.mode.as_str(),
+        "passed": report.passed,
+        "users": report.users,
+        "total_requests": report.total_requests,
+        "errors": report.errors,
+        "error_rate": report.error_rate,
+        "throughput_rps": report.throughput_rps,
+        "p95_ms": report.latency.p95_ms,
+        "p99_ms": report.latency.p99_ms,
+        "duration_ms": report.duration_ms,
+        "steps": report.steps.iter().map(|step| json!({
+            "step": step.step,
+            "kind": step.kind,
+            "passed": step.passed,
+            "failed": step.failed,
+            "skipped": step.skipped,
+            "p95_ms": step.latency.p95_ms,
+        })).collect::<Vec<_>>(),
+        "thresholds": report.thresholds.iter().map(|threshold| json!({
+            "name": threshold.name,
+            "limit": threshold.limit,
+            "actual": threshold.actual,
+            "passed": threshold.passed,
+        })).collect::<Vec<_>>(),
+        "notes": report.notes,
+    });
+    if tool == "scenario.report" {
+        let format = args
+            .get("format")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "missing required argument 'format'".to_owned())?;
+        let content = match format {
+            "json" => report_json(&report),
+            "html" => report_html(&report),
+            "junit" => report_junit(&report),
+            other => return Err(format!("format '{other}' is not json, html or junit")),
+        };
+        let output = args.get("output").and_then(Value::as_str);
+        let return_content = args
+            .get("return_content")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if output.is_none() && !return_content {
+            return Err("scenario.report needs output and/or return_content".to_owned());
+        }
+        if let Some(output) = output {
+            write_confined(&loaded.root, output, &content)?;
+            result["output"] = json!(output);
+        }
+        if return_content {
+            let cap = fe::max_bytes(args);
+            result["content"] = json!(content.chars().take(cap).collect::<String>());
+        }
+    }
+    Ok(result)
+}

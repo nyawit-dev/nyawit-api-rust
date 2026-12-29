@@ -163,6 +163,7 @@ pub fn import_project(files: &[(String, String)]) -> Result<ImportOutcome, Strin
     } else if files.iter().any(|(path, _)| {
         path.ends_with(".bru")
             && !path.starts_with("environments/")
+            && !path.starts_with("scenarios/")
             && !matches!(basename(path), "collection.bru" | "folder.bru")
     }) && !files.iter().any(|(path, _)| path == "opencollection.yml")
     {
@@ -1248,6 +1249,7 @@ fn import_opencollection_project(files: &[(String, String)]) -> Result<ImportOut
             (path.ends_with(".yml") || path.ends_with(".yaml"))
                 && path != "opencollection.yml"
                 && !path.starts_with("environments/")
+            && !path.starts_with("scenarios/")
                 && !matches!(basename(path), "folder.yml" | "folder.yaml")
                 // A Bruno app file (`info.type: app`) is a standalone
                 // HTML/JS page in the tree, not a request.
@@ -1422,6 +1424,7 @@ fn import_bru_project(files: &[(String, String)]) -> Result<ImportOutcome, Strin
         .filter(|(path, _)| {
             path.ends_with(".bru")
                 && !path.starts_with("environments/")
+                && !path.starts_with("scenarios/")
                 && !matches!(basename(path), "collection.bru" | "folder.bru")
         })
         .collect();

@@ -10,6 +10,8 @@ Usage: nyawit-cli run <SOURCE> [OPTIONS]
        nyawit-cli codegen <SOURCE> --lang <LANG> [--request <NAME>]
        nyawit-cli validate <SOURCE> [--json] [--strict]
        nyawit-cli docs generate [SOURCE] [OPTIONS]
+       nyawit-cli scenario run <COLLECTION> <SCENARIO> [OPTIONS]
+       nyawit-cli scenario list|validate|history <COLLECTION> [SCENARIO]
        nyawit-cli git <ACTION> [PATH] [OPTIONS]
        nyawit-cli mcp [--headless] [--when-closed launch|headless|error] [--bridge 127.0.0.1:PORT]
 
@@ -94,6 +96,23 @@ The docs page is one standalone HTML file: no CDN, no scripts to load,
 credential values masked. SOURCE defaults to the current folder, as in
 Bruno. Environments ride along only when asked for, as in Bruno.
 
+Scenario tester (Nyawit API only, not Bruno): a scenario is a YAML file
+under scenarios/ in a collection, bound to that collection's requests.
+The same scenario runs in two modes: --mode flow (Flow Simulation: few
+users, prove register -> login -> booking -> checkout end to end) and
+--mode load (Performance/Load: many isolated virtual users, ramp-up or
+--preset fixed|ramp-up|spike|peak, thresholds decide pass/fail).
+Options: --env <NAME>, --var K=V, --users N, --iterations N,
+--duration 60s, --ramp-up 30s, --think-time 500ms, --executor
+per-vu-iterations|constant-vus|ramping-vus|shared-iterations,
+--timeout MS, --insecure, --no-scripts, --json, --reporter-json/
+--reporter-html/--reporter-junit <PATH>, --yes (confirm a load run
+against a non-local target). Exit 0 passed, 1 failed or a threshold
+broke, 2 the scenario is invalid. scenario list/validate/history read
+the collection's scenarios and local run history; scenario
+migrate-chain <COLLECTION> --chain <FILE.json> --name <NAME> turns an
+exported local request chain into a scenario file.
+
 MCP server, for AI agents: `nyawit-cli mcp` serves the collections
 the user checked in the app's MCP menu over stdio (Model Context
 Protocol). Like PhotoCraft, it reads agent-connection.json before
@@ -151,6 +170,7 @@ pub(crate) enum Command {
     Request(Box<AdHocOptions>),
     Transfer(Box<TransferOptions>),
     Docs(Box<DocsOptions>),
+    Scenario(Box<ScenarioOptions>),
     Git(Box<GitOptions>),
     Mcp(McpOptions),
     /// Help for one subcommand, or the whole usage for `None`.
@@ -168,6 +188,44 @@ pub(crate) struct DocsOptions {
     pub(crate) all_envs: bool,
     pub(crate) tags: Vec<String>,
     pub(crate) exclude_tags: Vec<String>,
+    pub(crate) data_dir: Option<PathBuf>,
+}
+
+/// One `scenario` action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScenarioAction {
+    Run,
+    List,
+    Validate,
+    History,
+    MigrateChain,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ScenarioOptions {
+    pub(crate) action: ScenarioAction,
+    pub(crate) collection: String,
+    pub(crate) scenario: Option<String>,
+    pub(crate) mode: Option<String>,
+    pub(crate) env: Option<String>,
+    pub(crate) vars: Vec<(String, String)>,
+    pub(crate) users: Option<u32>,
+    pub(crate) iterations: Option<u32>,
+    pub(crate) duration: Option<String>,
+    pub(crate) ramp_up: Option<String>,
+    pub(crate) preset: Option<String>,
+    pub(crate) think_time: Option<String>,
+    pub(crate) executor: Option<String>,
+    pub(crate) timeout: Duration,
+    pub(crate) insecure: bool,
+    pub(crate) scripts: bool,
+    pub(crate) json: bool,
+    pub(crate) reporter_json: Option<PathBuf>,
+    pub(crate) html: Option<PathBuf>,
+    pub(crate) junit: Option<PathBuf>,
+    pub(crate) yes: bool,
+    pub(crate) chain_file: Option<PathBuf>,
+    pub(crate) name: Option<String>,
     pub(crate) data_dir: Option<PathBuf>,
 }
 
@@ -392,8 +450,8 @@ pub(crate) fn utf8(args: impl IntoIterator<Item = OsString>) -> Result<Vec<Strin
 }
 
 /// The subcommands that carry their own help text.
-const TOPICS: [&str; 9] = [
-    "run", "request", "import", "export", "codegen", "validate", "docs", "git", "mcp",
+const TOPICS: [&str; 10] = [
+    "run", "request", "import", "export", "codegen", "validate", "docs", "git", "mcp", "scenario",
 ];
 
 /// Help for one subcommand (`None` is the whole usage). Every topic
@@ -424,6 +482,9 @@ pub(crate) fn help_for(topic: Option<&str>) -> &'static str {
         }
         Some("git") => {
             "Usage: nyawit-cli git <ACTION> [PATH] [OPTIONS]\n\nGit actions on a workspace or collection folder that is a git\nrepository; PATH defaults to the current folder.\n\nActions:\n  git status [PATH] [--json]     Branch, ahead/behind, changed files\n  git diff [PATH] [-- <file>]    Uncommitted changes, or one file's\n  git stage [PATH] <file...>     Stage files (unstage/discard likewise;\n                                 discard also needs --yes)\n  git commit [PATH] -m <MSG> [--all]  Commit staged, or everything\n  git log [PATH] [-n N] [--json] Recent commits [default: 20]\n  git branch [PATH] [<name>]     List branches, or create <name>\n  git switch [PATH] <name>       Switch branch; refuses while dirty\n  git fetch|pull|push [PATH]     Talk to the origin remote\n  git init [PATH]                Make the folder a git repository\n  --path <PATH>                  The folder, said outright\n  -h, --help                     Print this help"
+        }
+        Some("scenario") => {
+            "Usage: nyawit-cli scenario run <COLLECTION> <SCENARIO> [OPTIONS]\n       nyawit-cli scenario list|validate|history <COLLECTION> [SCENARIO]\n       nyawit-cli scenario migrate-chain <COLLECTION> --chain <FILE> --name <NAME>\n\nA scenario is scenarios/<name>.yml inside a collection, bound to that\ncollection's requests (Nyawit API only). Two modes: --mode flow (Flow\nSimulation, prove the flow) and --mode load (Performance/Load, many\nisolated virtual users, thresholds decide).\n\nOptions:\n  --mode flow|load   Which question the run answers\n  --env <NAME>       Environment for {{variables}}\n  --var <K=V>        Set a variable; repeatable\n  --users <N>        Virtual users\n  --iterations <N>   Iterations per user\n  --duration <60s>   Load duration\n  --ramp-up <30s>    Users join over this long\n  --preset <NAME>    fixed, ramp-up, spike or peak (load)\n  --think-time <500ms>  Pause between steps\n  --executor <NAME>  per-vu-iterations, constant-vus, ramping-vus,\n                     shared-iterations\n  --timeout <MS>     Timeout per request\n  --insecure         Accept invalid TLS certificates\n  --no-scripts       Don't run scripts\n  --json             Print the report as JSON\n  --reporter-json/--reporter-html/--reporter-junit <PATH>\n  --yes              Confirm a load run at a non-local target\n  -h, --help         Print this help\n\nExit: 0 passed, 1 failed/threshold broke, 2 scenario invalid."
         }
         Some("mcp") => {
             "Usage: nyawit-cli mcp [--headless] [--when-closed launch|headless|error]\n                      [--bridge 127.0.0.1:PORT]\n\nServes the collections checked in the app's MCP menu to AI agents\nover stdio (Model Context Protocol). While the Nyawit API window is\nopen and agents are allowed, tools work in that window and changes\nappear live; otherwise it serves headless.\n\nOptions:\n  --headless         Always serve without a window\n  --when-closed <MODE>  launch, headless or error while the app is\n                     closed, overriding the menu's choice\n  --bridge <127.0.0.1:PORT>  A running app's server, said outright\n  -h, --help         Print this help"
@@ -472,6 +533,9 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
         Some("docs") => parse_docs(args).map(|options| Command::Docs(Box::new(options))),
         Some("git") => parse_git(args).map(|options| Command::Git(Box::new(options))),
         Some("mcp") => parse_mcp(args).map(Command::Mcp),
+        Some("scenario") => {
+            parse_scenario(args).map(|options| Command::Scenario(Box::new(options)))
+        }
         Some("-h" | "--help" | "help") => Ok(Command::Help(None)),
         Some("-V" | "--version") => Ok(Command::Version),
         Some(other) => Err(format!("unknown command '{other}'")),
@@ -1632,6 +1696,129 @@ fn parse_mcp(args: impl IntoIterator<Item = String>) -> Result<McpOptions, Strin
             }
             other => return Err(format!("unknown mcp option '{other}'")),
         }
+    }
+    Ok(options)
+}
+
+#[allow(clippy::too_many_lines)] // one flag table
+fn parse_scenario(mut args: impl Iterator<Item = String>) -> Result<ScenarioOptions, String> {
+    let action = match args.next().as_deref() {
+        Some("run") => ScenarioAction::Run,
+        Some("list") => ScenarioAction::List,
+        Some("validate") => ScenarioAction::Validate,
+        Some("history") => ScenarioAction::History,
+        Some("migrate-chain") => ScenarioAction::MigrateChain,
+        Some(other) => {
+            return Err(format!(
+                "unknown scenario action '{other}' (run, list, validate, history, migrate-chain)"
+            ));
+        }
+        None => return Err("scenario needs an action: run, list, validate, history".to_owned()),
+    };
+    let mut options = ScenarioOptions {
+        action,
+        collection: String::new(),
+        scenario: None,
+        mode: None,
+        env: None,
+        vars: Vec::new(),
+        users: None,
+        iterations: None,
+        duration: None,
+        ramp_up: None,
+        preset: None,
+        think_time: None,
+        executor: None,
+        timeout: Duration::from_secs(30),
+        insecure: false,
+        scripts: true,
+        json: false,
+        reporter_json: None,
+        html: None,
+        junit: None,
+        yes: false,
+        chain_file: None,
+        name: None,
+        data_dir: None,
+    };
+    let mut positionals: Vec<String> = Vec::new();
+    while let Some(arg) = args.next() {
+        let mut value = |flag: &str| args.next().ok_or_else(|| format!("{flag} needs a value"));
+        match arg.as_str() {
+            "--mode" => options.mode = Some(value("--mode")?),
+            "--env" => options.env = Some(value("--env")?),
+            "--var" | "--env-var" => {
+                let pair = value("--var")?;
+                let (key, val) = pair
+                    .split_once('=')
+                    .ok_or_else(|| format!("--var takes KEY=VALUE, not '{pair}'"))?;
+                options.vars.push((key.to_owned(), val.to_owned()));
+            }
+            "--users" => {
+                let text = value("--users")?;
+                options.users = Some(
+                    text.parse()
+                        .map_err(|_| format!("--users takes a number, not '{text}'"))?,
+                );
+            }
+            "--iterations" | "--iteration-count" => {
+                let text = value("--iterations")?;
+                options.iterations = Some(
+                    text.parse()
+                        .map_err(|_| format!("--iterations takes a number, not '{text}'"))?,
+                );
+            }
+            "--duration" => options.duration = Some(value("--duration")?),
+            "--ramp-up" => options.ramp_up = Some(value("--ramp-up")?),
+            "--preset" => options.preset = Some(value("--preset")?),
+            "--think-time" => options.think_time = Some(value("--think-time")?),
+            "--executor" => options.executor = Some(value("--executor")?),
+            "--timeout" => options.timeout = millis("--timeout", &value("--timeout")?)?,
+            "--insecure" => options.insecure = true,
+            "--no-scripts" => options.scripts = false,
+            "--json" => options.json = true,
+            "--reporter-json" => {
+                options.reporter_json = Some(PathBuf::from(value("--reporter-json")?));
+            }
+            "--reporter-html" | "--html" => {
+                options.html = Some(PathBuf::from(value("--reporter-html")?));
+            }
+            "--reporter-junit" | "--junit" => {
+                options.junit = Some(PathBuf::from(value("--reporter-junit")?));
+            }
+            "--yes" => options.yes = true,
+            "--chain" => options.chain_file = Some(PathBuf::from(value("--chain")?)),
+            "--name" => options.name = Some(value("--name")?),
+            "--data-dir" => options.data_dir = Some(PathBuf::from(value("--data-dir")?)),
+            other if other.starts_with("--mode=") => {
+                options.mode = Some(other.trim_start_matches("--mode=").to_owned());
+            }
+            other if other.starts_with("--users=") => {
+                let text = other.trim_start_matches("--users=");
+                options.users = Some(
+                    text.parse()
+                        .map_err(|_| format!("--users takes a number, not '{text}'"))?,
+                );
+            }
+            other if other.starts_with('-') => {
+                return Err(format!("unknown scenario option '{other}'"));
+            }
+            _ => positionals.push(arg),
+        }
+    }
+    let mut positionals = positionals.into_iter();
+    options.collection = positionals
+        .next()
+        .ok_or("scenario needs a collection folder")?;
+    options.scenario = positionals.next();
+    if let Some(extra) = positionals.next() {
+        return Err(format!("unexpected argument '{extra}'"));
+    }
+    if action == ScenarioAction::Run && options.scenario.is_none() {
+        return Err("scenario run needs a scenario: scenarios/<name>.yml".to_owned());
+    }
+    if action == ScenarioAction::MigrateChain && options.chain_file.is_none() {
+        return Err("scenario migrate-chain needs --chain <FILE.json>".to_owned());
     }
     Ok(options)
 }
