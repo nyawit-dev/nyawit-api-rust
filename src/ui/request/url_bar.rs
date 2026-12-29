@@ -116,7 +116,7 @@ pub fn view<'a>(
         outer = outer.push(container(under).padding(Padding {
             top: 0.0,
             right: SPACE_LG,
-            bottom: SPACE_MD,
+            bottom: SPACE_XS,
             left: SPACE_LG,
         }));
     }
@@ -310,7 +310,7 @@ fn custom_method_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'
             .on_input(|v: String| Message::Request(RequestMsg::CustomMethodChanged(v)))
             .font(MONO)
             .size(TEXT_SM)
-            .padding([SPACE_XS + 1.0, SPACE_MD])
+            .padding([SPACE_XS - 1.0, SPACE_MD])
             .width(Length::Fixed(160.0))
             .style(move |_, s| field::field_on(t, s, Surface::Canvas)),
         hint,
@@ -442,7 +442,7 @@ fn timeout_field<'a>(tab: &'a RequestTabState, t: &'a Tokens) -> Element<'a, Mes
     )
     .on_input(|v: String| Message::Request(RequestMsg::TimeoutEdited(v)))
     .size(TEXT_SM)
-    .padding([SPACE_XS + 1.0, SPACE_MD])
+    .padding([SPACE_XS - 1.0, SPACE_MD])
     .width(TIMEOUT_WIDTH)
     .style(move |_, s| field::field_on(t, s, Surface::Canvas));
     tooltip(t, field, t!("request.timeout_tip").to_string(), None)

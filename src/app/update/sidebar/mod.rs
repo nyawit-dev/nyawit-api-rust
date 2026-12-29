@@ -28,6 +28,15 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> Task<Message> {
     match msg {
         SidebarMsg::ToggleCollapsed => state.sidebar.collapsed = !state.sidebar.collapsed,
         SidebarMsg::TreeScrolled(y) => state.sidebar.tree_scroll = y,
+        SidebarMsg::HistoryScrolled(y) => state.sidebar.history_scroll = y,
+        SidebarMsg::GitScrolled(y) => state.sidebar.git_scroll = y,
+        SidebarMsg::ExtListScrolled { marketplace, y } => {
+            if marketplace {
+                state.sidebar.ext_marketplace_scroll = y;
+            } else {
+                state.sidebar.ext_installed_scroll = y;
+            }
+        }
         SidebarMsg::EnvScrolled(y) => state.sidebar.env_scroll = y,
         SidebarMsg::EnvEditorScrolled(y) => state.sidebar.env_editor_scroll = y,
         SidebarMsg::EnvCompareScrolled(y) => state.sidebar.env_compare_scroll = y,
@@ -215,30 +224,92 @@ fn select_panel(state: &mut AppState, panel: SidebarPanel) -> Task<Message> {
         state.sidebar.collapsed = true;
         return Task::none();
     }
-    let refresh_git = panel == SidebarPanel::Git;
+    let refresh_git = panel == SidebarPanel::Git
+        && !state
+            .git
+            .last_refresh
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(15));
     let environments = panel == SidebarPanel::Environments;
     let extensions_panel = panel == SidebarPanel::Extensions;
     state.sidebar.panel = panel;
     state.sidebar.collapsed = false;
+    let restore_scroll: Task<Message> = match &state.sidebar.panel {
+        SidebarPanel::Collections if state.sidebar.tree_scroll > 0.0 => {
+            iced::widget::operation::scroll_to(
+                crate::ui::sidebar::collections::COLLECTIONS_TREE_ID,
+                iced::widget::operation::AbsoluteOffset {
+                    x: Some(0.0),
+                    y: Some(state.sidebar.tree_scroll),
+                },
+            )
+        }
+        SidebarPanel::History if state.sidebar.history_scroll > 0.0 => {
+            iced::widget::operation::scroll_to(
+                crate::ui::sidebar::history::HISTORY_LIST_ID,
+                iced::widget::operation::AbsoluteOffset {
+                    x: Some(0.0),
+                    y: Some(state.sidebar.history_scroll),
+                },
+            )
+        }
+        SidebarPanel::Environments if state.sidebar.env_scroll > 0.0 => {
+            iced::widget::operation::scroll_to(
+                crate::ui::sidebar::environments::ENV_LIST_ID,
+                iced::widget::operation::AbsoluteOffset {
+                    x: Some(0.0),
+                    y: Some(state.sidebar.env_scroll),
+                },
+            )
+        }
+        SidebarPanel::Git if state.sidebar.git_scroll > 0.0 => iced::widget::operation::scroll_to(
+            crate::ui::sidebar::git::GIT_LIST_ID,
+            iced::widget::operation::AbsoluteOffset {
+                x: Some(0.0),
+                y: Some(state.sidebar.git_scroll),
+            },
+        ),
+        SidebarPanel::Extensions => match state.sidebar.extension_tab {
+            crate::ui::sidebar::extensions::ExtTab::Installed
+                if state.sidebar.ext_installed_scroll > 0.0 =>
+            {
+                iced::widget::operation::scroll_to(
+                    crate::ui::sidebar::extensions::EXT_INSTALLED_ID,
+                    iced::widget::operation::AbsoluteOffset {
+                        x: Some(0.0),
+                        y: Some(state.sidebar.ext_installed_scroll),
+                    },
+                )
+            }
+            crate::ui::sidebar::extensions::ExtTab::Marketplace
+                if state.sidebar.ext_marketplace_scroll > 0.0 =>
+            {
+                iced::widget::operation::scroll_to(
+                    crate::ui::sidebar::extensions::EXT_MARKETPLACE_ID,
+                    iced::widget::operation::AbsoluteOffset {
+                        x: Some(0.0),
+                        y: Some(state.sidebar.ext_marketplace_scroll),
+                    },
+                )
+            }
+            _ => Task::none(),
+        },
+        _ => Task::none(),
+    };
     if environments {
         // The list alone is half the Bruno split: entering the panel
         // opens an environment's variables in the main area at once.
         environments::ensure_editor_open(state);
     }
-    if refresh_git {
+    let refresh_task = if refresh_git {
         Task::done(Message::Git(GitMsg::Refresh))
     } else if extensions_panel {
-        // Opening the Extensions panel refreshes the store catalogs
-        // whatever tab it lands on: gating this on the Marketplace /
-        // Stores tab meant opening on Installed and only later
-        // looking at the Marketplace could still show the restored
-        // offline cache as if it were current, and update badges on
-        // Installed were computed from that same stale cache. The
-        // cached entries stay on screen while it reloads.
+        // Opening the Extensions panel refreshes stale/cached catalogs
+        // while keeping already-Loaded catalogs instant within 5 minutes.
         extensions::fetch_catalog_task(state)
     } else {
         Task::none()
-    }
+    };
+    Task::batch([restore_scroll, refresh_task])
 }
 
 #[cfg(test)]

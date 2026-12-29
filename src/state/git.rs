@@ -70,6 +70,9 @@ pub struct GitPanel {
     /// The window asked to close while jobs ran; it closes once they are
     /// done and their results are applied.
     pub close_when_idle: Option<iced::window::Id>,
+    /// When the active repository was last refreshed, so switching away
+    /// from Git and right back stays instant instead of re-reading disk.
+    pub last_refresh: Option<std::time::Instant>,
 }
 
 /// The bottom Git tool window's height before it is ever dragged.

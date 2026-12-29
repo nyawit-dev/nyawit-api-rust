@@ -17,7 +17,7 @@ use crate::ui::theme::{
 };
 
 /// Percent of the width up to the value column's hairline.
-const KEY_PORTION: u16 = 35;
+const KEY_PORTION: u16 = 42;
 /// Side of the checkbox and delete cells.
 const EDGE_CELL: f32 = CONTROL_LG;
 const CHECKBOX: f32 = 14.0;

@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
+use aes_gcm::aead::{Aead, Generate, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -44,7 +44,7 @@ fn parse_key(text: &str) -> Option<Key<Aes256Gcm>> {
         .decode(text.trim())
         .ok()?;
     let bytes: [u8; 32] = bytes.try_into().ok()?;
-    Some(*Key::<Aes256Gcm>::from_slice(&bytes))
+    Some(bytes.into())
 }
 
 fn load_key(state_root: &Path) -> Result<Key<Aes256Gcm>, String> {
@@ -69,7 +69,7 @@ fn load_or_create_key(state_root: &Path) -> Result<Key<Aes256Gcm>, String> {
     if key_path(state_root).exists() {
         return load_key(state_root);
     }
-    let key = Aes256Gcm::generate_key(OsRng);
+    let key = Key::<Aes256Gcm>::generate();
     let text = base64::engine::general_purpose::STANDARD.encode(key.as_slice());
     let path = key_path(state_root);
     let mut options = std::fs::OpenOptions::new();
@@ -142,7 +142,7 @@ pub fn load(state_root: &Path) -> Result<Vec<CollectionSecret>, String> {
             let ciphertext = decode("ciphertext", &envelope.ciphertext)?;
             let plaintext = Aes256Gcm::new(&key)
                 .decrypt(
-                    Nonce::from_slice(&nonce),
+                    &nonce.into(),
                     Payload {
                         msg: &ciphertext,
                         aad: AAD,
@@ -183,7 +183,7 @@ fn save(state_root: &Path, secrets: &[CollectionSecret]) -> Result<(), String> {
     };
     let plaintext = serde_json::to_vec(&file).map_err(|e| e.to_string())?;
     let key = load_or_create_key(state_root)?;
-    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+    let nonce = Nonce::generate();
     let ciphertext = Aes256Gcm::new(&key)
         .encrypt(
             &nonce,

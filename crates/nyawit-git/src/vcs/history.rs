@@ -409,8 +409,7 @@ fn ref_labels(repo: &Repository) -> HashMap<git2::Oid, Vec<RefLabel>> {
             if branch.get().symbolic_target().is_ok_and(|t| t.is_some()) {
                 continue;
             }
-            let (Ok(Some(name)), Ok(commit)) = (branch.name(), branch.get().peel_to_commit())
-            else {
+            let (Ok(name), Ok(commit)) = (branch.name(), branch.get().peel_to_commit()) else {
                 continue;
             };
             add(
@@ -428,7 +427,7 @@ fn ref_labels(repo: &Repository) -> HashMap<git2::Oid, Vec<RefLabel>> {
         }
     }
     if let Ok(tags) = repo.tag_names(None) {
-        for name in tags.iter().filter_map(|name| name.ok().flatten()) {
+        for name in tags.iter().filter_map(Result::ok) {
             let Ok(object) = repo.revparse_single(&format!("refs/tags/{name}")) else {
                 continue;
             };
@@ -481,7 +480,8 @@ pub fn file_diff(data_dir: &Path, path: &str) -> Result<String, GitError> {
     let repo = open(data_dir)?;
     let head_tree = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
     let mut opts = DiffOptions::new();
-    opts.include_untracked(true)
+    let _ = opts
+        .include_untracked(true)
         .recurse_untracked_dirs(true)
         .show_untracked_content(true)
         // The path is a file name, not a pattern: a `[` in it matches
@@ -573,7 +573,7 @@ pub fn branches(data_dir: &Path) -> Result<Vec<BranchInfo>, GitError> {
         if branch.get().symbolic_target().is_ok_and(|t| t.is_some()) {
             continue;
         }
-        if let Ok(Some(name)) = branch.name() {
+        if let Ok(name) = branch.name() {
             out.push(BranchInfo {
                 name: name.to_owned(),
                 is_head: branch.is_head(),

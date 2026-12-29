@@ -830,6 +830,14 @@ pub struct SidebarState {
     /// How far the collections tree is scrolled; it builds only the rows
     /// near there.
     pub tree_scroll: f32,
+    /// How far the history sidebar list is scrolled.
+    pub history_scroll: f32,
+    /// How far the Git sidebar panel is scrolled.
+    pub git_scroll: f32,
+    /// How far the Extensions Installed list is scrolled.
+    pub ext_installed_scroll: f32,
+    /// How far the Extensions Marketplace list is scrolled.
+    pub ext_marketplace_scroll: f32,
     /// How far the environments sidebar list is scrolled (for virtualization).
     pub env_scroll: f32,
     /// Scroll offset of the main-area environment variable table.
@@ -1053,6 +1061,10 @@ impl Default for SidebarState {
             git_removed_names: HashMap::new(),
             tree_cache: RefCell::default(),
             tree_scroll: 0.0,
+            history_scroll: 0.0,
+            git_scroll: 0.0,
+            ext_installed_scroll: 0.0,
+            ext_marketplace_scroll: 0.0,
             env_scroll: 0.0,
             env_editor_scroll: 0.0,
             env_compare_scroll: 0.0,

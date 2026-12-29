@@ -1,6 +1,6 @@
 [package]
 name = "nyawit"
-version = "0.12.1"
+version = "0.12.2"
 edition = "2024"
 description = "Nyawit API — pure-Rust native API testing tool built with iced (fork of Rustman by Animesh Chaudhri)"
 authors = ["Nyawit Dev"]
@@ -14,7 +14,7 @@ path = "src/main.rs"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.12.1"
+version = "0.12.2"
 edition = "2024"
 authors = ["Nyawit Dev"]
 license = "GPL-3.0-or-later AND MIT"
@@ -48,30 +48,29 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 # nyawit-http decodes response bodies itself, so the wire headers and size
 # survive and the size cap applies to the decoded body.
 # Environment secrets at rest (AES-256-GCM; already in the tree transitively).
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 async-compression = { version = "0.4", features = ["tokio", "gzip", "zlib", "brotli", "zstd"] }
 base64 = "0.23" # nyawit-engine juga 0.23; reqwest/tonic masih 0.22
 bytes = "1"
-dirs = "6"
+dirs = "7"
 flate2 = "1"
 futures-util = "0.3"
 # Remote Git lewat CLI git (clone/fetch/push), libgit2 hanya operasi lokal:
 # tanpa https/ssh/vendored-openssl, stack OpenSSL tidak ikut ter-build.
-git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
-hmac = "0.12" # keluarga digest 0.10, sama dengan nyawit-engine
-md-5 = "0.10"
-sha1 = "0.10" # sama dengan tungstenite
+git2 = { version = "0.22", default-features = false, features = ["vendored-libgit2"] }
+hmac = "0.13"
+md-5 = "0.11"
+sha1 = "0.11"
 log = "0.4"
 # Global allocator for both binaries (see src/main.rs): measured faster
 # than the system allocator on the app's allocation-heavy work and
 # supported on every release platform, unlike jemalloc (no Windows).
-mimalloc = { version = "0.1", default-features = false }
+mimalloc = { version = "3", default-features = false }
 # gRPC client (reflection + dynamic unary calls; see nyawit-http::grpc).
-# The 0.13 line keeps the prost codec inside tonic itself; 0.14 splits it
-# into a separate tonic-prost crate.
-prost = "0.13"
-prost-reflect = { version = "0.15", features = ["serde"] }
-prost-types = "0.13"
+# tonic 0.14 splits the prost codec into tonic-prost.
+prost = "0.14"
+prost-reflect = { version = "0.16", features = ["serde"] }
+prost-types = "0.14"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = [
     "json",
@@ -85,37 +84,38 @@ reqwest = { version = "0.13", default-features = false, features = [
     "socks",
 ] }
 # aws-lc is the one crypto provider linked in; reqwest and tungstenite share it.
-rustls = { version = "0.23.43", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs"] }
 self-replace = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml = "0.9"
 serde_yaml_bw = "2"
-sha2 = "0.10" # sama dengan nyawit-engine
+sha2 = "0.11"
 tar = "0.4"
 thiserror = "2"
 # Members pick the runtime features they use.
 tokio = { version = "1", default-features = false }
 tokio-stream = { version = "0.1", features = ["sync"] }
-tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 tokio-util = "0.7"
-tonic = { version = "0.13", default-features = false, features = [
+tonic = { version = "0.14", default-features = false, features = [
     "channel",
     "codegen",
-    "prost",
     "gzip",
     "tls-aws-lc",
     "tls-native-roots",
 ] }
-tonic-reflection = { version = "0.13", default-features = false }
+tonic-prost = "0.14"
+tonic-reflection = { version = "0.14", default-features = false }
 uuid = { version = "1", features = ["v4"] }
-zip = { version = "8", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny" # deny (not forbid): one scoped allow for env set_var at process start in main.rs
 unreachable_pub = "warn"
 
 [workspace.lints.clippy]
+missing_const_for_thread_local = "allow" # false positive in clippy 1.100 on `const { ... }` blocks
 assigning_clones = "warn"
 cast_lossless = "warn"
 cast_possible_truncation = "warn"
@@ -169,10 +169,10 @@ iced_core = "0.14"
 ttf-parser = "0.25"
 # Editor buatan Nyawit Dev sendiri (library komponen + highlight registry +
 # tema Hutan), dipakai adapter iced untuk script dan response viewer.
-nyawit-editor = { git = "https://github.com/nyawit-dev/nyawit-editor-components", rev = "0be426f", features = ["tree-sitter-all"] }
+nyawit-editor = { git = "https://github.com/nyawit-dev/nyawit-editor-components", rev = "b9c01cd", features = ["tree-sitter-all"] }
 # Komponen katalog Nyawit Dev (model framework-agnostic); grafik lane
 # Log Git digambar adapter iced dari model GitLogGraph di sini.
-nyawit-components = { git = "https://github.com/nyawit-dev/nyawit-editor-components", rev = "0be426f" }
+nyawit-components = { git = "https://github.com/nyawit-dev/nyawit-editor-components", rev = "b9c01cd" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 # HTTP client
@@ -214,13 +214,13 @@ chrono = { version = "0.4", features = ["serde"] }
 log.workspace = true
 dirs.workspace = true
 open = "5"
-rfd = "0.17"
+rfd = "0.18"
 # Bruno Share ▸ Export ZIP.
 zip.workspace = true
 
 # Response preview: spreadsheet (pure Rust). HTML responses are converted to
 # readable text instead of embedding a native web engine.
-calamine = "0.36"
+calamine = "0.41"
 
 # Pre-request and test scripts, through nyawit-engine.
 nyawit-script.workspace = true
@@ -244,7 +244,7 @@ codegen-units = 1
 panic = "abort"
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

@@ -33,7 +33,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
+use aes_gcm::aead::{Aead, Generate, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use base64::Engine as _;
 use nyawit_core::domain::environment::AppEnvironment;
@@ -212,7 +212,7 @@ fn decrypt(state_root: &Path, envelope: &SecretsEnvelope) -> Result<Vec<EnvSecre
     let cipher = Aes256Gcm::new(&key);
     let plaintext = cipher
         .decrypt(
-            Nonce::from_slice(&nonce),
+            &nonce.into(),
             Payload {
                 msg: &ciphertext,
                 aad: AAD,
@@ -256,7 +256,7 @@ fn parse_key(text: &str) -> Option<Key<Aes256Gcm>> {
         .decode(text.trim())
         .ok()?;
     let bytes: [u8; 32] = bytes.try_into().ok()?;
-    Some(*Key::<Aes256Gcm>::from_slice(&bytes))
+    Some(bytes.into())
 }
 
 /// The local key, created on first save. Creation is
@@ -266,7 +266,7 @@ fn load_or_create_key(state_root: &Path) -> Result<Key<Aes256Gcm>, String> {
     if key_path(state_root).exists() {
         return load_key(state_root);
     }
-    let key = Aes256Gcm::generate_key(OsRng);
+    let key = Key::<Aes256Gcm>::generate();
     let text = base64::engine::general_purpose::STANDARD.encode(key.as_slice());
     match write_private_new(&key_path(state_root), &format!("{text}\n")) {
         Ok(()) => Ok(key),
@@ -318,7 +318,7 @@ fn save(state_root: &Path, secrets: &[EnvSecret]) -> Result<(), String> {
     let cipher = Aes256Gcm::new(&key);
     // A fresh nonce per save: nonce reuse under one key would
     // break GCM, so it is never derived from the content.
-    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+    let nonce = Nonce::generate();
     let ciphertext = cipher
         .encrypt(
             &nonce,

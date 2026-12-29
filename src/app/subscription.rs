@@ -1029,6 +1029,16 @@ fn global_keys(event: Event, status: event::Status, window_id: window::Id) -> Op
         Some(Message::Request(RequestMsg::ImportFromClipboard))
     } else if bound("find_in_response") {
         Some(Message::Response(ResponseMsg::SearchOpen))
+    } else if bound("send_request") {
+        Some(Message::Request(RequestMsg::Send))
+    } else if bound("save_request") {
+        Some(Message::Request(RequestMsg::SaveRequest))
+    } else if bound("focus_url") {
+        Some(Message::App(AppMsg::FocusUrlBar))
+    } else if bound("next_tab") {
+        Some(Message::App(AppMsg::CycleTab(1)))
+    } else if bound("previous_tab") {
+        Some(Message::App(AppMsg::CycleTab(-1)))
     } else if bound("zoom_in") {
         Some(Message::Layout(crate::message::LayoutMsg::ZoomIn))
     } else if bound("zoom_out") {

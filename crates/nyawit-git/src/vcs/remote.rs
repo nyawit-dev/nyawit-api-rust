@@ -58,7 +58,7 @@ pub fn clone_repo(url: &str, dest: &Path) -> Result<(), GitError> {
 fn validate_stored_remotes(data_dir: &Path) -> Result<(), GitError> {
     let repo = open(data_dir)?;
     if let Ok(names) = repo.remotes() {
-        for name in names.iter().filter_map(|name| name.ok().flatten()) {
+        for name in names.iter().filter_map(Result::ok) {
             if let Ok(remote) = repo.find_remote(name) {
                 if let Ok(url) = remote.url() {
                     super::guard::validate_remote_url(url)?;
@@ -184,7 +184,7 @@ fn upstream_of(repo: &Repository) -> Option<Upstream> {
     let branch_name = head.shorthand().ok()?;
     let branch = repo.find_branch(branch_name, BranchType::Local).ok()?;
     if let Ok(tracking) = branch.upstream()
-        && let Ok(Some(name)) = tracking.name()
+        && let Ok(name) = tracking.name()
         && let Ok(commit) = tracking.get().peel_to_commit()
     {
         let remote = repo

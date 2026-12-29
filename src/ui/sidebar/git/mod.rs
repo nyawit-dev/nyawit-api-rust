@@ -40,6 +40,9 @@ use crate::ui::theme::{
 /// The commit message box, focused when a switch prompt sends the user to
 /// commit first.
 pub const COMMIT_INPUT_ID: &str = "git-commit-message";
+/// Widget id of the Git sidebar scrollable, so scroll position is restored
+/// when switching back from another panel.
+pub const GIT_LIST_ID: &str = "sidebar-git-list";
 
 pub fn view(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
@@ -60,7 +63,14 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
     column![
         header(state, t),
         hairline(t),
-        scroll::hidden(t, sections).height(Length::Fill),
+        scroll::vertical(t, sections)
+            .id(GIT_LIST_ID)
+            .on_scroll(|v| {
+                Message::Sidebar(crate::message::SidebarMsg::GitScrolled(
+                    v.absolute_offset().y,
+                ))
+            })
+            .height(Length::Fill),
     ]
     .height(Length::Fill)
     .into()

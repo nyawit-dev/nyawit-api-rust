@@ -13,6 +13,14 @@ pub(crate) fn fetch_catalog_task(state: &mut AppState) -> iced::Task<Message> {
     if matches!(state.extension_ui.catalog_status, CatalogStatus::Loading) {
         return iced::Task::none();
     }
+    if state.extension_ui.catalog_status == CatalogStatus::Loaded
+        && state
+            .extension_ui
+            .catalog_fetched_at
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(5 * 60))
+    {
+        return iced::Task::none();
+    }
     fetch_store_catalogs_task(state)
 }
 
@@ -87,6 +95,7 @@ pub(super) fn store_catalogs_ready(
     let _ = refresh_health(state);
     if failures.is_empty() {
         state.extension_ui.catalog_status = CatalogStatus::Loaded;
+        state.extension_ui.catalog_fetched_at = Some(std::time::Instant::now());
     } else {
         let cached = !state.extension_ui.offered_catalogs().is_empty();
         state.extension_ui.catalog_status = CatalogStatus::Failed(failures.join("; "));

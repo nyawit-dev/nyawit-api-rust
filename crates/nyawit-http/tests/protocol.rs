@@ -564,7 +564,7 @@ where
     fn call(&mut self, req: http::Request<B>) -> Self::Future {
         let echo = self.echo.clone();
         Box::pin(async move {
-            let codec = tonic::codec::ProstCodec::<Ping, Ping>::default();
+            let codec = tonic_prost::ProstCodec::<Ping, Ping>::default();
             let mut grpc = tonic::server::Grpc::new(codec);
             let response = match req.uri().path() {
                 "/demo.v1.Echo/Say" => grpc.unary(SaySvc(echo), req).await,

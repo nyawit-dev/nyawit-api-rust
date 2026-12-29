@@ -196,7 +196,13 @@ fn extract_binary(archive: &[u8], out: &Path) -> Result<(), UpdateError> {
     }
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(archive_error)?;
-        if entry.name().rsplit(['/', '\\']).next() == Some(BIN_NAME) {
+        if entry
+            .name()
+            .map_err(archive_error)?
+            .rsplit(['/', '\\'])
+            .next()
+            == Some(BIN_NAME)
+        {
             if entry.size() > MAX_EXTRACTED_BYTES {
                 return Err(UpdateError::ExtractedTooLarge(MAX_EXTRACTED_BYTES));
             }

@@ -205,6 +205,10 @@ pub fn main_view(state: &AppState) -> Element<'_, Message> {
     editor::view(state)
 }
 
+/// Widget id of the environments list scrollable, so scroll position is
+/// restored when switching back from another sidebar panel.
+pub const ENV_LIST_ID: &str = "sidebar-environments-list";
+
 pub fn view(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     let list: Element<'_, Message> = if state.environments.is_empty() {
@@ -267,6 +271,7 @@ fn env_blocks<'a>(state: &'a AppState, t: &'static Tokens, viewport: f32) -> Ele
             }
         });
     scroll::vertical(t, column(built).padding([SPACE_XS, 0.0]))
+        .id(ENV_LIST_ID)
         .on_scroll(|v| Message::Sidebar(SidebarMsg::EnvScrolled(v.absolute_offset().y)))
         .height(Length::Fill)
         .into()

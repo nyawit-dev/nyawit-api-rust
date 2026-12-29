@@ -34,7 +34,10 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
             let handled = handle(state, *msg);
             Task::batch([handled, jobs::finished(state)])
         }
-        GitMsg::Refresh => jobs::enqueue(state, GitJob::Refresh),
+        GitMsg::Refresh => {
+            state.git.last_refresh = Some(std::time::Instant::now());
+            jobs::enqueue(state, GitJob::Refresh)
+        }
         GitMsg::Loaded(view) => loaded(state, *view),
         GitMsg::DefaultIdentityLoaded(identity) => {
             state.git.default_identity = identity;
@@ -47,6 +50,7 @@ pub(super) fn handle(state: &mut AppState, msg: GitMsg) -> Task<Message> {
             Task::none()
         }
         GitMsg::SelectRepo(id) => {
+            state.git.last_refresh = None;
             // Switching repositories closes the diff; unsaved edits in
             // it are the user's to save or throw away first.
             if id != state.git_active_repo

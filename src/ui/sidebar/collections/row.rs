@@ -30,7 +30,7 @@ const DISCLOSURE: f32 = ICON_LG;
 /// One level of nesting: children start under their parent's name.
 const INDENT: f32 = DISCLOSURE + SPACE_XS;
 /// Room kept free at the right for the "…" button.
-const ACTIONS: f32 = CONTROL_SM + SPACE_MD;
+const ACTIONS: f32 = CONTROL_SM + SPACE_XS;
 
 /// Width of the method column: the widest method label plus a gap, on the
 /// spacing grid, so "OPTIONS" never touches the name after it.

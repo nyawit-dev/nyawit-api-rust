@@ -60,9 +60,10 @@ pub fn cell(t: &Tokens, _status: Status) -> Style {
 }
 
 pub fn selection(t: &Tokens) -> Color {
-    Color {
-        a: 0.28,
-        ..t.accent
+    if t.dark {
+        Color::from_rgba8(0x2d, 0x61, 0x91, 0.72)
+    } else {
+        Color::from_rgba8(0x9f, 0xc8, 0xf8, 0.65)
     }
 }
 

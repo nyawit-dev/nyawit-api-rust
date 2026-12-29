@@ -122,7 +122,7 @@ pub fn discard_paths(dir: &Path, paths: &[String]) -> Result<(), GitError> {
         let mut opts = CheckoutBuilder::new();
         opts.force().disable_pathspec_match(true);
         for relative in &restore {
-            opts.path(relative);
+            let _ = opts.path(relative);
         }
         repo.checkout_index(Some(&mut index), Some(&mut opts))?;
     }

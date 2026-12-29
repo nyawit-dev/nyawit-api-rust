@@ -46,7 +46,7 @@ pub fn view<'a>(tab: &'a RequestTabState, t: &'a Tokens, max_height: f32) -> Ele
             border: Border::default(),
             placeholder: Palette::text_subtle(),
             value: Palette::text(),
-            selection: Palette::accent_soft(),
+            selection: crate::ui::components::field::selection(Palette::tokens()),
         })
         .highlight_with::<Tags>(t.text_subtle, |dim, _theme| Format {
             color: Some(*dim),

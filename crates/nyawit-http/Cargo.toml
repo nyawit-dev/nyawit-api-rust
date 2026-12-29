@@ -28,14 +28,15 @@ sha2.workspace = true
 thiserror.workspace = true
 tokio-stream.workspace = true
 tonic.workspace = true
+tonic-prost.workspace = true
 tonic-reflection.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "net", "rt", "sync", "time"] }
 tokio-tungstenite.workspace = true
 tokio-util = { workspace = true, features = ["io"] }
-protox = "0.7"
+protox = "0.10"
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 http = "1"
@@ -43,8 +44,8 @@ reqwest.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }
-tonic = { version = "0.13", features = ["server", "transport", "tls-aws-lc"] }
-tonic-reflection = { version = "0.13", features = ["server"] }
+tonic = { version = "0.14", features = ["server", "transport", "tls-aws-lc"] }
+tonic-reflection = { version = "0.14", features = ["server"] }
 prost.workspace = true
 prost-types.workspace = true
 futures-util.workspace = true

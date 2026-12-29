@@ -211,6 +211,9 @@ fn affects_tree(message: &Message) -> bool {
                     | crate::message::SidebarMsg::ItemDragHover { .. }
                     | crate::message::SidebarMsg::ItemDragLeave(_)
                     | crate::message::SidebarMsg::TreeScrolled(_)
+                    | crate::message::SidebarMsg::HistoryScrolled(_)
+                    | crate::message::SidebarMsg::GitScrolled(_)
+                    | crate::message::SidebarMsg::ExtListScrolled { .. }
                     // Switching the sidebar panel (or the Extensions
                     // tab/query) does not change tree rows; the
                     // follow-up work it schedules (Git refresh,
@@ -342,6 +345,9 @@ pub(crate) fn marks_session_dirty(message: &Message) -> bool {
                     | crate::message::SidebarMsg::ContextMenuOpened(_)
                     | crate::message::SidebarMsg::ContextMenuClosed
                     | crate::message::SidebarMsg::TreeScrolled(_)
+                    | crate::message::SidebarMsg::HistoryScrolled(_)
+                    | crate::message::SidebarMsg::GitScrolled(_)
+                    | crate::message::SidebarMsg::ExtListScrolled { .. }
             )
             | Message::Request(
                 crate::message::RequestMsg::FormValueExpandToggled(_)

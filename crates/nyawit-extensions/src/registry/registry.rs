@@ -590,8 +590,7 @@ pub fn download_and_install_with_trust(
         {
             Ok(cached)
                 if {
-                    use sha2::{Digest, Sha256};
-                    let actual = format!("{:x}", Sha256::digest(&cached));
+                    let actual = sha256_hex(&cached);
                     crate::store::verify_checksum(&plan.id, &plan.checksum_sha256, &actual).is_ok()
                 } =>
             {
@@ -1093,7 +1092,7 @@ fn install_package_bytes_inner(
             "package larger than {MAX_PACKAGE_BYTES} bytes"
         )));
     }
-    let actual = format!("{:x}", Sha256::digest(bytes));
+    let actual = sha256_hex(bytes);
     crate::store::verify_checksum(&expected.id, expected_sha256, &actual)?;
     std::fs::create_dir_all(extensions_dir)
         .map_err(|e| ExtensionError::InvalidCatalog(e.to_string()))?;
@@ -1111,6 +1110,16 @@ fn install_package_bytes_inner(
         let _ = remove_path_all(&staging);
     }
     result
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut out, b| {
+            use std::fmt::Write as _;
+            let _ = write!(out, "{b:02x}");
+            out
+        })
 }
 
 fn stage_package(
@@ -1748,7 +1757,7 @@ mod tests {
     }
 
     fn sha(bytes: &[u8]) -> String {
-        format!("{:x}", Sha256::digest(bytes))
+        sha256_hex(bytes)
     }
 
     fn temp_ext_dir(label: &str) -> std::path::PathBuf {

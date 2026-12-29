@@ -94,7 +94,7 @@ fn signature(identity: &GitIdentity) -> Result<Signature<'static>, GitError> {
 pub fn list_remotes(path: &Path) -> Result<Vec<RemoteInfo>, GitError> {
     let repo = open(path)?;
     let mut out = Vec::new();
-    for name in repo.remotes()?.iter().filter_map(|n| n.ok().flatten()) {
+    for name in repo.remotes()?.iter().filter_map(Result::ok) {
         let remote = repo.find_remote(name)?;
         out.push(RemoteInfo {
             name: name.to_owned(),
@@ -187,11 +187,7 @@ pub fn push_remote(path: &Path, name: &str) -> Result<String, GitError> {
 pub fn list_tags(path: &Path) -> Result<Vec<TagInfo>, GitError> {
     let repo = open(path)?;
     let mut out = Vec::new();
-    for name in repo
-        .tag_names(None)?
-        .iter()
-        .filter_map(|n| n.ok().flatten())
-    {
+    for name in repo.tag_names(None)?.iter().filter_map(Result::ok) {
         let Ok(object) = repo.revparse_single(&format!("refs/tags/{name}")) else {
             continue;
         };

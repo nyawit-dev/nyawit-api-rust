@@ -2,7 +2,7 @@
 //! and UUIDs. Pure functions; the dialog that shows them lives in the app.
 
 use base64::{Engine as _, engine::general_purpose};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Sha256, Sha384, Sha512};
 
 // ── JWT ───────────────────────────────────────────────────────────────────────

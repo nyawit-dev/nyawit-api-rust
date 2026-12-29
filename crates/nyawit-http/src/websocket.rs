@@ -717,7 +717,12 @@ fn tls_config(network: &WsNetworkOptions) -> Result<std::sync::Arc<rustls::Clien
                 .map_err(|err| format!("extra CA certificate: {err}"))?;
         }
     }
-    let builder = rustls::ClientConfig::builder().with_root_certificates(roots);
+    let builder = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|err| format!("TLS protocol versions: {err}"))?
+    .with_root_certificates(roots);
     let config = match (&network.client_cert_pem, &network.client_key_pem) {
         (Some(cert_pem), Some(key_pem)) => {
             let certs = pem_certificates(cert_pem);

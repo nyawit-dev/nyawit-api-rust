@@ -25,6 +25,10 @@ use crate::ui::theme::{
 pub use model::matches_query;
 pub use model::{HistoryCache, split_url};
 
+/// Widget id of the history list scrollable, so scroll position is
+/// restored when switching back from another sidebar panel.
+pub const HISTORY_LIST_ID: &str = "sidebar-history-list";
+
 pub fn view(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     if state.history.is_empty() && state.sidebar.history_query.is_empty() {
@@ -133,6 +137,8 @@ fn list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message> {
         model::Line::Entry(entry) => entry_row(t, entry),
     });
     scroll::vertical(t, column(rows).padding([SPACE_XS, 0.0]))
+        .id(HISTORY_LIST_ID)
+        .on_scroll(|v| Message::Sidebar(SidebarMsg::HistoryScrolled(v.absolute_offset().y)))
         .height(Length::Fill)
         .into()
 }

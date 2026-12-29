@@ -370,7 +370,7 @@ fn package_dir(dir: &Path, out_path: &Path) -> Result<(String, usize), String> {
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     std::io::Write::write_all(&mut encoder, &tar_bytes).map_err(|e| format!("gzip: {e}"))?;
     let archive = encoder.finish().map_err(|e| format!("gzip finish: {e}"))?;
-    let sha = format!("{:x}", Sha256::digest(&archive));
+    let sha = sha256_hex(&archive);
     let size = archive.len();
     std::fs::write(out_path, &archive).map_err(|e| format!("write {}: {e}", out_path.display()))?;
     Ok((sha, size))
@@ -417,10 +417,20 @@ fn append_dir_recursive(
     Ok(())
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut out, b| {
+            use std::fmt::Write as _;
+            let _ = write!(out, "{b:02x}");
+            out
+        })
+}
+
 fn inspect_archive(archive_path: &Path) -> Result<(Manifest, String, usize), String> {
     let bytes =
         std::fs::read(archive_path).map_err(|e| format!("read {}: {e}", archive_path.display()))?;
-    let sha = format!("{:x}", Sha256::digest(&bytes));
+    let sha = sha256_hex(&bytes);
     let manifest_bytes = {
         let decoder = flate2::read::GzDecoder::new(bytes.as_slice());
         let mut archive = tar::Archive::new(decoder);

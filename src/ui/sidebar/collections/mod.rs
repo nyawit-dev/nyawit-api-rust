@@ -33,6 +33,10 @@ use crate::ui::theme::{
 
 use row::{Context, Drag};
 
+/// Widget id of the collections tree scrollable, so scroll position is
+/// restored when switching back from another sidebar panel.
+pub const COLLECTIONS_TREE_ID: &str = "sidebar-collections-tree";
+
 pub fn view(state: &AppState) -> Element<'_, Message> {
     let t = state.tokens();
     let body: Element<'_, Message> = if state.collections.is_empty() {
@@ -158,6 +162,7 @@ fn blocks<'a>(state: &'a AppState, t: &'static Tokens, viewport: f32) -> Element
             }
         });
     scroll::vertical(t, column(built).padding([SPACE_XS, 0.0]))
+        .id(COLLECTIONS_TREE_ID)
         .on_scroll(|v| Message::Sidebar(SidebarMsg::TreeScrolled(v.absolute_offset().y)))
         .height(Length::Fill)
         .into()

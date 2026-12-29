@@ -337,6 +337,15 @@ pub enum SidebarMsg {
     CloseCollectionLocation,
     /// The collections tree scrolled to this vertical offset.
     TreeScrolled(f32),
+    /// The history list scrolled to this vertical offset.
+    HistoryScrolled(f32),
+    /// The Git sidebar list scrolled to this vertical offset.
+    GitScrolled(f32),
+    /// An Extensions sidebar list scrolled to this vertical offset.
+    ExtListScrolled {
+        marketplace: bool,
+        y: f32,
+    },
     EnvScrolled(f32),
     EnvEditorScrolled(f32),
     EnvCompareScrolled(f32),

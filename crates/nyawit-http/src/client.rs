@@ -134,7 +134,7 @@ fn jar_key_path(path: &Path) -> PathBuf {
 fn jar_key(path: &Path, create: bool) -> Option<aes_gcm::Key<aes_gcm::Aes256Gcm>> {
     use std::io::Write as _;
 
-    use aes_gcm::aead::{KeyInit, OsRng};
+    use aes_gcm::aead::Generate;
     use base64::Engine as _;
     let key_path = jar_key_path(path);
     if let Ok(text) = std::fs::read_to_string(&key_path) {
@@ -142,7 +142,7 @@ fn jar_key(path: &Path, create: bool) -> Option<aes_gcm::Key<aes_gcm::Aes256Gcm>
             .decode(text.trim())
             .ok()?;
         let bytes: [u8; 32] = bytes.try_into().ok()?;
-        return Some(*aes_gcm::Key::<aes_gcm::Aes256Gcm>::from_slice(&bytes));
+        return Some(bytes.into());
     }
     if !create {
         return None;
@@ -150,7 +150,7 @@ fn jar_key(path: &Path, create: bool) -> Option<aes_gcm::Key<aes_gcm::Aes256Gcm>
     if let Some(parent) = key_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let key = aes_gcm::Aes256Gcm::generate_key(OsRng);
+    let key = aes_gcm::Key::<aes_gcm::Aes256Gcm>::generate();
     let text = base64::engine::general_purpose::STANDARD.encode(key.as_slice());
     let mut options = std::fs::OpenOptions::new();
     options.create_new(true).write(true);
@@ -170,11 +170,11 @@ fn jar_key(path: &Path, create: bool) -> Option<aes_gcm::Key<aes_gcm::Aes256Gcm>
 /// `None` when it cannot be encrypted — the caller then keeps the
 /// previous file rather than writing session cookies in cleartext.
 fn encode_jar(path: &Path, jar: &CookieJar) -> Option<String> {
-    use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
+    use aes_gcm::aead::{Aead, Generate, KeyInit, Payload};
     use base64::Engine as _;
     let plaintext = serde_json::to_vec(jar).ok()?;
     let key = jar_key(path, true)?;
-    let nonce = aes_gcm::Aes256Gcm::generate_nonce(&mut OsRng);
+    let nonce = aes_gcm::Nonce::generate();
     let ciphertext = aes_gcm::Aes256Gcm::new(&key)
         .encrypt(
             &nonce,
@@ -216,7 +216,7 @@ fn decode_jar(path: &Path, text: &str) -> Option<CookieJar> {
     let ciphertext = decode("ciphertext")?;
     let plaintext = aes_gcm::Aes256Gcm::new(&key)
         .decrypt(
-            aes_gcm::Nonce::from_slice(&nonce),
+            &nonce.into(),
             Payload {
                 msg: &ciphertext,
                 aad: JAR_AAD,

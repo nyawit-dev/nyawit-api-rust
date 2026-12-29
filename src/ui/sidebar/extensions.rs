@@ -515,6 +515,11 @@ pub(crate) fn permission_diff(
 // `enabled` flag (defaults start enabled), and consumers — the
 // example-auth signer, the snippet insert row — read that flag.
 
+/// Widget id of the Installed extensions list scrollable.
+pub const EXT_INSTALLED_ID: &str = "sidebar-ext-installed";
+/// Widget id of the Marketplace extensions list scrollable.
+pub const EXT_MARKETPLACE_ID: &str = "sidebar-ext-marketplace";
+
 /// The panel's persisted state: the core registries, verbatim.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ExtUiState {
@@ -523,6 +528,8 @@ pub(crate) struct ExtUiState {
     pub installed: InstalledRegistry,
     /// Registry catalog fetch state (never persisted).
     pub catalog_status: CatalogStatus,
+    /// When the store catalogs were last fetched cleanly (never persisted).
+    pub catalog_fetched_at: Option<std::time::Instant>,
     /// Corrupt payloads by extension id, reason fit to show.
     /// Recomputed from disk (boot, panel open, after downloads);
     /// never persisted — the disk is the truth, not the session.
@@ -650,6 +657,7 @@ impl Default for ExtUiState {
             catalogs: CatalogCache::new(),
             installed: InstalledRegistry::new(),
             catalog_status: CatalogStatus::NotLoaded,
+            catalog_fetched_at: None,
             corrupt: BTreeMap::new(),
             auto_update_last_check_unix: None,
             notified_updates: BTreeSet::new(),
@@ -988,6 +996,7 @@ impl ExtUiState {
             catalogs,
             installed,
             catalog_status,
+            catalog_fetched_at: None,
             corrupt: BTreeMap::new(),
             auto_update_last_check_unix: self.auto_update_last_check_unix,
             notified_updates: self.notified_updates,
@@ -2500,6 +2509,13 @@ fn installed_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Me
     });
     rows.push(local_card.into());
     scroll::visible(t, column(rows).spacing(SPACE_XS + 2.0).padding(SPACE_MD))
+        .id(EXT_INSTALLED_ID)
+        .on_scroll(|v| {
+            Message::Sidebar(SidebarMsg::ExtListScrolled {
+                marketplace: false,
+                y: v.absolute_offset().y,
+            })
+        })
         .height(Length::Fill)
         .into()
 }
@@ -2710,6 +2726,13 @@ fn marketplace_list<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, 
         );
     }
     scroll::visible(t, column(rows).spacing(SPACE_XS + 2.0).padding(SPACE_MD))
+        .id(EXT_MARKETPLACE_ID)
+        .on_scroll(|v| {
+            Message::Sidebar(SidebarMsg::ExtListScrolled {
+                marketplace: true,
+                y: v.absolute_offset().y,
+            })
+        })
         .height(Length::Fill)
         .into()
 }

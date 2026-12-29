@@ -134,11 +134,26 @@ fn row_top(area_y: f32, row: usize, scroll_y: f32) -> f32 {
     area_y + TOP_PADDING + row as f32 * EDITOR_LINE_HEIGHT - scroll_y
 }
 
+/// Lebar gutter nomor baris (minimal `GUTTER_WIDTH`), otomatis melebar
+/// untuk dokumen 4+ digit supaya nomor tidak pernah bertabrakan dengan chevron lipat.
+fn gutter_width(line_count: usize) -> f32 {
+    let digits = line_count.max(1).to_string().len();
+    let needed = (digits.max(3) as f32) * (char_width() * 0.92) + FOLD_ZONE + 14.0;
+    GUTTER_WIDTH.max(needed)
+}
+
+/// X jangkar kanan nomor baris untuk lebar gutter `gw`: `align_x: Right`
+/// berarti teks berakhir di dalam gutter (sebelum zona chevron + margin).
+fn number_anchor_x_for(area_x: f32, gw: f32) -> f32 {
+    area_x + gw - FOLD_ZONE - 4.0
+}
+
 /// X jangkar kanan nomor baris: `align_x: Right` berarti teks berakhir di
 /// X ini, jadi harus di dalam gutter (sebelum zona chevron), bukan di
 /// kiri area.
+#[cfg_attr(not(test), allow(dead_code))]
 fn number_anchor_x(area_x: f32) -> f32 {
-    area_x + GUTTER_WIDTH - FOLD_ZONE - 2.0
+    number_anchor_x_for(area_x, GUTTER_WIDTH)
 }
 
 /// Pesan editor Nyawit, sejajar kosakata widget lama sebatas yang dipakai
@@ -154,6 +169,10 @@ pub enum Msg {
     Copy,
     /// Potong seleksi ke clipboard.
     Cut,
+    /// Klik ganda pada offset byte: pilih kata di bawah kursor.
+    DoubleClick { offset: usize },
+    /// Klik tiga kali pada offset byte: pilih satu baris penuh.
+    TripleClick { offset: usize },
     /// Klik pada offset byte; `extend` untuk Shift+klik.
     Click { offset: usize, extend: bool },
     /// Seret seleksi ke offset byte.
@@ -164,6 +183,8 @@ pub enum Msg {
     ToggleFold { line: usize },
     /// Gulir vertikal/horizontal dalam piksel.
     Scrolled { dx: f32, dy: f32 },
+    /// Lompat langsung ke posisi scroll absolut (dari klik/drag scrollbar).
+    ScrollTo { x: Option<f32>, y: Option<f32> },
     /// Ukuran viewport terakhir dari layout (untuk reveal kursor).
     Viewport { width: f32, height: f32 },
     /// Editor mendapat fokus keyboard.
@@ -198,6 +219,14 @@ impl Msg {
                     | Action::InsertChar(_)
                     | Action::DeleteBackward
                     | Action::DeleteForward
+                    | Action::DeleteWordLeft
+                    | Action::DeleteWordRight
+                    | Action::DeleteLine
+                    | Action::DuplicateLineOrSelection
+                    | Action::MoveLineUp
+                    | Action::MoveLineDown
+                    | Action::IndentSelection
+                    | Action::OutdentSelection
                     | Action::Undo
                     | Action::Redo
                     | Action::ToggleLineComment
@@ -214,6 +243,7 @@ impl Msg {
                 | Msg::Release
                 | Msg::ToggleFold { .. }
                 | Msg::Scrolled { .. }
+                | Msg::ScrollTo { .. }
                 | Msg::Viewport { .. }
                 | Msg::FocusGained
                 | Msg::FocusLost
@@ -262,8 +292,18 @@ fn app_theme() -> Theme {
     theme.is_dark = t.dark;
     theme.background = from_iced(t.canvas);
     theme.foreground = from_iced(t.text);
-    theme.current_line = from_iced(t.hover);
-    theme.selection = from_iced(t.accent_soft);
+    theme.current_line = from_iced(Color {
+        a: if t.dark { 0.5 } else { 0.65 },
+        ..t.hover
+    });
+    // High-contrast, VS Code-style selection fill so selected text is
+    // unmistakable on every theme (including dark green/amber extensions
+    // where `t.accent_soft` or `t.accent` blended into canvas and syntax).
+    theme.selection = from_iced(if t.dark {
+        Color::from_rgba8(0x2d, 0x61, 0x91, 0.72)
+    } else {
+        Color::from_rgba8(0x9f, 0xc8, 0xf8, 0.65)
+    });
     theme.cursor = from_iced(t.accent);
     theme.gutter_background = from_iced(t.canvas);
     theme.line_number = from_iced(t.text_subtle);
@@ -431,12 +471,24 @@ impl NyawitEditor {
         self.scroll_y
     }
 
+    fn gutter_width(&self) -> f32 {
+        gutter_width(self.state.buffer().line_count())
+    }
+
+    fn max_scroll_y(&self) -> f32 {
+        let total_h = TOP_PADDING + self.visible.len().max(1) as f32 * EDITOR_LINE_HEIGHT + PADDING;
+        (total_h - self.viewport.height).max(0.0)
+    }
+
+    fn max_scroll_x(&self) -> f32 {
+        let gw = self.gutter_width();
+        let visible = (self.viewport.width - gw - PADDING * 2.0).max(char_width());
+        (self.longest_seen.get() - visible).max(0.0)
+    }
+
     /// Scrolls to `y`, clamped to this editor's own content.
     pub fn set_scroll_y(&mut self, y: f32) {
-        let max_y = (TOP_PADDING + self.visible.len().max(1) as f32 * EDITOR_LINE_HEIGHT
-            - self.viewport.height)
-            .max(0.0);
-        self.scroll_y = y.clamp(0.0, max_y);
+        self.scroll_y = y.clamp(0.0, self.max_scroll_y());
     }
 
     /// Geometry of every visible line for the variable overlay:
@@ -453,6 +505,7 @@ impl NyawitEditor {
             .max(0.0) as usize;
         let first_row = first_row.saturating_sub(1);
         let rows = (self.viewport.height / EDITOR_LINE_HEIGHT).ceil() as usize + 2;
+        let gw = self.gutter_width();
         self.visible
             .iter()
             .enumerate()
@@ -461,7 +514,7 @@ impl NyawitEditor {
             .filter_map(|(row, index)| {
                 self.line_slice(*index).map(|(_, line)| VariableLine {
                     text: line,
-                    x: GUTTER_WIDTH + PADDING - self.scroll_x,
+                    x: gw + PADDING - self.scroll_x,
                     y: TOP_PADDING + row as f32 * EDITOR_LINE_HEIGHT - self.scroll_y,
                     height: EDITOR_LINE_HEIGHT,
                     font_size: TEXT_MD,
@@ -537,6 +590,7 @@ impl NyawitEditor {
         if self.syntax != syntax {
             syntax.clone_into(&mut self.syntax);
             self.state.set_language(language_for(syntax));
+            self.longest_seen.set(0.0);
             self.refresh_spans();
             self.refresh_folds();
         }
@@ -568,8 +622,9 @@ impl NyawitEditor {
         let (line, col) = self.cursor_position();
         let line_text = self.line_slice(line).map_or_default(|(_, text)| text);
         let prefix: String = line_text.chars().take(col).collect();
+        let gw = self.gutter_width();
         Some(Point::new(
-            GUTTER_WIDTH + PADDING + visual_col(&prefix) as f32 * char_width() - self.scroll_x,
+            gw + PADDING + visual_col(&prefix) as f32 * char_width() - self.scroll_x,
             TOP_PADDING + self.row_of_line(line) as f32 * EDITOR_LINE_HEIGHT - self.scroll_y,
         ))
     }
@@ -589,19 +644,20 @@ impl NyawitEditor {
             }
             Msg::Viewport { width, height } => {
                 self.viewport = Size::new(*width, *height);
+                self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y());
+                self.scroll_x = self.scroll_x.clamp(0.0, self.max_scroll_x());
             }
             Msg::Scrolled { dx, dy } => {
-                let max_y = (TOP_PADDING + self.visible.len().max(1) as f32 * EDITOR_LINE_HEIGHT
-                    - self.viewport.height)
-                    .max(0.0);
-                self.scroll_y = (self.scroll_y + dy).clamp(0.0, max_y);
-                // Clamp horizontal scroll to the widest line seen:
-                // scrolling right used to run away into empty space
-                // with no way to tell where the text ended.
-                let visible =
-                    (self.viewport.width - GUTTER_WIDTH - PADDING * 2.0).max(char_width());
-                let max_x = (self.longest_seen.get() - visible).max(0.0);
-                self.scroll_x = (self.scroll_x + dx).clamp(0.0, max_x);
+                self.scroll_y = (self.scroll_y + dy).clamp(0.0, self.max_scroll_y());
+                self.scroll_x = (self.scroll_x + dx).clamp(0.0, self.max_scroll_x());
+            }
+            Msg::ScrollTo { x, y } => {
+                if let Some(y) = y {
+                    self.scroll_y = y.clamp(0.0, self.max_scroll_y());
+                }
+                if let Some(x) = x {
+                    self.scroll_x = x.clamp(0.0, self.max_scroll_x());
+                }
             }
             Msg::ImePreedit(text) => {
                 if !self.read_only {
@@ -612,10 +668,23 @@ impl NyawitEditor {
                 self.preedit.clear();
                 if !self.read_only && !text.is_empty() {
                     self.state.apply(Action::Insert(text.clone()));
+                    self.longest_seen.set(0.0);
                     self.refresh_spans();
                     self.refresh_folds();
                     self.reveal_cursor();
                 }
+            }
+            Msg::DoubleClick { offset } => {
+                self.focused = true;
+                let offset = (*offset).min(self.state.buffer().len_bytes());
+                self.state.set_selection(Selection::cursor(offset));
+                self.state.apply(Action::SelectWord);
+            }
+            Msg::TripleClick { offset } => {
+                self.focused = true;
+                let offset = (*offset).min(self.state.buffer().len_bytes());
+                self.state.set_selection(Selection::cursor(offset));
+                self.state.apply(Action::SelectLine);
             }
             Msg::Click { offset, extend } => {
                 self.focused = true;
@@ -660,6 +729,7 @@ impl NyawitEditor {
                     return Task::none();
                 }
                 self.state.apply(Action::DeleteBackward);
+                self.longest_seen.set(0.0);
                 self.refresh_spans();
                 self.refresh_folds();
                 return iced::clipboard::write(selected);
@@ -673,6 +743,7 @@ impl NyawitEditor {
                         .map(|read| Msg::Paste(read.unwrap_or_default()));
                 }
                 self.state.apply(Action::Insert(text.clone()));
+                self.longest_seen.set(0.0);
                 self.refresh_spans();
                 self.refresh_folds();
                 self.reveal_cursor();
@@ -681,13 +752,24 @@ impl NyawitEditor {
                 if self.read_only && msg.edits_content() {
                     return Task::none();
                 }
+                let action = match action {
+                    Action::MovePageUp { extend, rows: 0 } => Action::MovePageUp {
+                        extend: *extend,
+                        rows: (self.viewport.height / EDITOR_LINE_HEIGHT).floor().max(1.0) as usize,
+                    },
+                    Action::MovePageDown { extend, rows: 0 } => Action::MovePageDown {
+                        extend: *extend,
+                        rows: (self.viewport.height / EDITOR_LINE_HEIGHT).floor().max(1.0) as usize,
+                    },
+                    other => other.clone(),
+                };
                 // Typing a bracket or quote over a selection replaces
                 // the selection, as in Bruno/Postman. The library
                 // instead auto-surrounds the selection, so Ctrl+A then
                 // typing `{"text": ...}` in the gRPC editor produced
                 // `{{}"text": ...}` — select-all looked broken.
                 // Auto-close stays on for an empty cursor.
-                let typed = match action {
+                let typed = match &action {
                     Action::InsertChar(ch) => Some(*ch),
                     Action::Insert(text) => {
                         let mut chars = text.chars();
@@ -711,14 +793,15 @@ impl NyawitEditor {
                     let auto_close = settings.auto_close_brackets;
                     settings.auto_close_brackets = false;
                     self.state.set_settings(settings);
-                    let effect = self.state.apply(action.clone());
+                    let effect = self.state.apply(action);
                     settings.auto_close_brackets = auto_close;
                     self.state.set_settings(settings);
                     effect
                 } else {
-                    self.state.apply(action.clone())
+                    self.state.apply(action)
                 };
                 if effect.text_changed {
+                    self.longest_seen.set(0.0);
                     self.refresh_spans();
                     self.refresh_folds();
                 }
@@ -743,7 +826,8 @@ impl NyawitEditor {
         let line_text = self.line_slice(line).map_or_default(|(_, text)| text);
         let prefix: String = line_text.chars().take(_col).collect();
         let x = visual_col(&prefix) as f32 * char_width();
-        let visible = (self.viewport.width - GUTTER_WIDTH - PADDING * 2.0).max(char_width());
+        let gw = self.gutter_width();
+        let visible = (self.viewport.width - gw - PADDING * 2.0).max(char_width());
         if x < self.scroll_x {
             self.scroll_x = x;
         } else if x > self.scroll_x + visible {
@@ -810,13 +894,94 @@ fn merge_overrides(
     out
 }
 
-#[derive(Default)]
-struct WidgetState {
-    dragging: bool,
-    viewport_sent: Option<Size>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DragMode {
+    Selection,
+    VScrollbar { grab_offset: u32 },
+    HScrollbar { grab_offset: u32 },
 }
 
+#[derive(Default)]
+struct WidgetState {
+    drag: Option<DragMode>,
+    viewport_sent: Option<Size>,
+    modifiers: Modifiers,
+    last_click: Option<(std::time::Instant, Point, u8)>,
+}
+
+const SCROLLBAR_THICKNESS: f32 = 8.0;
+const SCROLLBAR_THUMB: f32 = 5.0;
+const DOUBLE_CLICK_MS: u128 = 450;
+const DOUBLE_CLICK_DIST: f32 = 6.0;
+
 impl EditorWidget<'_> {
+    fn gw(&self) -> f32 {
+        self.editor.gutter_width()
+    }
+
+    fn vscroll_metrics(&self, area: Rectangle) -> Option<(Rectangle, Rectangle, f32)> {
+        let total_h =
+            TOP_PADDING + self.editor.visible.len().max(1) as f32 * EDITOR_LINE_HEIGHT + PADDING;
+        if total_h <= area.height + 0.5 || area.height <= 16.0 {
+            return None;
+        }
+        let has_h = self.hscroll_needed(area);
+        let track_h = (area.height - if has_h { SCROLLBAR_THICKNESS } else { 0.0 }).max(16.0);
+        let track = Rectangle {
+            x: area.x + area.width - SCROLLBAR_THICKNESS,
+            y: area.y,
+            width: SCROLLBAR_THICKNESS,
+            height: track_h,
+        };
+        let thumb_h = (track_h * (area.height / total_h)).clamp(24.0, track_h);
+        let max_y = (total_h - area.height).max(1.0);
+        let thumb_y =
+            track.y + (track_h - thumb_h) * (self.editor.scroll_y / max_y).clamp(0.0, 1.0);
+        let thumb = Rectangle {
+            x: track.x + (SCROLLBAR_THICKNESS - SCROLLBAR_THUMB) * 0.5,
+            y: thumb_y,
+            width: SCROLLBAR_THUMB,
+            height: thumb_h,
+        };
+        Some((track, thumb, max_y))
+    }
+
+    fn hscroll_needed(&self, area: Rectangle) -> bool {
+        let gw = self.gw();
+        let visible_w = (area.width - gw - PADDING * 2.0).max(1.0);
+        self.editor.longest_seen.get() > visible_w + 0.5
+    }
+
+    fn hscroll_metrics(&self, area: Rectangle) -> Option<(Rectangle, Rectangle, f32)> {
+        let gw = self.gw();
+        let visible_w = (area.width - gw - PADDING * 2.0).max(1.0);
+        let longest = self.editor.longest_seen.get();
+        if longest <= visible_w + 0.5 || area.width <= gw + 16.0 {
+            return None;
+        }
+        let has_v =
+            TOP_PADDING + self.editor.visible.len().max(1) as f32 * EDITOR_LINE_HEIGHT + PADDING
+                > area.height + 0.5;
+        let track_w = (area.width - gw - if has_v { SCROLLBAR_THICKNESS } else { 0.0 }).max(16.0);
+        let track = Rectangle {
+            x: area.x + gw,
+            y: area.y + area.height - SCROLLBAR_THICKNESS,
+            width: track_w,
+            height: SCROLLBAR_THICKNESS,
+        };
+        let thumb_w = (track_w * visible_w / longest).clamp(24.0, track_w);
+        let max_x = (longest - visible_w).max(1.0);
+        let thumb_x =
+            track.x + (track_w - thumb_w) * (self.editor.scroll_x / max_x).clamp(0.0, 1.0);
+        let thumb = Rectangle {
+            x: thumb_x,
+            y: track.y + (SCROLLBAR_THICKNESS - SCROLLBAR_THUMB) * 0.5,
+            width: thumb_w,
+            height: SCROLLBAR_THUMB,
+        };
+        Some((track, thumb, max_x))
+    }
+
     /// Baris dokumen pada titik Y (memperhitungkan inset atas + lipatan).
     fn line_at_y(&self, area: Rectangle, y: f32) -> usize {
         let row = (((y - area.y - TOP_PADDING + self.editor.scroll_y) / EDITOR_LINE_HEIGHT)
@@ -833,8 +998,8 @@ impl EditorWidget<'_> {
     /// Offset byte dari titik di dalam area widget.
     fn offset_at(&self, area: Rectangle, point: Point) -> usize {
         let line = self.line_at_y(area, point.y);
-        let target =
-            (point.x - area.x - GUTTER_WIDTH - PADDING + self.editor.scroll_x) / char_width();
+        let gw = self.gw();
+        let target = (point.x - area.x - gw - PADDING + self.editor.scroll_x) / char_width();
         match self.editor.line_slice(line) {
             Some((start, body)) => {
                 let col = char_index_at_visual_col(&body, target.max(0.0));
@@ -847,7 +1012,8 @@ impl EditorWidget<'_> {
 
     /// Baris lipat bila titik mengenai chevron gutter-nya.
     fn fold_at(&self, area: Rectangle, point: Point) -> Option<usize> {
-        if point.x < area.x + GUTTER_WIDTH - FOLD_ZONE || point.x > area.x + GUTTER_WIDTH {
+        let gw = self.gw();
+        if point.x < area.x + gw - FOLD_ZONE - 2.0 || point.x > area.x + gw {
             return None;
         }
         let line = self.line_at_y(area, point.y);
@@ -887,12 +1053,25 @@ where
         _theme: &Theme,
         _style: &renderer::Style,
         layout: Layout<'_>,
-        _cursor: mouse::Cursor,
+        cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
         let area = layout.bounds();
         let editor = self.editor;
         let theme = editor.state.theme();
+        let gw = self.gw();
+        let code_clip = Rectangle {
+            x: area.x + gw,
+            y: area.y,
+            width: (area.width - gw).max(0.0),
+            height: area.height,
+        };
+        let gutter_clip = Rectangle {
+            x: area.x,
+            y: area.y,
+            width: gw.min(area.width),
+            height: area.height,
+        };
         let fill = |renderer: &mut Renderer, bounds: Rectangle, color: Color| {
             renderer.fill_quad(
                 renderer::Quad {
@@ -902,15 +1081,21 @@ where
                 Background::Color(color),
             );
         };
+        let fill_rounded =
+            |renderer: &mut Renderer, bounds: Rectangle, color: Color, radius: f32| {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds,
+                        border: iced::Border {
+                            radius: radius.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                    Background::Color(color),
+                );
+            };
         fill(renderer, area, to_iced(theme.background));
-        fill(
-            renderer,
-            Rectangle {
-                width: GUTTER_WIDTH,
-                ..area
-            },
-            to_iced(theme.gutter_background),
-        );
 
         // Viewport-only: rows on screen slice their line from the rope;
         // the whole buffer is never copied or split to draw ~40 rows.
@@ -927,11 +1112,12 @@ where
                          size: f32,
                          align_x: text::Alignment,
                          position: Point,
-                         color: Color| {
+                         color: Color,
+                         clip: Rectangle| {
             renderer.fill_text(
                 text::Text {
                     content,
-                    bounds: Size::new(area.width, EDITOR_LINE_HEIGHT),
+                    bounds: Size::new(area.width.max(clip.width), EDITOR_LINE_HEIGHT),
                     size: Pixels(size),
                     line_height: text::LineHeight::Absolute(Pixels(EDITOR_LINE_HEIGHT)),
                     font: MONO,
@@ -942,26 +1128,40 @@ where
                 },
                 position,
                 color,
-                area,
+                clip,
             );
         };
 
-        for row in first_row..(first_row + visible_rows).min(editor.visible.len()) {
+        let hovered_fold = cursor
+            .position_over(gutter_clip)
+            .and_then(|pt| self.fold_at(area, pt));
+
+        let rows_end = (first_row + visible_rows).min(editor.visible.len());
+        let mut visible_slice: Vec<(usize, usize, usize, String)> =
+            Vec::with_capacity(rows_end.saturating_sub(first_row));
+        for row in first_row..rows_end {
             let index = editor.visible[row];
             let Some((start, line)) = editor.line_slice(index) else {
                 continue;
             };
+            visible_slice.push((row, index, start, line));
+        }
+
+        // Layer 1: code pane (strictly clipped to `code_clip`, so scrolled
+        // text, selection highlights, and cursor never bleed onto the gutter).
+        for (row, index, start, line) in &visible_slice {
             let line = line.as_str();
-            let y = row_top(area.y, row, editor.scroll_y);
-            // The diff editor's removed/added tint, under everything
-            // else on the row but over the plain background.
+            let start = *start;
+            let index = *index;
+            let y = row_top(area.y, *row, editor.scroll_y);
+            // The diff editor's removed/added tint.
             if let Some(tint) = editor.line_tints.get(&index) {
                 fill(
                     renderer,
                     Rectangle {
-                        x: area.x,
+                        x: code_clip.x,
                         y,
-                        width: area.width,
+                        width: code_clip.width,
                         height: EDITOR_LINE_HEIGHT,
                     },
                     *tint,
@@ -971,63 +1171,53 @@ where
                 fill(
                     renderer,
                     Rectangle {
-                        x: area.x + GUTTER_WIDTH,
+                        x: code_clip.x,
                         y,
-                        width: area.width - GUTTER_WIDTH,
+                        width: code_clip.width,
                         height: EDITOR_LINE_HEIGHT,
                     },
                     to_iced(theme.current_line),
                 );
             }
-            // Nomor baris rata kanan di dalam gutter, sejajar barisnya.
-            draw_text(
-                renderer,
-                format!("{}", index + 1),
-                TEXT_MD - 1.0,
-                text::Alignment::Right,
-                Point::new(number_anchor_x(area.x), y),
-                to_iced(if index == cursor_line {
-                    theme.line_number_active
-                } else {
-                    theme.line_number
-                }),
-            );
-            // Chevron folding: berfungsi, bukan sisa widget lama.
-            if editor.is_fold_start(index) {
-                let folded = editor.folded.contains(&index);
-                draw_text(
-                    renderer,
-                    if folded {
-                        "\u{25b8}".into()
-                    } else {
-                        "\u{25be}".into()
-                    },
-                    TEXT_MD - 2.0,
-                    text::Alignment::Center,
-                    Point::new(area.x + GUTTER_WIDTH - FOLD_ZONE / 2.0, y),
-                    to_iced(theme.line_number),
-                );
-            }
 
-            let content_x = area.x + GUTTER_WIDTH + PADDING - editor.scroll_x;
-            // Latar seleksi pada baris ini.
+            let content_x = area.x + gw + PADDING - editor.scroll_x;
+            // Latar seleksi pada baris ini (dipotong ke `code_clip`).
+            // Jika seleksi melintasi akhir baris (multi-baris), perpanjang
+            // selebar 1 sel agar baris kosong dan jeda baris tetap terlihat
+            // terseleksi menyatu seperti di VS Code.
+            let line_end = start + line.len();
+            let crosses_newline = selection.start < selection.end
+                && selection.start <= line_end
+                && selection.end > line_end;
             let sel_start = selection.start.max(start);
-            let sel_end = selection.end.min(start + line.len());
-            if sel_start < sel_end {
-                let before = &line[..sel_start - start];
-                let inside = &line[sel_start - start..sel_end - start];
-                fill(
-                    renderer,
-                    Rectangle {
-                        x: content_x + visual_col(before) as f32 * cw,
-                        y,
-                        width: (visual_col(&format!("{before}{inside}")) - visual_col(before))
-                            as f32
-                            * cw,
-                        height: EDITOR_LINE_HEIGHT,
-                    },
-                    to_iced(theme.selection),
-                );
+            let sel_end = selection.end.min(line_end);
+            if sel_start < sel_end || crosses_newline {
+                let local_start = sel_start.saturating_sub(start).min(line.len());
+                let local_end = sel_end.saturating_sub(start).min(line.len());
+                let before = &line[..local_start];
+                let before_col = visual_col(before);
+                let inside_end_col = visual_col(&line[..local_end]);
+                let raw_x = content_x + before_col as f32 * cw;
+                let mut raw_w = (inside_end_col.saturating_sub(before_col)) as f32 * cw;
+                if crosses_newline {
+                    raw_w += cw;
+                } else if raw_w <= 0.0 && local_start < local_end {
+                    raw_w = cw;
+                }
+                let left = raw_x.max(code_clip.x);
+                let right = (raw_x + raw_w).min(code_clip.x + code_clip.width);
+                if right > left {
+                    fill(
+                        renderer,
+                        Rectangle {
+                            x: left,
+                            y,
+                            width: right - left,
+                            height: EDITOR_LINE_HEIGHT,
+                        },
+                        to_iced(theme.selection),
+                    );
+                }
             }
 
             // Segmen teks per span highlight; sisanya warna foreground.
@@ -1051,8 +1241,6 @@ where
             if covered < start + line.len() {
                 segments.push((covered, start + line.len(), to_iced(theme.foreground)));
             }
-            // Variable spans win over syntax colour inside the same
-            // draw pass; nothing is painted over the glyphs later.
             let segments = match &self.variables {
                 Some(settings) => {
                     let overrides: Vec<(usize, usize, Color)> = settings
@@ -1077,6 +1265,7 @@ where
                     text::Alignment::Left,
                     Point::new(content_x + col as f32 * cw, y),
                     color,
+                    code_clip,
                 );
             }
             // Penanda wilayah terlipat di ujung baris kepala.
@@ -1088,14 +1277,13 @@ where
                     text::Alignment::Left,
                     Point::new(content_x + visual_col(line) as f32 * cw, y),
                     to_iced(theme.line_number),
+                    code_clip,
                 );
             }
 
             if index == cursor_line && editor.focused {
                 let prefix: String = line.chars().take(cursor_col).collect();
                 let cursor_x = content_x + visual_col(&prefix) as f32 * cw;
-                // IME preedit: composed text at the cursor, underlined,
-                // not yet part of the buffer.
                 if !editor.preedit.is_empty() {
                     draw_text(
                         renderer,
@@ -1104,66 +1292,168 @@ where
                         text::Alignment::Left,
                         Point::new(cursor_x, y),
                         to_iced(theme.foreground),
+                        code_clip,
                     );
+                    let u_left = cursor_x.max(code_clip.x);
+                    let u_right = (cursor_x + visual_col(&editor.preedit) as f32 * cw)
+                        .min(code_clip.x + code_clip.width);
+                    if u_right > u_left {
+                        fill(
+                            renderer,
+                            Rectangle {
+                                x: u_left,
+                                y: y + EDITOR_LINE_HEIGHT - 3.0,
+                                width: u_right - u_left,
+                                height: 1.0,
+                            },
+                            to_iced(theme.cursor),
+                        );
+                    }
+                }
+                if cursor_x >= code_clip.x && cursor_x + 2.0 <= code_clip.x + code_clip.width {
                     fill(
                         renderer,
                         Rectangle {
                             x: cursor_x,
-                            y: y + EDITOR_LINE_HEIGHT - 3.0,
-                            width: visual_col(&editor.preedit) as f32 * cw,
-                            height: 1.0,
+                            y: y + 2.0,
+                            width: 2.0,
+                            height: EDITOR_LINE_HEIGHT - 4.0,
                         },
                         to_iced(theme.cursor),
                     );
                 }
-                fill(
-                    renderer,
-                    Rectangle {
-                        x: cursor_x,
-                        y: y + 2.0,
-                        width: 2.0,
-                        height: EDITOR_LINE_HEIGHT - 4.0,
-                    },
-                    to_iced(theme.cursor),
-                );
             }
             let line_px = visual_col(line) as f32 * cw;
             if line_px > editor.longest_seen.get() {
                 editor.longest_seen.set(line_px);
             }
         }
-        // Horizontal scrollbar: only when some line is wider than
-        // the viewport, thumb sized/positioned by scroll_x.
-        let visible_w = (area.width - GUTTER_WIDTH - PADDING * 2.0).max(1.0);
-        let longest = editor.longest_seen.get();
-        if longest > visible_w {
-            let track_x = area.x + GUTTER_WIDTH;
-            let track_w = (area.width - GUTTER_WIDTH).max(1.0);
-            let thumb_w = (track_w * visible_w / longest).clamp(24.0, track_w);
-            let max_x = (longest - visible_w).max(1.0);
-            let thumb_x = track_x + (track_w - thumb_w) * (editor.scroll_x / max_x).clamp(0.0, 1.0);
-            fill(
+
+        // Layer 2: gutter (drawn on top with its own clip and crisp separator
+        // hairline so nothing from the code pane can ever overlap line numbers).
+        fill(renderer, gutter_clip, to_iced(theme.gutter_background));
+        for (row, index, _, _) in &visible_slice {
+            let index = *index;
+            let y = row_top(area.y, *row, editor.scroll_y);
+            if let Some(tint) = editor.line_tints.get(&index) {
+                fill(
+                    renderer,
+                    Rectangle {
+                        x: gutter_clip.x,
+                        y,
+                        width: gutter_clip.width,
+                        height: EDITOR_LINE_HEIGHT,
+                    },
+                    *tint,
+                );
+            } else if index == cursor_line && editor.focused {
+                fill(
+                    renderer,
+                    Rectangle {
+                        x: gutter_clip.x,
+                        y,
+                        width: gutter_clip.width,
+                        height: EDITOR_LINE_HEIGHT,
+                    },
+                    to_iced(theme.current_line),
+                );
+            }
+            draw_text(
                 renderer,
-                Rectangle {
-                    x: thumb_x,
-                    y: area.y + area.height - 6.0,
-                    width: thumb_w,
-                    height: 4.0,
-                },
-                to_iced(theme.line_number),
+                format!("{}", index + 1),
+                TEXT_MD - 1.0,
+                text::Alignment::Right,
+                Point::new(number_anchor_x_for(area.x, gw), y),
+                to_iced(if index == cursor_line {
+                    theme.line_number_active
+                } else {
+                    theme.line_number
+                }),
+                gutter_clip,
             );
+            if editor.is_fold_start(index) {
+                let folded = editor.folded.contains(&index);
+                let is_hovered = hovered_fold == Some(index);
+                draw_text(
+                    renderer,
+                    if folded {
+                        "\u{25b8}".into()
+                    } else {
+                        "\u{25be}".into()
+                    },
+                    TEXT_MD - 2.0,
+                    text::Alignment::Center,
+                    Point::new(area.x + gw - FOLD_ZONE / 2.0 - 1.0, y),
+                    to_iced(if is_hovered || folded {
+                        theme.line_number_active
+                    } else {
+                        theme.line_number
+                    }),
+                    gutter_clip,
+                );
+            }
+        }
+        // Subtle vertical divider separating gutter and code pane.
+        let mut sep = to_iced(theme.border);
+        sep.a *= 0.45;
+        fill(
+            renderer,
+            Rectangle {
+                x: area.x + gw - 1.0,
+                y: area.y,
+                width: 1.0,
+                height: area.height,
+            },
+            sep,
+        );
+
+        // Layer 3: scrollbars (vertical + horizontal).
+        if let Some((track, thumb, _)) = self.vscroll_metrics(area) {
+            let over = cursor.is_over(track);
+            let mut color = to_iced(theme.line_number);
+            color.a = if over { 0.85 } else { 0.42 };
+            fill_rounded(renderer, thumb, color, SCROLLBAR_THUMB * 0.5);
+        }
+        if let Some((track, thumb, _)) = self.hscroll_metrics(area) {
+            let over = cursor.is_over(track);
+            let mut color = to_iced(theme.line_number);
+            color.a = if over { 0.85 } else { 0.42 };
+            fill_rounded(renderer, thumb, color, SCROLLBAR_THUMB * 0.5);
         }
     }
 
     fn mouse_interaction(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         _viewport: &Rectangle,
         _renderer: &Renderer,
     ) -> mouse::Interaction {
-        if cursor.is_over(layout.bounds()) {
+        let area = layout.bounds();
+        let state = tree.state.downcast_ref::<WidgetState>();
+        if matches!(
+            state.drag,
+            Some(DragMode::VScrollbar { .. } | DragMode::HScrollbar { .. })
+        ) {
+            return mouse::Interaction::Grabbing;
+        }
+        if let Some(point) = cursor.position_over(area) {
+            if self
+                .vscroll_metrics(area)
+                .is_some_and(|(track, _, _)| track.contains(point))
+                || self
+                    .hscroll_metrics(area)
+                    .is_some_and(|(track, _, _)| track.contains(point))
+            {
+                return mouse::Interaction::Pointer;
+            }
+            if self.fold_at(area, point).is_some() {
+                return mouse::Interaction::Pointer;
+            }
+            if point.x < area.x + self.gw() {
+                return mouse::Interaction::Idle;
+            }
             mouse::Interaction::Text
         } else {
             mouse::Interaction::None
@@ -1189,6 +1479,9 @@ where
                 width: area.width,
                 height: area.height,
             });
+        }
+        if let Event::Keyboard(iced::keyboard::Event::ModifiersChanged(mods)) = event {
+            state.modifiers = *mods;
         }
         // Keep the OS input method pointed at the cursor while this
         // editor has focus, so CJK/emoji composition opens here and
@@ -1230,38 +1523,169 @@ where
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(point) = cursor.position_over(area) {
+                    // 1. Vertical scrollbar hit / drag
+                    if let Some((track, thumb, max_y)) = self.vscroll_metrics(area)
+                        && track.contains(point)
+                    {
+                        let grab = if point.y >= thumb.y && point.y <= thumb.y + thumb.height {
+                            point.y - thumb.y
+                        } else {
+                            let target_y = ((point.y - track.y - thumb.height * 0.5)
+                                / (track.height - thumb.height).max(1.0))
+                            .clamp(0.0, 1.0)
+                                * max_y;
+                            shell.publish(Msg::ScrollTo {
+                                x: None,
+                                y: Some(target_y),
+                            });
+                            thumb.height * 0.5
+                        };
+                        state.drag = Some(DragMode::VScrollbar {
+                            grab_offset: grab.to_bits(),
+                        });
+                        shell.capture_event();
+                        return;
+                    }
+                    // 2. Horizontal scrollbar hit / drag
+                    if let Some((track, thumb, max_x)) = self.hscroll_metrics(area)
+                        && track.contains(point)
+                    {
+                        let grab = if point.x >= thumb.x && point.x <= thumb.x + thumb.width {
+                            point.x - thumb.x
+                        } else {
+                            let target_x = ((point.x - track.x - thumb.width * 0.5)
+                                / (track.width - thumb.width).max(1.0))
+                            .clamp(0.0, 1.0)
+                                * max_x;
+                            shell.publish(Msg::ScrollTo {
+                                x: Some(target_x),
+                                y: None,
+                            });
+                            thumb.width * 0.5
+                        };
+                        state.drag = Some(DragMode::HScrollbar {
+                            grab_offset: grab.to_bits(),
+                        });
+                        shell.capture_event();
+                        return;
+                    }
+                    // 3. Fold chevron toggle
                     if let Some(line) = self.fold_at(area, point) {
+                        shell.publish(Msg::FocusGained);
                         shell.publish(Msg::ToggleFold { line });
                         shell.capture_event();
                         return;
                     }
-                    state.dragging = true;
+                    // 4. Multi-click detection (double = word, triple = line)
+                    let now = std::time::Instant::now();
+                    let clicks = match state.last_click {
+                        Some((prev_t, prev_pt, count))
+                            if now.duration_since(prev_t).as_millis() <= DOUBLE_CLICK_MS
+                                && prev_pt.distance(point) <= DOUBLE_CLICK_DIST =>
+                        {
+                            (count % 3) + 1
+                        }
+                        _ => 1,
+                    };
+                    state.last_click = Some((now, point, clicks));
+                    let offset = self.offset_at(area, point);
                     shell.publish(Msg::FocusGained);
-                    shell.publish(Msg::Click {
-                        offset: self.offset_at(area, point),
-                        extend: false,
-                    });
+                    match clicks {
+                        2 => {
+                            // Keep word selection intact against tiny mouse jitter on release.
+                            state.drag = None;
+                            shell.publish(Msg::DoubleClick { offset });
+                        }
+                        3 => {
+                            state.drag = None;
+                            shell.publish(Msg::TripleClick { offset });
+                        }
+                        _ => {
+                            state.drag = Some(DragMode::Selection);
+                            shell.publish(Msg::Click {
+                                offset,
+                                extend: state.modifiers.shift(),
+                            });
+                        }
+                    }
                     shell.capture_event();
                 } else if self.editor.focused {
                     shell.publish(Msg::FocusLost);
                 }
             }
-            Event::Mouse(mouse::Event::CursorMoved { position }) if state.dragging => {
-                shell.publish(Msg::Drag {
-                    offset: self.offset_at(area, *position),
-                });
-                shell.capture_event();
-            }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.dragging => {
-                state.dragging = false;
+            Event::Mouse(mouse::Event::CursorMoved { position }) => match state.drag {
+                Some(DragMode::Selection) => {
+                    // Auto-scroll when drag-selecting past any viewport edge
+                    // so multi-line selections can extend beyond the screen.
+                    let gw = self.gw();
+                    let dy = if position.y < area.y + TOP_PADDING {
+                        -EDITOR_LINE_HEIGHT
+                    } else if position.y > area.y + area.height - PADDING {
+                        EDITOR_LINE_HEIGHT
+                    } else {
+                        0.0
+                    };
+                    let dx = if position.x < area.x + gw {
+                        -char_width() * 3.0
+                    } else if position.x > area.x + area.width - SCROLLBAR_THICKNESS {
+                        char_width() * 3.0
+                    } else {
+                        0.0
+                    };
+                    if dx != 0.0 || dy != 0.0 {
+                        shell.publish(Msg::Scrolled { dx, dy });
+                    }
+                    shell.publish(Msg::Drag {
+                        offset: self.offset_at(area, *position),
+                    });
+                    shell.capture_event();
+                }
+                Some(DragMode::VScrollbar { grab_offset }) => {
+                    if let Some((track, thumb, max_y)) = self.vscroll_metrics(area) {
+                        let grab = f32::from_bits(grab_offset);
+                        let frac = ((position.y - track.y - grab)
+                            / (track.height - thumb.height).max(1.0))
+                        .clamp(0.0, 1.0);
+                        shell.publish(Msg::ScrollTo {
+                            x: None,
+                            y: Some(frac * max_y),
+                        });
+                        shell.capture_event();
+                    }
+                }
+                Some(DragMode::HScrollbar { grab_offset }) => {
+                    if let Some((track, thumb, max_x)) = self.hscroll_metrics(area) {
+                        let grab = f32::from_bits(grab_offset);
+                        let frac = ((position.x - track.x - grab)
+                            / (track.width - thumb.width).max(1.0))
+                        .clamp(0.0, 1.0);
+                        shell.publish(Msg::ScrollTo {
+                            x: Some(frac * max_x),
+                            y: None,
+                        });
+                        shell.capture_event();
+                    }
+                }
+                None => {}
+            },
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if state.drag.is_some() =>
+            {
+                state.drag = None;
                 shell.publish(Msg::Release);
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(area) => {
-                let (dx, dy) = match delta {
+                let (raw_dx, raw_dy) = match delta {
                     mouse::ScrollDelta::Lines { x, y } => {
-                        (-x * char_width() * 3.0, -y * EDITOR_LINE_HEIGHT * 3.0)
+                        (-x * char_width() * 4.0, -y * EDITOR_LINE_HEIGHT * 3.0)
                     }
                     mouse::ScrollDelta::Pixels { x, y } => (-x, -y),
+                };
+                // Shift+Wheel scrolls horizontally on Windows mice without a tilt wheel.
+                let (dx, dy) = if state.modifiers.shift() && raw_dx.abs() < 0.01 {
+                    (raw_dy, 0.0)
+                } else {
+                    (raw_dx, raw_dy)
                 };
                 shell.publish(Msg::Scrolled { dx, dy });
                 shell.capture_event();
@@ -1273,6 +1697,7 @@ where
                 text: typed,
                 ..
             }) if self.editor.focused => {
+                state.modifiers = *modifiers;
                 if let Some(msg) = key_message(
                     key,
                     *physical_key,
@@ -1330,8 +1755,24 @@ fn key_message(
         } else {
             Action::MoveRight { extend }
         })),
-        Key::Named(Named::ArrowUp) => Some(Msg::Action(Action::MoveUp { extend })),
-        Key::Named(Named::ArrowDown) => Some(Msg::Action(Action::MoveDown { extend })),
+        Key::Named(Named::ArrowUp) => Some(Msg::Action(if modifiers.alt() && !read_only {
+            if extend {
+                Action::DuplicateLineOrSelection
+            } else {
+                Action::MoveLineUp
+            }
+        } else {
+            Action::MoveUp { extend }
+        })),
+        Key::Named(Named::ArrowDown) => Some(Msg::Action(if modifiers.alt() && !read_only {
+            if extend {
+                Action::DuplicateLineOrSelection
+            } else {
+                Action::MoveLineDown
+            }
+        } else {
+            Action::MoveDown { extend }
+        })),
         Key::Named(Named::Home) => Some(Msg::Action(if command {
             Action::MoveDocumentStart { extend }
         } else {
@@ -1342,20 +1783,30 @@ fn key_message(
         } else {
             Action::MoveLineEnd { extend }
         })),
-        Key::Named(Named::PageUp) => Some(Msg::Scrolled {
-            dx: 0.0,
-            dy: -EDITOR_LINE_HEIGHT * 20.0,
-        }),
-        Key::Named(Named::PageDown) => Some(Msg::Scrolled {
-            dx: 0.0,
-            dy: EDITOR_LINE_HEIGHT * 20.0,
-        }),
-        Key::Named(Named::Backspace) if !read_only => Some(Msg::Action(Action::DeleteBackward)),
-        Key::Named(Named::Delete) if !read_only => Some(Msg::Action(Action::DeleteForward)),
-        Key::Named(Named::Enter) if !read_only => Some(Msg::Action(Action::InsertChar('\n'))),
-        Key::Named(Named::Tab) if !read_only => Some(Msg::Action(Action::Insert(
-            if indent_tabs { "\t" } else { "    " }.to_owned(),
-        ))),
+        Key::Named(Named::PageUp) if !command => {
+            Some(Msg::Action(Action::MovePageUp { extend, rows: 0 }))
+        }
+        Key::Named(Named::PageDown) if !command => {
+            Some(Msg::Action(Action::MovePageDown { extend, rows: 0 }))
+        }
+        Key::Named(Named::Backspace) if !read_only => Some(Msg::Action(if command {
+            Action::DeleteWordLeft
+        } else {
+            Action::DeleteBackward
+        })),
+        Key::Named(Named::Delete) if !read_only => Some(Msg::Action(if command {
+            Action::DeleteWordRight
+        } else {
+            Action::DeleteForward
+        })),
+        Key::Named(Named::Enter) if !read_only && !command => {
+            Some(Msg::Action(Action::InsertChar('\n')))
+        }
+        Key::Named(Named::Tab) if !read_only && !command => Some(Msg::Action(if extend {
+            Action::OutdentSelection
+        } else {
+            Action::Insert(if indent_tabs { "\t" } else { "    " }.to_owned())
+        })),
         Key::Named(Named::Escape) => Some(Msg::CloseSearch),
         Key::Named(Named::F3) => Some(if extend {
             Msg::FindPrevious
@@ -1367,6 +1818,8 @@ fn key_message(
             "x" if !read_only => Some(Msg::Cut),
             "v" if !read_only => Some(Msg::Paste(String::new())),
             "a" | "\u{1}" => Some(Msg::Action(Action::SelectAll)),
+            "d" => Some(Msg::Action(Action::SelectWord)),
+            "k" if extend && !read_only => Some(Msg::Action(Action::DeleteLine)),
             "z" if !read_only => Some(Msg::Action(if extend {
                 Action::Redo
             } else {
@@ -1668,5 +2121,145 @@ mod tests {
         }
         assert!(editor.focused, "click must focus the editor");
         assert_eq!(editor.content(), "{\"text\": \"halo-grpc\"}");
+    }
+
+    #[test]
+    fn gutter_widens_for_large_files_and_keeps_numbers_clear() {
+        let small = gutter_width(50);
+        let large = gutter_width(100_000);
+        assert_eq!(small, GUTTER_WIDTH);
+        assert!(large > small);
+        assert!(number_anchor_x_for(100.0, large) < 100.0 + large - FOLD_ZONE);
+        assert!(number_anchor_x_for(100.0, large) > 100.0);
+    }
+
+    #[test]
+    fn double_and_triple_click_select_word_and_line() {
+        let mut editor = NyawitEditor::new("hello world\nsecond line", "txt", true);
+        let _ = editor.update(&Msg::DoubleClick { offset: 7 });
+        assert_eq!(editor.state.selected_text(), "world");
+        let _ = editor.update(&Msg::TripleClick { offset: 14 });
+        assert!(editor.state.selected_text().starts_with("second line"));
+    }
+
+    #[test]
+    fn ide_keyboard_shortcuts_and_read_only_guard() {
+        use iced::keyboard::key::{Code, Physical};
+        let cmd = if cfg!(target_os = "macos") {
+            Modifiers::LOGO
+        } else {
+            Modifiers::CTRL
+        };
+        let edit_bs = key_message(
+            &Key::Named(Named::Backspace),
+            Physical::Code(Code::Backspace),
+            cmd,
+            None,
+            false,
+            false,
+        );
+        assert_eq!(edit_bs, Some(Msg::Action(Action::DeleteWordLeft)));
+        let ro_bs = key_message(
+            &Key::Named(Named::Backspace),
+            Physical::Code(Code::Backspace),
+            cmd,
+            None,
+            true,
+            false,
+        );
+        assert_eq!(ro_bs, None);
+        let pg_down = key_message(
+            &Key::Named(Named::PageDown),
+            Physical::Code(Code::PageDown),
+            Modifiers::SHIFT,
+            None,
+            true,
+            false,
+        );
+        assert_eq!(
+            pg_down,
+            Some(Msg::Action(Action::MovePageDown {
+                extend: true,
+                rows: 0
+            }))
+        );
+        // App-level chords stay uncaptured by the editor.
+        assert_eq!(
+            key_message(
+                &Key::Named(Named::Enter),
+                Physical::Code(Code::Enter),
+                cmd,
+                None,
+                false,
+                false,
+            ),
+            None
+        );
+        assert_eq!(
+            key_message(
+                &Key::Named(Named::Tab),
+                Physical::Code(Code::Tab),
+                cmd,
+                None,
+                false,
+                false,
+            ),
+            None
+        );
+        assert_eq!(
+            key_message(
+                &Key::Character("d".into()),
+                Physical::Code(Code::KeyD),
+                cmd,
+                None,
+                true,
+                false,
+            ),
+            Some(Msg::Action(Action::SelectWord))
+        );
+        assert_eq!(
+            key_message(
+                &Key::Character("k".into()),
+                Physical::Code(Code::KeyK),
+                cmd | Modifiers::SHIFT,
+                None,
+                false,
+                false,
+            ),
+            Some(Msg::Action(Action::DeleteLine))
+        );
+    }
+
+    #[test]
+    fn selection_color_is_clearly_visible_and_multi_line_select_works() {
+        let theme = app_theme();
+        assert!(
+            theme.selection.a >= 150,
+            "selection alpha must be clearly visible: {}",
+            theme.selection.a
+        );
+        let mut editor = NyawitEditor::new("line one\n\nline three\nline four", "txt", true);
+        // Drag downward across an empty line.
+        let _ = editor.update(&Msg::Click {
+            offset: 5,
+            extend: false,
+        });
+        let _ = editor.update(&Msg::Drag { offset: 15 });
+        assert_eq!(editor.state.selected_text(), "one\n\nline ");
+        // Drag upward from line 4 to line 1.
+        let _ = editor.update(&Msg::Click {
+            offset: 26,
+            extend: false,
+        });
+        let _ = editor.update(&Msg::Drag { offset: 5 });
+        assert_eq!(editor.state.selected_text(), "one\n\nline three\nline ");
+        // Keyboard Shift+ArrowDown extends selection across lines.
+        let _ = editor.update(&Msg::Click {
+            offset: 0,
+            extend: false,
+        });
+        let _ = editor.update(&Msg::Action(Action::MoveDown { extend: true }));
+        let _ = editor.update(&Msg::Action(Action::MoveDown { extend: true }));
+        assert!(editor.state.selected_text().contains('\n'));
     }
 }

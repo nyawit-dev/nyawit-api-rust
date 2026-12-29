@@ -147,9 +147,31 @@ pub(super) fn handle(state: &mut AppState, msg: SidebarMsg) -> iced::Task<Messag
             state.sidebar.extension_confirm = None;
             state.sidebar.extension_notice = None;
             state.extension_ui.pending_repair = None;
+            let restore = match tab {
+                ExtTab::Installed if state.sidebar.ext_installed_scroll > 0.0 => {
+                    iced::widget::operation::scroll_to(
+                        ext_ui::EXT_INSTALLED_ID,
+                        iced::widget::operation::AbsoluteOffset {
+                            x: Some(0.0),
+                            y: Some(state.sidebar.ext_installed_scroll),
+                        },
+                    )
+                }
+                ExtTab::Marketplace if state.sidebar.ext_marketplace_scroll > 0.0 => {
+                    iced::widget::operation::scroll_to(
+                        ext_ui::EXT_MARKETPLACE_ID,
+                        iced::widget::operation::AbsoluteOffset {
+                            x: Some(0.0),
+                            y: Some(state.sidebar.ext_marketplace_scroll),
+                        },
+                    )
+                }
+                _ => iced::Task::none(),
+            };
             if matches!(tab, ExtTab::Marketplace | ExtTab::Stores) {
-                return fetch_catalog_task(state);
+                return iced::Task::batch([restore, fetch_catalog_task(state)]);
             }
+            return restore;
         }
         SidebarMsg::ExtensionCatalogRefreshAsked => {
             return fetch_store_catalogs_task(state);
