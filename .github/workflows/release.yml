@@ -224,7 +224,7 @@ jobs:
             build-essential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; toolchain pinned below
         with:
           toolchain: "1.100.1"
 
@@ -328,7 +328,7 @@ jobs:
           echo "Patched Cargo.toml to $VERSION"
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; toolchain pinned below
         with:
           toolchain: "1.100.1"
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -439,7 +439,7 @@ jobs:
           Write-Host "Patched Cargo.toml to $env:VERSION"
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; toolchain pinned below
         with:
           toolchain: "1.100.1"
 

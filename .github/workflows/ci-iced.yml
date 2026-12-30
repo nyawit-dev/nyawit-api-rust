@@ -65,7 +65,7 @@ jobs:
             build-essential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; toolchain pinned below
         with:
           toolchain: "1.100.1"
 
@@ -123,7 +123,7 @@ jobs:
             libxcb1-dev libxcb-xkb-dev libdbus-1-dev pkg-config cmake build-essential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; toolchain pinned below
         with:
           toolchain: "1.100.1"
 
@@ -132,10 +132,32 @@ jobs:
 
       # Both feature sets: distro packages build without the updater, and
       # tests must pass there too — on every supported OS.
+      # --no-fail-fast so one red binary cannot hide the rest, and every
+      # failing test is re-emitted as an ::error:: annotation: the job
+      # log needs repository access, the annotation does not, and a red
+      # gate that cannot name its failing test cannot be fixed.
       - name: Test
-        run: cargo test --workspace --all-targets
+        run: |
+          set +e
+          cargo test --workspace --all-targets --no-fail-fast 2>&1 | tee test-output.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E '^test .* FAILED$' test-output.log | sort -u | head -n 50 |
+              while IFS= read -r line; do echo "::error::failing $line"; done
+            grep -A 30 '^failures:$' test-output.log | head -n 80 |
+              while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit "$status"
       - name: Test (no default features)
-        run: cargo test --workspace --all-targets --no-default-features
+        run: |
+          set +e
+          cargo test --workspace --all-targets --no-default-features --no-fail-fast 2>&1 | tee test-output-nodefault.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E '^test .* FAILED$' test-output-nodefault.log | sort -u | head -n 50 |
+              while IFS= read -r line; do echo "::error::failing $line"; done
+          fi
+          exit "$status"
 
   lint:
     name: Lint · ${{ matrix.os }}
@@ -168,7 +190,7 @@ jobs:
             libxcb1-dev libxcb-xkb-dev libdbus-1-dev pkg-config cmake build-essential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; toolchain pinned below
         with:
           toolchain: "1.100.1"
           components: rustfmt, clippy
@@ -229,7 +251,7 @@ jobs:
             xvfb libgl1-mesa-dri mesa-vulkan-drivers
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; toolchain pinned below
         with:
           toolchain: "1.100.1"
 
@@ -272,7 +294,7 @@ jobs:
             libxcb1-dev libxcb-xkb-dev libdbus-1-dev pkg-config cmake build-essential
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; toolchain pinned below
         with:
           toolchain: "1.100.1"
 
@@ -304,7 +326,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; toolchain pinned below
         with:
           toolchain: "1.100.1"
 
@@ -403,7 +425,7 @@ jobs:
       - name: Workflow supply-chain guards
         run: |
           set -euo pipefail
-          if grep -RInE 'uses: [^@]+@(v[0-9]+|main|master)( |$)' .github/workflows/; then
+          if grep -RInE '^[[:space:]]*(-[[:space:]]+)?uses: [^./][^@]*@' .github/workflows/ | grep -vE '@[0-9a-f]{40}( |$)'; then
             echo "::error::unpinned action reference (pin by full commit SHA)" >&2
             exit 1
           fi
