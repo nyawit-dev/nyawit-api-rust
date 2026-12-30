@@ -2605,13 +2605,18 @@ fn scenario_dialog_screenshot() {
         fn execute(
             &self,
             vu: u32,
-            _reference: &str,
-            vars: &std::collections::BTreeMap<String, String>,
+            reference: &str,
+            _vars: &std::collections::BTreeMap<String, String>,
         ) -> RequestOutcome {
-            let body = if vars.contains_key("token") {
-                format!("{{\"data\":{{\"id\":{vu},\"status\":\"confirmed\"}}}}")
-            } else if vars.contains_key("user_id") {
+            // A little latency so a load run spans seconds and its
+            // series has a shape, like a real server's would. The
+            // body keys on the request, not the variables: variables
+            // persist across a user's rounds.
+            std::thread::sleep(Duration::from_millis(5));
+            let body = if reference.contains("login") {
                 format!("{{\"data\":{{\"token\":\"tok-{vu}\",\"user\":{{\"id\":{vu}}}}}}}")
+            } else if reference.contains("booking") && !reference.contains("cari") {
+                format!("{{\"data\":{{\"id\":{vu},\"status\":\"confirmed\"}}}}")
             } else {
                 format!("{{\"data\":{{\"id\":{vu}}}}}")
             };
@@ -2768,13 +2773,34 @@ fn scenario_dialog_screenshot() {
 
     // The mockup scenario, on disk where the sidebar reads it.
     let scenario = Scenario::from_yaml(
-        "info:\n  name: Register \u{2192} Booking\n  type: nyawit-scenario\n  version: 1\nmode: flow\nsimulation:\n  users: 100\n  ramp_up: 30s\n  duration: 2m\n  thresholds:\n    error_rate_max: 1%\n    p95_max: 800ms\nsteps:\n  - name: Register\n    set:\n      email: \"tester-{{run_id}}-{{vu}}@example.test\"\n    request: auth/register\n    extract:\n      - { var: user_id, from: \"$.data.id\" }\n  - name: Login\n    request: auth/login\n    extract:\n      - { var: token, from: \"$.data.token\" }\n  - name: Cari jadwal\n    request: booking/cari-jadwal\n    extract:\n      - { var: jadwal_id, from: \"$.data.id\" }\n  - name: Buat booking\n    request: booking/buat-booking\n",
+        "info:\n  name: Register \u{2192} Booking\n  type: nyawit-scenario\n  version: 1\nmode: flow\nsimulation:\n  users: 100\n  ramp_up: 30s\n  duration: 2m\n  thresholds:\n    error_rate_max: 1%\n    p95_max: 800ms\nsteps:\n  - name: Prepare unique identity\n    set:\n      email: \"tester-{{run_id}}-{{vu}}@example.test\"\n      password: \"Secret-{{run_id}}-{{vu}}\"\n  - name: Register\n    request: auth/register\n    extract:\n      - { var: user_id, from: \"$.data.id\" }\n  - name: Login\n    request: auth/login\n    extract:\n      - { var: token, from: \"$.data.token\" }\n  - name: Cari jadwal\n    request: booking/cari-jadwal\n    extract:\n      - { var: jadwal_id, from: \"$.data.id\" }\n  - name: Buat booking\n    request: booking/buat-booking\n",
     )
     .unwrap();
     nyawit_store::scenario_files::write_scenario(&root, "register-booking", &scenario).unwrap();
 
     // 2. Flow editor: step cards, run panel, one user one round.
     open_tab(&mut state);
+    {
+        let dialog = state.scenario_dialog.as_mut().unwrap();
+        dialog.users_text = "1".into();
+        dialog.iterations_text = "1".into();
+        dialog.revalidate();
+        assert!(dialog.validation.is_empty(), "{:?}", dialog.validation);
+    }
+    let _ = send(
+        &mut state,
+        Message::Scenario(crate::message::ScenarioMsg::Selected(
+            "register-booking".into(),
+        )),
+    );
+    {
+        let dialog = state.scenario_dialog.as_mut().unwrap();
+        dialog.users_text = "1".into();
+        dialog.iterations_text = "1".into();
+        dialog.target_label = "staging \u{b7} api.contoh.test".into();
+        dialog.target_is_local = false;
+        dialog.revalidate();
+    }
     shoot(&mut frames, &state, "02-editor-simulasi-flow.png");
 
     // Editor messages: add and remove a step, switch modes.
@@ -2796,7 +2822,10 @@ fn scenario_dialog_screenshot() {
     open_tab(&mut state);
     {
         let dialog = state.scenario_dialog.as_mut().unwrap();
-        dialog.draft.steps.truncate(2);
+        dialog.draft.steps.truncate(3);
+        dialog.users_text = "1".into();
+        dialog.iterations_text = "1".into();
+        dialog.revalidate();
         dialog.picker_open = true;
     }
     shoot(&mut frames, &state, "03-tambah-langkah.png");
@@ -2826,8 +2855,9 @@ fn scenario_dialog_screenshot() {
         &RunOverrides {
             mode: Some(ScenarioMode::Load),
             users: Some(20),
-            duration: None,
-            ramp_up: Some(Duration::from_millis(200)),
+            iterations_per_user: Some(50),
+            duration: Some(Duration::from_secs(2)),
+            ramp_up: Some(Duration::from_secs(1)),
             ..RunOverrides::default()
         },
         Vec::new(),

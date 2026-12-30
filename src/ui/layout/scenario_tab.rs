@@ -181,6 +181,9 @@ fn percent(value: f64) -> String {
 
 /// "30 detik" / "2 menit" / "1 jam 5 menit", through the catalog.
 fn human_duration(duration: Duration) -> String {
+    if duration < Duration::from_secs(1) {
+        return t!("scenario.milliseconds", count = duration.as_millis()).into_owned();
+    }
     let secs = duration.as_secs();
     if secs < 60 {
         return t!("scenario.seconds", count = secs).into_owned();
@@ -306,8 +309,8 @@ fn header<'a>(dialog: &'a ScenarioDialogState, t: &'static Tokens) -> Element<'a
         .align_y(Alignment::Center);
     if dialog.selected.is_some() {
         top = top.push(segmented(dialog, t));
+        top = top.push(run);
     }
-    top = top.push(run);
     top = top.push(tooltip(
         t,
         icon_button(t, icons::close(), IconSize::Small).on_press(send(ScenarioMsg::Closed)),
@@ -869,7 +872,8 @@ fn step_card<'a>(
     )
     .width(Length::Fixed(32.0))
     .height(Length::Fixed(32.0))
-    .center(Length::Fill)
+    .align_x(Alignment::Center)
+    .align_y(Alignment::Center)
     .style(move |_| container::Style {
         background: Some(Background::Color(number_color)),
         border: Border {
@@ -1220,12 +1224,16 @@ fn picker<'a>(dialog: &'a ScenarioDialogState, t: &'static Tokens) -> Element<'a
 
 fn run_panel<'a>(dialog: &'a ScenarioDialogState, t: &'static Tokens) -> Element<'a, Message> {
     let mut column = column![].spacing(SPACE_LG);
-    // Validation lives above the panel, never below the fold.
-    for error in dialog.panel_errors() {
-        column = column.push(banner(t, BannerTone::Error, error, Vec::new()));
+    // Validation lives above the panel, never below the fold. Panel
+    // errors are part of validation too; show each problem once.
+    let panel_errors = dialog.panel_errors();
+    for error in &panel_errors {
+        column = column.push(banner(t, BannerTone::Error, error.clone(), Vec::new()));
     }
     for error in &dialog.validation {
-        column = column.push(banner(t, BannerTone::Warning, error.clone(), Vec::new()));
+        if !panel_errors.contains(error) {
+            column = column.push(banner(t, BannerTone::Warning, error.clone(), Vec::new()));
+        }
     }
     column = column.push(match dialog.mode {
         ScenarioMode::Flow => flow_panel(dialog, t),
