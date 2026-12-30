@@ -429,6 +429,8 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
     }
     let panel_content: Element<Message> = match state.sidebar.panel {
         SidebarPanel::Collections => sidebar::collections::view(state),
+        SidebarPanel::Flows => sidebar::scenarios::view_for(state, nyawit_core::scenario::ScenarioMode::Flow),
+        SidebarPanel::LoadTest => sidebar::scenarios::view_for(state, nyawit_core::scenario::ScenarioMode::Load),
         SidebarPanel::History => sidebar::history::view(state),
         SidebarPanel::Environments => sidebar::environments::view(state),
         SidebarPanel::Git => sidebar::git::view(state),
@@ -492,11 +494,21 @@ fn left_panel(state: &AppState) -> Element<'_, Message> {
 type RailIcon = (SidebarPanel, Option<fn() -> icons::Icon>, String);
 
 fn icon_rail(state: &AppState) -> Element<'_, Message> {
-    let top_icons: [RailIcon; 5] = [
+    let top_icons: [RailIcon; 7] = [
         (
             SidebarPanel::Collections,
             Some(icons::collections),
             t!("sidebar.collections").to_string(),
+        ),
+        (
+            SidebarPanel::Flows,
+            Some(icons::play),
+            t!("scenario.menu_flows").to_string(),
+        ),
+        (
+            SidebarPanel::LoadTest,
+            Some(icons::timer),
+            t!("scenario.menu_load").to_string(),
         ),
         (
             SidebarPanel::History,
@@ -745,14 +757,16 @@ fn main_area<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message
                 sidebar::environments::main_view(state,)
             )
         ]
-    } else if state.scenario_dialog.is_some() {
-        // The scenario tester is a full tab in the main area, not a
-        // modal: the collection tree stays visible beside the step
-        // cards and the run panel.
-        column![
-            tab_bar::multi_tab_bar(state, !custom_frame(state), t),
-            crate::ui::widgets::typing_scope::typing_scope(scenario_tab::view(state, t))
-        ]
+    } else if matches!(
+        state.sidebar.panel,
+        SidebarPanel::Flows | SidebarPanel::LoadTest
+    ) && state.scenario_dialog.is_some()
+    {
+        // Dedicated Flows or Load Test workspace — completely separate menus,
+        // no competing HTTP request tab bar above them.
+        column![crate::ui::widgets::typing_scope::typing_scope(
+            scenario_tab::view(state, t)
+        )]
     } else if state.tabs.shows_start() {
         column![
             tab_bar::multi_tab_bar(state, !custom_frame(state), t),

@@ -20,11 +20,13 @@ use nyawit_core::contract::OpenApiContract;
 use nyawit_core::domain::collection::{Assertion, CollectionDefaults, SavedRequest};
 use nyawit_core::domain::environment::AppEnvironment;
 use nyawit_core::domain::group::ImportedCollection;
-use nyawit_core::domain::model::{Request, Scripts};
+use nyawit_core::domain::model::{BodyKind, Request, Scripts};
+use nyawit_core::domain::request::{KeyValue, RawBodyType};
 use nyawit_core::run::{HostGuard, Runner, SendOptions};
 use nyawit_core::scenario::{
-    HistoryEntry, LastResponse, ProgressCallback, RequestOutcome, RunControl, RunOverrides,
-    Scenario, ScenarioReport, StepExecutor, resolve_reference, run_scenario, scenario_cycle,
+    HistoryEntry, LastResponse, ProgressCallback, RequestOutcome, RequestOverride, RunControl,
+    RunOverrides, Scenario, ScenarioReport, StepExecutor, resolve_reference, run_scenario,
+    scenario_cycle,
 };
 use nyawit_core::script::{
     AssertionResult, Effect, ScriptError, ScriptHost, ScriptInput, ScriptResponse, VarScopes,
@@ -90,7 +92,8 @@ impl ScriptHost for Scripting {
 struct UserRuntime {
     scripting: Scripting,
     runner: Runner<ReqwestTransport>,
-    runtime: tokio::runtime::Runtime,
+    /// Fallback per-user runtime only if the shared runtime could not initialize.
+    fallback_runtime: Option<tokio::runtime::Runtime>,
 }
 
 /// Sends a collection's requests for scenario steps, one isolated
@@ -105,6 +108,11 @@ pub struct CollectionScenarioExecutor {
     aliases: Vec<(String, String)>,
     collection_vars: Vec<(String, String)>,
     config: ScenarioRuntimeConfig,
+    control: Option<RunControl>,
+    /// Build the shared Tokio runtime once for all virtual users (instead of
+    /// spawning 1,000 separate runtimes & I/O drivers for 1,000 users!).
+    shared_runtime: Option<Arc<tokio::runtime::Runtime>>,
+    cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
     users: Mutex<HashMap<u32, Arc<Mutex<UserRuntime>>>>,
 }
 
@@ -130,14 +138,48 @@ impl CollectionScenarioExecutor {
             .iter()
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
+        let shared_runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(
+                std::thread::available_parallelism()
+                    .map(|n| n.get().clamp(2, 8))
+                    .unwrap_or(4),
+            )
+            .enable_all()
+            .build()
+            .ok()
+            .map(Arc::new);
         Self {
             requests,
             paths,
             aliases: Vec::new(),
             collection_vars,
             config,
+            control: None,
+            shared_runtime,
+            cancel_rx: None,
             users: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Attaches a cooperative cancel handle with a SINGLE shared watch channel
+    /// so all 1,000 VUs abort immediately with zero per-request timer overhead.
+    pub fn with_control(mut self, control: RunControl) -> Self {
+        if let Some(rt) = &self.shared_runtime {
+            let (tx, rx) = tokio::sync::watch::channel(control.is_cancelled());
+            let ctrl = control.clone();
+            rt.spawn(async move {
+                while !ctrl.is_cancelled() {
+                    if tx.is_closed() {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                let _ = tx.send(true);
+            });
+            self.cancel_rx = Some(rx);
+        }
+        self.control = Some(control);
+        self
     }
 
     /// Adds file-path aliases scanned from the collection folder.
@@ -179,10 +221,16 @@ impl CollectionScenarioExecutor {
             Some(guard) => Engine::with_send_guard(guard.clone()),
             None => Engine::new(),
         };
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| format!("cannot start the async runtime: {e}"))?;
+        let fallback_runtime = if self.shared_runtime.is_none() {
+            Some(
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|e| format!("cannot start the async runtime: {e}"))?,
+            )
+        } else {
+            None
+        };
         let user = Arc::new(Mutex::new(UserRuntime {
             scripting: Scripting {
                 enabled: self.config.scripts_enabled,
@@ -196,7 +244,7 @@ impl CollectionScenarioExecutor {
                     ..SendOptions::default()
                 },
             ),
-            runtime,
+            fallback_runtime,
         }));
         users.insert(vu, user.clone());
         Ok(user)
@@ -241,15 +289,14 @@ impl CollectionScenarioExecutor {
         }
         env
     }
-}
 
-impl StepExecutor for CollectionScenarioExecutor {
-    #[allow(clippy::too_many_lines)] // resolve, scope, send, map outcome
-    fn execute(
+    #[allow(clippy::too_many_lines)] // resolve, scope, override, send, map outcome
+    fn execute_inner(
         &self,
         vu: u32,
         request_reference: &str,
         vars: &BTreeMap<String, String>,
+        override_: Option<&RequestOverride>,
     ) -> RequestOutcome {
         let candidates = self.request_paths();
         let Some(resolved) = resolve_reference(request_reference, &candidates) else {
@@ -277,6 +324,12 @@ impl StepExecutor for CollectionScenarioExecutor {
                 ..RequestOutcome::default()
             };
         };
+        if self.control.as_ref().is_some_and(RunControl::is_cancelled) {
+            return RequestOutcome {
+                error: Some("cancelled".to_owned()),
+                ..RequestOutcome::default()
+            };
+        }
         let user = match self.user_runtime(vu) {
             Ok(user) => user,
             Err(why) => {
@@ -288,6 +341,43 @@ impl StepExecutor for CollectionScenarioExecutor {
         };
         let mut model = Request::from(saved.clone());
         defaults.apply_to_model(&mut model);
+        if let Some(ov) = override_ {
+            if let Some(url) = ov.url.as_ref().filter(|u| !u.trim().is_empty()) {
+                model.url = url.trim().to_owned();
+            }
+            for (hk, hv) in &ov.headers {
+                let key = hk.trim();
+                if key.is_empty() {
+                    continue;
+                }
+                if let Some(existing) = model
+                    .headers
+                    .iter_mut()
+                    .find(|h| h.key.eq_ignore_ascii_case(key))
+                {
+                    existing.value = hv.clone();
+                    existing.enabled = true;
+                } else {
+                    model.headers.push(KeyValue {
+                        key: key.to_owned(),
+                        value: hv.clone(),
+                        enabled: true,
+                        ..KeyValue::new_empty()
+                    });
+                }
+            }
+            if let Some(body) = ov.body.as_ref().filter(|b| !b.is_empty()) {
+                model.body.text = body.clone();
+                if matches!(model.body.kind, BodyKind::None) {
+                    let trimmed = body.trim_start();
+                    model.body.kind = if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                        BodyKind::Raw(RawBodyType::Json)
+                    } else {
+                        BodyKind::Raw(RawBodyType::Text)
+                    };
+                }
+            }
+        }
         let mut env = self.scoped_env(defaults, vars);
         let scopes = VarScopes {
             collection: self.collection_vars.clone(),
@@ -309,15 +399,47 @@ impl StepExecutor for CollectionScenarioExecutor {
         let UserRuntime {
             scripting,
             runner,
-            runtime,
+            fallback_runtime,
         } = &mut *user;
-        let run = runtime.block_on(runner.run_scoped(
-            scripting,
-            &self.config.global,
-            model,
-            Some(&mut env),
-            &scopes,
-        ));
+        let run_future = async {
+            let send_fut = runner.run_scoped(
+                scripting,
+                &self.config.global,
+                model,
+                Some(&mut env),
+                &scopes,
+            );
+            if let Some(mut rx) = self.cancel_rx.clone() {
+                if *rx.borrow() {
+                    return None;
+                }
+                tokio::select! {
+                    res = send_fut => Some(res),
+                    _ = async {
+                        while !*rx.borrow() {
+                            if rx.changed().await.is_err() {
+                                std::future::pending::<()>().await;
+                            }
+                        }
+                    } => None,
+                }
+            } else {
+                Some(send_fut.await)
+            }
+        };
+        let run_opt = if let Some(rt) = &self.shared_runtime {
+            rt.block_on(run_future)
+        } else if let Some(rt) = fallback_runtime {
+            rt.block_on(run_future)
+        } else {
+            None
+        };
+        let Some(run) = run_opt else {
+            return RequestOutcome {
+                error: Some("cancelled".to_owned()),
+                ..RequestOutcome::default()
+            };
+        };
         let contract_violations = match (&self.config.contract, run.skipped) {
             (Some(contract), false) => {
                 let response = run.response.clone().unwrap_or_default();
@@ -380,6 +502,27 @@ impl StepExecutor for CollectionScenarioExecutor {
             contract_violations,
             skipped: run.skipped,
         }
+    }
+}
+
+impl StepExecutor for CollectionScenarioExecutor {
+    fn execute(
+        &self,
+        vu: u32,
+        request_reference: &str,
+        vars: &BTreeMap<String, String>,
+    ) -> RequestOutcome {
+        self.execute_inner(vu, request_reference, vars, None)
+    }
+
+    fn execute_with_override(
+        &self,
+        vu: u32,
+        request_reference: &str,
+        vars: &BTreeMap<String, String>,
+        override_: &RequestOverride,
+    ) -> RequestOutcome {
+        self.execute_inner(vu, request_reference, vars, Some(override_))
     }
 
     fn run_script(
@@ -469,7 +612,8 @@ pub fn run_collection_scenario(
         nyawit_store::scenario_files::read_scenario(root, reference).map_err(|e| vec![e])?;
     let (subflows, broken) = nyawit_store::scenario_files::read_all_scenarios(root);
     let executor = CollectionScenarioExecutor::new(imported, config)
-        .with_aliases(nyawit_store::scenario_files::request_file_aliases(root));
+        .with_aliases(nyawit_store::scenario_files::request_file_aliases(root))
+        .with_control(control.clone());
     let stems: Vec<String> = subflows.keys().cloned().collect();
     let mut errors = scenario.validate(&executor.request_paths(), &stems);
     for why in broken {

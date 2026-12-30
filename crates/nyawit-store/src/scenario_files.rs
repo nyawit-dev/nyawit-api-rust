@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nyawit_core::data_file::{self, DataKind, DataRow};
-use nyawit_core::scenario::{HistoryEntry, SCENARIOS_DIR, Scenario, scenario_slug};
+use nyawit_core::scenario::{HistoryEntry, SCENARIOS_DIR, Scenario, ScenarioMode, scenario_slug};
 
 /// One scenario file as listed: stem, display name, mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +23,8 @@ pub struct ScenarioFile {
     pub name: String,
     /// Relative path, `scenarios/<stem>.yml`.
     pub relative: String,
+    /// Scenario mode (`flow` or `load`) for separate sidebar menus.
+    pub mode: ScenarioMode,
     /// Why the file does not parse, when it does not.
     pub error: Option<String>,
 }
@@ -74,17 +76,18 @@ pub fn list_scenarios(root: &Path) -> Vec<ScenarioFile> {
                 .trim_end_matches(".yml")
                 .trim_end_matches(".yaml")
                 .to_owned();
-            let (display, error) = match fs::read_to_string(&path)
+            let (display, mode, error) = match fs::read_to_string(&path)
                 .map_err(|e| e.to_string())
                 .and_then(|text| Scenario::from_yaml(&text))
             {
-                Ok(scenario) => (scenario.info.name, None),
-                Err(why) => (stem.clone(), Some(why)),
+                Ok(scenario) => (scenario.info.name, scenario.mode, None),
+                Err(why) => (stem.clone(), ScenarioMode::Flow, Some(why)),
             };
             Some(ScenarioFile {
                 relative: format!("{SCENARIOS_DIR}/{name}"),
                 stem,
                 name: display,
+                mode,
                 error,
             })
         })
@@ -278,6 +281,256 @@ pub fn record_history(root: &Path, entry: HistoryEntry) -> Result<(), String> {
 /// Booking` (the request's display path); both must resolve to the
 /// same request. Returns `(alias, display_path)` pairs where they
 /// differ. Folder display names come from `folder.yml` when present.
+/// Lightweight metadata for one request file (name, method, url)
+/// read from the top lines only — never loads bodies, headers, or scripts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestFileMeta {
+    /// Display path matching the Collections tree, e.g. `CX.AgentAPI/Auth/Login`.
+    pub path: String,
+    /// Request display name.
+    pub name: String,
+    /// Uppercase HTTP method (`GET`, `POST`, ...), or empty if absent.
+    pub method: String,
+    /// Request URL template, or empty if absent.
+    pub url: String,
+}
+
+/// Walks a collection folder and collects lightweight metadata (folder path,
+/// display name, HTTP method, URL) for every `.yml`/`.yaml`/`.bru` request file
+/// without parsing full request bodies, headers, or scripts.
+pub fn request_file_meta(root: &Path) -> Vec<RequestFileMeta> {
+    fn clean_val(raw: &str) -> String {
+        raw.trim().trim_matches('"').trim_matches('\'').to_owned()
+    }
+    fn parse_yml_header(path: &Path) -> (Option<String>, Option<u32>, String, String) {
+        let Ok(file) = fs::File::open(path) else {
+            return (None, None, String::new(), String::new());
+        };
+        use std::io::{BufRead, BufReader};
+        let reader = BufReader::new(file);
+        let mut name: Option<String> = None;
+        let mut seq: Option<u32> = None;
+        let mut method = String::new();
+        let mut url = String::new();
+        let mut section = "";
+        for line in reader.lines().take(120).flatten() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            if !line.starts_with(char::is_whitespace) {
+                section = if trimmed.starts_with("info:") {
+                    "info"
+                } else if trimmed.starts_with("http:") {
+                    "http"
+                } else {
+                    ""
+                };
+                continue;
+            }
+            match section {
+                "info" => {
+                    if name.is_none()
+                        && let Some(v) = trimmed.strip_prefix("name:")
+                    {
+                        let val = clean_val(v);
+                        if !val.is_empty() {
+                            name = Some(val);
+                        }
+                    } else if seq.is_none()
+                        && let Some(v) = trimmed.strip_prefix("seq:")
+                    {
+                        seq = clean_val(v).parse::<u32>().ok();
+                    }
+                }
+                "http" => {
+                    if method.is_empty()
+                        && let Some(v) = trimmed.strip_prefix("method:")
+                    {
+                        method = clean_val(v).to_ascii_uppercase();
+                    } else if url.is_empty()
+                        && let Some(v) = trimmed.strip_prefix("url:")
+                    {
+                        url = clean_val(v);
+                    }
+                }
+                _ => {}
+            }
+            if name.is_some() && seq.is_some() && !method.is_empty() && !url.is_empty() {
+                break;
+            }
+        }
+        (name, seq, method, url)
+    }
+    fn parse_bru_header(path: &Path) -> (Option<String>, Option<u32>, String, String) {
+        let Ok(file) = fs::File::open(path) else {
+            return (None, None, String::new(), String::new());
+        };
+        use std::io::{BufRead, BufReader};
+        let reader = BufReader::new(file);
+        let mut name: Option<String> = None;
+        let mut seq: Option<u32> = None;
+        let mut method = String::new();
+        let mut url = String::new();
+        let mut section = "";
+        for line in reader.lines().take(120).flatten() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !line.starts_with(char::is_whitespace) {
+                if let Some(head) = trimmed.strip_suffix('{') {
+                    let key = head.trim().to_ascii_lowercase();
+                    if key == "meta" {
+                        section = "meta";
+                    } else if matches!(
+                        key.as_str(),
+                        "get" | "post" | "put" | "patch" | "delete" | "head" | "options"
+                    ) {
+                        method = key.to_ascii_uppercase();
+                        section = "http";
+                    } else {
+                        section = "";
+                    }
+                }
+                continue;
+            }
+            match section {
+                "meta" => {
+                    if name.is_none()
+                        && let Some(v) = trimmed.strip_prefix("name:")
+                    {
+                        let val = clean_val(v);
+                        if !val.is_empty() {
+                            name = Some(val);
+                        }
+                    } else if seq.is_none()
+                        && let Some(v) = trimmed.strip_prefix("seq:")
+                    {
+                        seq = clean_val(v).parse::<u32>().ok();
+                    }
+                }
+                "http" => {
+                    if url.is_empty()
+                        && let Some(v) = trimmed.strip_prefix("url:")
+                    {
+                        url = clean_val(v);
+                    }
+                }
+                _ => {}
+            }
+            if name.is_some() && seq.is_some() && !method.is_empty() && !url.is_empty() {
+                break;
+            }
+        }
+        (name, seq, method, url)
+    }
+    fn folder_display_meta(dir: &Path, fallback: &str) -> (String, Option<u32>) {
+        let yml = dir.join("folder.yml");
+        if yml.exists() {
+            let (n, seq, _, _) = parse_yml_header(&yml);
+            return (n.unwrap_or_else(|| fallback.to_owned()), seq);
+        }
+        let bru = dir.join("folder.bru");
+        if bru.exists() {
+            let (n, seq, _, _) = parse_bru_header(&bru);
+            return (n.unwrap_or_else(|| fallback.to_owned()), seq);
+        }
+        (fallback.to_owned(), None)
+    }
+    fn walk(root: &Path, dir: &Path, display_prefix: &str, out: &mut Vec<RequestFileMeta>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut folders: Vec<(Option<u32>, String, PathBuf)> = Vec::new();
+        let mut files: Vec<(Option<u32>, RequestFileMeta)> = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if dir == root
+                    && matches!(file_name.as_str(), "scenarios" | "environments" | ".nyawit")
+                    || file_name.starts_with('.')
+                {
+                    continue;
+                }
+                let (display, seq) = folder_display_meta(&path, &file_name);
+                folders.push((seq, display, path));
+                continue;
+            }
+            let is_yml = file_name.ends_with(".yml") || file_name.ends_with(".yaml");
+            let is_bru = file_name.ends_with(".bru");
+            if (!is_yml && !is_bru)
+                || matches!(
+                    file_name.as_str(),
+                    "folder.yml"
+                        | "folder.bru"
+                        | "opencollection.yml"
+                        | "collection.yml"
+                        | "collection.bru"
+                        | "bruno.json"
+                )
+            {
+                continue;
+            }
+            let stem = file_name
+                .strip_suffix(".yml")
+                .or_else(|| file_name.strip_suffix(".yaml"))
+                .or_else(|| file_name.strip_suffix(".bru"))
+                .unwrap_or(&file_name);
+            let (parsed_name, seq, method, url) = if is_yml {
+                parse_yml_header(&path)
+            } else {
+                parse_bru_header(&path)
+            };
+            let name = parsed_name.unwrap_or_else(|| stem.to_owned());
+            let full_path = if display_prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{display_prefix}/{name}")
+            };
+            files.push((
+                seq,
+                RequestFileMeta {
+                    path: full_path,
+                    name,
+                    method,
+                    url,
+                },
+            ));
+        }
+        // Match the Collections sidebar display order: `seq` first, then case-insensitive name.
+        folders.sort_by(|a, b| {
+            a.0.unwrap_or(u32::MAX)
+                .cmp(&b.0.unwrap_or(u32::MAX))
+                .then_with(|| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()))
+        });
+        files.sort_by(|a, b| {
+            a.0.unwrap_or(u32::MAX)
+                .cmp(&b.0.unwrap_or(u32::MAX))
+                .then_with(|| {
+                    a.1.name
+                        .to_ascii_lowercase()
+                        .cmp(&b.1.name.to_ascii_lowercase())
+                })
+        });
+        for (_, display, path) in folders {
+            let next_prefix = if display_prefix.is_empty() {
+                display
+            } else {
+                format!("{display_prefix}/{display}")
+            };
+            walk(root, &path, &next_prefix, out);
+        }
+        for (_, meta) in files {
+            out.push(meta);
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, "", &mut out);
+    out
+}
+
 pub fn request_file_aliases(root: &Path) -> Vec<(String, String)> {
     fn info_name(path: &Path) -> Option<String> {
         let text = fs::read_to_string(path).ok()?;
@@ -377,6 +630,45 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("temp dir");
         dir
+    }
+
+    #[test]
+    fn request_file_meta_reads_folders_methods_and_skips_special_dirs() {
+        let root = temp_root("meta");
+        fs::create_dir_all(root.join("agent-api/booking")).unwrap();
+        fs::create_dir_all(root.join("scenarios")).unwrap();
+        fs::write(
+            root.join("agent-api/folder.yml"),
+            "info:\n  name: CX.AgentAPI\n  type: folder\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("agent-api/booking/lookup.yml"),
+            "info:\n  name: CheckCustomerCreditLimitWarning\n  seq: 2\n  type: http\nhttp:\n  method: post\n  url: \"https://api.test/credit\"\nbody:\n  type: json\n  data: \"ignored\"\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("agent-api/booking/ping.bru"),
+            "meta {\n  name: AgentPassengerLookup\n  seq: 1\n  type: http\n}\n\ndelete {\n  url: https://api.test/ping\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("scenarios/flow.yml"),
+            "info:\n  name: Flow\n  type: nyawit-scenario\n",
+        )
+        .unwrap();
+
+        let items = request_file_meta(&root);
+        assert_eq!(items.len(), 2, "{items:?}");
+        // Respects `seq` order (1 before 2) just like the Collections sidebar!
+        assert_eq!(items[0].path, "CX.AgentAPI/booking/AgentPassengerLookup");
+        assert_eq!(items[0].method, "DELETE");
+        assert_eq!(items[0].url, "https://api.test/ping");
+        assert_eq!(items[1].path, "CX.AgentAPI/booking/CheckCustomerCreditLimitWarning");
+        assert_eq!(items[1].method, "POST");
+        assert_eq!(items[1].url, "https://api.test/credit");
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

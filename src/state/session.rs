@@ -200,6 +200,13 @@ pub struct AppSession {
     pub ext_dock_sidebar_collapsed: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ext_dock_panel_collapsed: bool,
+    /// Flows Inspector right panel width and Load Test left config geometry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flows_panel_width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_panel_width: Option<f32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub load_panel_collapsed: bool,
     /// Icon micro-motion off (Settings → General).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reduced_motion: bool,
@@ -260,6 +267,9 @@ impl Default for AppSession {
             ext_dock_panel_height: None,
             ext_dock_sidebar_collapsed: false,
             ext_dock_panel_collapsed: false,
+            flows_panel_width: None,
+            load_panel_width: None,
+            load_panel_collapsed: false,
             reduced_motion: false,
         }
     }

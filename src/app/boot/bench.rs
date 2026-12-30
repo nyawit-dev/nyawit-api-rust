@@ -2613,7 +2613,15 @@ fn scenario_dialog_screenshot() {
             // body keys on the request, not the variables: variables
             // persist across a user's rounds.
             std::thread::sleep(Duration::from_millis(5));
-            let body = if reference.contains("login") {
+            let is_err = reference.contains("arrival-list") && vu % 5 == 0;
+            let status = if is_err {
+                if vu % 10 == 0 { 500 } else { 401 }
+            } else {
+                201
+            };
+            let body = if is_err {
+                format!("{{\"error\":\"simulated failure\",\"vu\":{vu}}}")
+            } else if reference.contains("login") {
                 format!("{{\"data\":{{\"token\":\"tok-{vu}\",\"user\":{{\"id\":{vu}}}}}}}")
             } else if reference.contains("booking") && !reference.contains("cari") {
                 format!("{{\"data\":{{\"id\":{vu},\"status\":\"confirmed\"}}}}")
@@ -2621,7 +2629,7 @@ fn scenario_dialog_screenshot() {
                 format!("{{\"data\":{{\"id\":{vu}}}}}")
             };
             RequestOutcome {
-                status: 201,
+                status,
                 body,
                 duration: Duration::from_millis(3),
                 ..RequestOutcome::default()
@@ -2713,16 +2721,17 @@ fn scenario_dialog_screenshot() {
             .push(request);
     }
     let choices: Vec<crate::state::scenario::ScenarioRequestChoice> = [
-        ("auth/register", "Register", "POST", "/auth/register"),
-        ("auth/login", "Login", "POST", "/auth/login"),
-        (
-            "booking/cari-jadwal",
-            "Cari jadwal",
-            "GET",
-            "/booking/jadwal",
-        ),
-        ("booking/buat-booking", "Buat booking", "POST", "/booking"),
-        ("booking/checkout", "Checkout", "POST", "/checkout"),
+        ("CX.API/AffiliatePayment/affiliate-payments", "affiliate-payments", "GET", "{{cx_api_base_url}}/api/v1/affiliate-payments?AffiliateNo=string&CustomerId=0"),
+        ("CX.API/AgeGroup/list", "age-group-list", "GET", "/api/v1/age-groups"),
+        ("CX.API/ApprovalLog/list", "approval-log-list", "GET", "/api/v1/approval-logs"),
+        ("CX.API/Arrival/arrival-list", "arrival-list", "POST", "/api/v1/arrival-list"),
+        ("CX.API/Arrival/actual-time-arrival", "actual-time-arrival", "PUT", "/api/v1/actual-time-arrival"),
+        ("CX.API/Arrival/arrival-detail/{TripId}", "arrival-detail/{TripId}", "GET", "/api/v1/arrival-detail/{TripId}"),
+        ("CX.API/Auth/register", "Register", "POST", "/auth/register"),
+        ("CX.API/Auth/login", "Login", "POST", "/auth/login"),
+        ("CX.API/Booking/cari-jadwal", "Cari jadwal", "GET", "/booking/jadwal"),
+        ("CX.API/Booking/buat-booking", "Buat booking", "POST", "/booking"),
+        ("CX.API/Booking/CheckCustomerCreditLimitWarning", "CheckCustomerCreditLimitWarning", "POST", "/api/v1/check-customer-credit-limit-warning"),
     ]
     .into_iter()
     .map(
@@ -2745,6 +2754,8 @@ fn scenario_dialog_screenshot() {
         dialog.request_choices = choices.clone();
         dialog.target_label = "staging \u{b7} api.contoh.test".into();
         dialog.target_is_local = false;
+        dialog.load_expanded_folders.insert("CX.API".into());
+        dialog.load_expanded_folders.insert("CX.API/Arrival".into());
         dialog.revalidate();
         state.scenario_dialog = Some(dialog);
     };
@@ -2766,27 +2777,21 @@ fn scenario_dialog_screenshot() {
         eprintln!("SHOT {name}");
     };
 
-    // 1. Empty state: no scenario file yet, example offered.
+    // 1. Dedicated Flows left rail menu + clean empty state (no sample bloat!).
+    state.sidebar.panel = crate::message::SidebarPanel::Flows;
     open_tab(&mut state);
     assert!(state.scenario_dialog.as_ref().unwrap().selected.is_none());
-    shoot(&mut frames, &state, "01-awal-kosong.png");
+    shoot(&mut frames, &state, "01-flows-empty.png");
 
-    // The mockup scenario, on disk where the sidebar reads it.
+    // The mockup Flow scenario, on disk where the sidebar reads it.
     let scenario = Scenario::from_yaml(
-        "info:\n  name: Register \u{2192} Booking\n  type: nyawit-scenario\n  version: 1\nmode: flow\nsimulation:\n  users: 100\n  ramp_up: 30s\n  duration: 2m\n  thresholds:\n    error_rate_max: 1%\n    p95_max: 800ms\nsteps:\n  - name: Prepare unique identity\n    set:\n      email: \"tester-{{run_id}}-{{vu}}@example.test\"\n      password: \"Secret-{{run_id}}-{{vu}}\"\n  - name: Register\n    request: auth/register\n    extract:\n      - { var: user_id, from: \"$.data.id\" }\n  - name: Login\n    request: auth/login\n    extract:\n      - { var: token, from: \"$.data.token\" }\n  - name: Cari jadwal\n    request: booking/cari-jadwal\n    extract:\n      - { var: jadwal_id, from: \"$.data.id\" }\n  - name: Buat booking\n    request: booking/buat-booking\n",
+        "info:\n  name: Register \u{2192} Booking\n  type: nyawit-scenario\n  version: 1\nmode: flow\nsimulation:\n  users: 1\n  iterations_per_user: 1\n  thresholds:\n    error_rate_max: 1%\n    p95_max: 800ms\nsteps:\n  - name: Prepare unique account\n    set:\n      email: \"tester-{{run_id}}-{{vu}}@example.test\"\n      password: \"Secret-{{run_id}}-{{vu}}\"\n  - name: Register\n    request: CX.API/Auth/register\n    extract:\n      - { var: user_id, from: \"$.data.id\" }\n  - name: Login\n    request: CX.API/Auth/login\n    extract:\n      - { var: token, from: \"$.data.token\" }\n  - name: Cari jadwal\n    request: CX.API/Booking/cari-jadwal\n    extract:\n      - { var: jadwal_id, from: \"$.data.id\" }\n  - name: affiliate-payments\n    request: CX.API/AffiliatePayment/affiliate-payments\n",
     )
     .unwrap();
     nyawit_store::scenario_files::write_scenario(&root, "register-booking", &scenario).unwrap();
 
-    // 2. Flow editor: step cards, run panel, one user one round.
+    // 2. Clean Flow canvas + single sticky Run Flow button (no duplicate header button, no multi_tab_bar!).
     open_tab(&mut state);
-    {
-        let dialog = state.scenario_dialog.as_mut().unwrap();
-        dialog.users_text = "1".into();
-        dialog.iterations_text = "1".into();
-        dialog.revalidate();
-        assert!(dialog.validation.is_empty(), "{:?}", dialog.validation);
-    }
     let _ = send(
         &mut state,
         Message::Scenario(crate::message::ScenarioMsg::Selected(
@@ -2799,11 +2804,67 @@ fn scenario_dialog_screenshot() {
         dialog.iterations_text = "1".into();
         dialog.target_label = "staging \u{b7} api.contoh.test".into();
         dialog.target_is_local = false;
+        dialog.load_expanded_folders.insert("CX.API".into());
+        dialog.load_expanded_folders.insert("CX.API/Arrival".into());
+        dialog.env_var_names = vec![
+            "cx_agent_api_base_url".into(),
+            "cx_agent_api_token".into(),
+            "cx_api_base_url".into(),
+            "cx_api_token".into(),
+            "cx_public_api_base_url".into(),
+            "cx_public_api_token".into(),
+        ];
         dialog.revalidate();
+        assert!(dialog.validation.is_empty(), "{:?}", dialog.validation);
     }
-    shoot(&mut frames, &state, "02-editor-simulasi-flow.png");
+    shoot(&mut frames, &state, "02-flows-editor.png");
 
-    // Editor messages: add and remove a step, switch modes.
+    // 3. Exact Screenshot 4 stress test: inline picker at #3 + Set step Inspector + Advanced expanded!
+    let _ = send(
+        &mut state,
+        Message::Scenario(crate::message::ScenarioMsg::PickerInsertAt(2)),
+    );
+    let _ = send(
+        &mut state,
+        Message::Scenario(crate::message::ScenarioMsg::StepSelected(0)),
+    );
+    {
+        let dialog = state.scenario_dialog.as_mut().unwrap();
+        dialog.inspector_advanced_open = true;
+        dialog.picker_expanded_folders.insert("CX.API".into());
+        dialog.picker_expanded_folders.insert("CX.API/Arrival".into());
+    }
+    shoot(&mut frames, &state, "03-flows-inline-picker-inspector-set.png");
+
+    // 4. In-place Flow result (long URL must not overlap status!) + Response JSON click-to-extract tab!
+    let flow_report = run_scenario(
+        &scenario,
+        &std::collections::HashMap::new(),
+        &RunOverrides {
+            mode: Some(ScenarioMode::Flow),
+            users: Some(1),
+            iterations_per_user: Some(1),
+            ..RunOverrides::default()
+        },
+        Vec::new(),
+        &FakeApi,
+        &RunControl::new(),
+        None,
+    )
+    .unwrap();
+    {
+        let dialog = state.scenario_dialog.as_mut().unwrap();
+        dialog.picker_open = false;
+        dialog.picker_insert_at = None;
+        dialog.inspector_advanced_open = false;
+        dialog.report = Some(flow_report);
+        dialog.selected_step = Some(2);
+        dialog.inspector_open = true;
+        dialog.inspector_tab = crate::message::InspectorTab::Response;
+    }
+    shoot(&mut frames, &state, "04-flows-result-response-json.png");
+
+    // Editor messages sanity check: add & remove a delay step.
     let steps_before = state.scenario_dialog.as_ref().unwrap().draft.steps.len();
     let _ = send(
         &mut state,
@@ -2818,19 +2879,8 @@ fn scenario_dialog_screenshot() {
         Message::Scenario(crate::message::ScenarioMsg::StepRemoved(steps_before)),
     );
 
-    // 3. Picker open under the first two steps, as in the mockup.
-    open_tab(&mut state);
-    {
-        let dialog = state.scenario_dialog.as_mut().unwrap();
-        dialog.draft.steps.truncate(3);
-        dialog.users_text = "1".into();
-        dialog.iterations_text = "1".into();
-        dialog.revalidate();
-        dialog.picker_open = true;
-    }
-    shoot(&mut frames, &state, "03-tambah-langkah.png");
-
-    // 4. Performance panel: shapes, sliders, summary sentence.
+    // 5. Dedicated Load Test menu: empty dashboard + searchable request checklist!
+    state.sidebar.panel = crate::message::SidebarPanel::LoadTest;
     open_tab(&mut state);
     let _ = send(
         &mut state,
@@ -2840,17 +2890,49 @@ fn scenario_dialog_screenshot() {
     );
     {
         let dialog = state.scenario_dialog.as_mut().unwrap();
-        dialog.users_text = "100".into();
+        dialog.selected = None;
+        dialog.draft.steps.clear();
+        dialog.report = None;
+        dialog.users_text = "10".into();
         dialog.ramp_text = "30s".into();
-        dialog.duration_text = "2m".into();
+        dialog.duration_text = "1m".into();
         dialog.preset_text = "ramp-up".into();
+        dialog.load_expanded_folders.insert("CX.API".into());
+        dialog.load_expanded_folders.insert("CX.API/Arrival".into());
         dialog.revalidate();
     }
-    shoot(&mut frames, &state, "04-panel-performa.png");
+    // Guard: switching to Load Test must never rewrite `register-booking.yml`!
+    let (_, rb_check) = nyawit_store::scenario_files::read_scenario(&root, "register-booking").unwrap();
+    assert_eq!(rb_check.mode, ScenarioMode::Flow, "Flow file must stay mode: flow");
+    shoot(&mut frames, &state, "05-load-empty-checklist.png");
 
-    // 5. A finished load report: verdict, numbers, chart, step table.
+    // 5b. Modal dialog for adding existing collection requests one by one.
+    let _ = send(
+        &mut state,
+        Message::Scenario(crate::message::ScenarioMsg::LoadAddDialogToggled(true)),
+    );
+    shoot(&mut frames, &state, "05b-load-add-request-dialog.png");
+    let _ = send(
+        &mut state,
+        Message::Scenario(crate::message::ScenarioMsg::LoadAddDialogToggled(false)),
+    );
+
+    // 6. Create a Load Test file (separate mode on disk!), select 2 existing requests, show full dashboard!
+    let mut load_scenario = Scenario::from_yaml(
+        "info:\n  name: API Load Test\n  type: nyawit-scenario\n  version: 1\nmode: load\nsimulation:\n  users: 20\n  ramp_up: 10s\n  duration: 30s\n  thresholds:\n    error_rate_max: 1%\n    p95_max: 800ms\nsteps:\n  - name: Login\n    request: CX.API/Auth/login\n  - name: arrival-list\n    request: CX.API/Arrival/arrival-list\n",
+    )
+    .unwrap();
+    load_scenario.mode = ScenarioMode::Load;
+    nyawit_store::scenario_files::write_scenario(&root, "api-load-test", &load_scenario).unwrap();
+    open_tab(&mut state);
+    let _ = send(
+        &mut state,
+        Message::Scenario(crate::message::ScenarioMsg::Selected(
+            "api-load-test".into(),
+        )),
+    );
     let report = run_scenario(
-        &scenario,
+        &load_scenario,
         &std::collections::HashMap::new(),
         &RunOverrides {
             mode: Some(ScenarioMode::Load),
@@ -2866,13 +2948,105 @@ fn scenario_dialog_screenshot() {
         None,
     )
     .unwrap();
-    assert!(report.passed, "{report:?}");
-    let dialog = state.scenario_dialog.as_mut().unwrap();
-    dialog.report = Some(report);
-    dialog.history = vec![nyawit_core::scenario::HistoryEntry::from(
-        dialog.report.as_ref().unwrap(),
-    )];
-    shoot(&mut frames, &state, "05-hasil.png");
+    assert!(!report.results.is_empty(), "{report:?}");
+    let h1 = nyawit_core::scenario::HistoryEntry::from(&report);
+    let mut h2 = h1.clone();
+    h2.run_id = "run-prev".into();
+    h2.error_rate = 1.5;
+    h2.p95_ms = 240.0;
+    nyawit_store::scenario_files::record_history(&root, h2.clone()).unwrap();
+    nyawit_store::scenario_files::record_history(&root, h1.clone()).unwrap();
+    {
+        let dialog = state.scenario_dialog.as_mut().unwrap();
+        dialog.mode = ScenarioMode::Load;
+        dialog.report = Some(report);
+        dialog.history = vec![h1, h2];
+        dialog.chart_focus = None;
+        dialog.load_advanced_open = false;
+        dialog.target_label = "staging \u{b7} api.contoh.test".into();
+        dialog.target_is_local = false;
+        dialog.load_expanded_folders.insert("CX.API".into());
+        dialog.load_expanded_folders.insert("CX.API/Arrival".into());
+    }
+    shoot(&mut frames, &state, "06-load-dashboard-all.png");
+
+    // 7. Step Detail Modal Dialog: clean saved-request view + separated HTTP status & Success/Failed tabs!
+    let _ = send(
+        &mut state,
+        Message::Scenario(crate::message::ScenarioMsg::LoadStepDialogChanged(Some(
+            "arrival-list".into(),
+        ))),
+    );
+    shoot(&mut frames, &state, "07-load-step-detail-dialog.png");
+    let _ = send(
+        &mut state,
+        Message::Scenario(crate::message::ScenarioMsg::LoadStepDialogChanged(None)),
+    );
+
+    // 8. History comparison view.
+    let _ = send(
+        &mut state,
+        Message::Scenario(crate::message::ScenarioMsg::HistoryToggled),
+    );
+    shoot(&mut frames, &state, "08-history-compare.png");
+
+    // 9. Narrow viewport (1024x768) Flow editor stack check.
+    state.sidebar.panel = crate::message::SidebarPanel::Flows;
+    let _ = send(
+        &mut state,
+        Message::Scenario(crate::message::ScenarioMsg::HistoryToggled),
+    );
+    let _ = send(
+        &mut state,
+        Message::Scenario(crate::message::ScenarioMsg::Selected(
+            "register-booking".into(),
+        )),
+    );
+    {
+        let dialog = state.scenario_dialog.as_mut().unwrap();
+        dialog.mode = ScenarioMode::Flow;
+        dialog.report = None;
+        dialog.users_text = "1".into();
+        dialog.iterations_text = "1".into();
+        dialog.inspector_open = false;
+        dialog.revalidate();
+    }
+    state.chrome.window = Some(iced::Size::new(1024.0, 768.0));
+    let _ = frames.screenshot_frame_size(&state, 1024, 768);
+    let narrow_px = frames.screenshot_frame_size(&state, 1024, 768);
+    image::save_buffer(
+        out_dir.join("09-flows-narrow-1024.png"),
+        &narrow_px,
+        1024,
+        768,
+        image::ColorType::Rgba8,
+    )
+    .unwrap();
+    eprintln!("SHOT 09-flows-narrow-1024.png");
+
+    // 10. Light theme check (Flows).
+    state.chrome.window = Some(iced::Size::new(VIS_W as f32, VIS_H as f32));
+    state.theme_idx = 7;
+    crate::ui::theme::Palette::set_theme_idx(7);
+    shoot(&mut frames, &state, "10-flows-light.png");
+
+    // 11. Light theme check (Load Test dashboard).
+    state.sidebar.panel = crate::message::SidebarPanel::LoadTest;
+    let _ = send(
+        &mut state,
+        Message::Scenario(crate::message::ScenarioMsg::Selected(
+            "api-load-test".into(),
+        )),
+    );
+    {
+        let dialog = state.scenario_dialog.as_mut().unwrap();
+        dialog.mode = ScenarioMode::Load;
+        dialog.chart_focus = Some(2);
+    }
+    shoot(&mut frames, &state, "11-load-light.png");
+    state.theme_idx = 0;
+    crate::ui::theme::Palette::set_theme_idx(0);
+
     crate::i18n::set_locale("en");
     eprintln!("scenario screenshots in {}", out_dir.display());
 }

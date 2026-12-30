@@ -276,6 +276,10 @@ pub(crate) fn subscription(state: &AppState) -> Subscription<Message> {
     if state.boot_loading
         || state.tabs.active_tab().is_loading
         || !state.lazy.loading_groups.is_empty()
+        || state
+            .scenario_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.running)
     {
         all.push(
             iced::time::every(std::time::Duration::from_millis(100))

@@ -590,6 +590,8 @@ mod dirty_tests {
         use crate::message::{SettingsMsg, SidebarMsg, SidebarPanel};
         for panel in [
             SidebarPanel::Collections,
+            SidebarPanel::Flows,
+            SidebarPanel::LoadTest,
             SidebarPanel::History,
             SidebarPanel::Environments,
             SidebarPanel::Git,

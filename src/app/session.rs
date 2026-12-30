@@ -136,6 +136,9 @@ pub(crate) fn session_from_state(state: &AppState) -> AppSession {
         ext_dock_panel_height: Some(state.ext_dock_panel_height),
         ext_dock_sidebar_collapsed: state.ext_dock_sidebar_collapsed,
         ext_dock_panel_collapsed: state.ext_dock_panel_collapsed,
+        flows_panel_width: Some(state.flows_panel_width),
+        load_panel_width: Some(state.load_panel_width),
+        load_panel_collapsed: state.load_panel_collapsed,
         reduced_motion: state.reduced_motion,
     }
 }
@@ -272,6 +275,13 @@ pub(crate) fn restore_settings(state: &mut AppState, sess: &AppSession) {
         .map_or(240.0, crate::state::session::clamp_ext_dock_height);
     state.ext_dock_sidebar_collapsed = sess.ext_dock_sidebar_collapsed;
     state.ext_dock_panel_collapsed = sess.ext_dock_panel_collapsed;
+    state.flows_panel_width = sess
+        .flows_panel_width
+        .map_or(384.0, |w| w.clamp(300.0, 640.0));
+    state.load_panel_width = sess
+        .load_panel_width
+        .map_or(344.0, |w| w.clamp(264.0, 520.0));
+    state.load_panel_collapsed = sess.load_panel_collapsed;
     // The env override wins over the saved choice for this run only.
     state.reduced_motion =
         sess.reduced_motion || std::env::var_os("NYAWIT_REDUCED_MOTION").is_some_and(|v| v != "0");

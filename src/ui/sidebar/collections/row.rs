@@ -271,16 +271,11 @@ pub fn label_budget(row: &Row, width: f32) -> f32 {
         - actions_width(row)
 }
 
-/// The gutter a request's examples chevron sits in, borrowed from the
-/// row's indent so the method column never moves.
-fn chevron_gutter(row: &Row) -> f32 {
-    match row.kind {
-        RowKind::Request {
-            examples_expanded: Some(_),
-            ..
-        } => DISCLOSURE,
-        _ => 0.0,
-    }
+/// The gutter a request's examples chevron sits in.
+/// Always `0.0`: request rows no longer render the bordered `[>]` chip so
+/// clicking a lazy-loaded request never pops an arrow box next to the method.
+fn chevron_gutter(_row: &Row) -> f32 {
+    0.0
 }
 
 /// Room kept free at the right for the row's buttons.
@@ -329,23 +324,12 @@ fn lead_width(row: &Row) -> f32 {
 
 fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
     let lead: Element<'static, Message> = match &line.row.kind {
-        RowKind::Request {
-            method,
-            examples_expanded,
-            ..
-        } => {
-            let method = text(method.as_str().to_owned())
-                .size(TEXT_CAPTION)
-                .font(MONO)
-                .color(t.method_color(method.as_str()))
-                .width(*METHOD_COLUMN);
-            match examples_expanded {
-                Some(expanded) => row![examples_chevron(t, line.row.id.clone(), *expanded), method]
-                    .align_y(Alignment::Center)
-                    .into(),
-                None => method.into(),
-            }
-        }
+        RowKind::Request { method, .. } => text(method.as_str().to_owned())
+            .size(TEXT_CAPTION)
+            .font(MONO)
+            .color(t.method_color(method.as_str()))
+            .width(*METHOD_COLUMN)
+            .into(),
         RowKind::Collection { expanded, .. }
         | RowKind::Folder {
             expanded,
@@ -503,69 +487,6 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
 /// The chevron that shows or hides a request's saved examples. Its
 /// press is captured by the button, so the row's own click (open the
 /// request) never sees it.
-fn examples_chevron(
-    t: &'static Tokens,
-    request_id: String,
-    expanded: bool,
-) -> Element<'static, Message> {
-    let chevron = if expanded {
-        icons::chevron_down()
-    } else {
-        icons::chevron_right()
-    };
-    // Full-size glyph in the text color on a bordered chip, so the
-    // examples disclosure reads at a glance instead of vanishing
-    // into the row; the box (and so the method column) is unchanged.
-    // A plain `hover` fill was not enough: on a selected row
-    // (`accent_soft`) and on the canvas alike it sat within a shade
-    // of the row behind it, so the chevron still read as absent.
-    let chip = iced::widget::button(crate::ui::components::animated_icon(
-        container(chevron.size(ICON_LG).color(t.text))
-            .center_x(DISCLOSURE)
-            .center_y(DISCLOSURE),
-    ))
-    .on_press(Message::Sidebar(SidebarMsg::ExamplesToggled(request_id)))
-    .padding(0)
-    .width(DISCLOSURE)
-    .height(DISCLOSURE)
-    .style(move |_, status| examples_chevron_style(t, status));
-    tooltip(
-        t,
-        chip,
-        if expanded {
-            "Hide examples"
-        } else {
-            "Show examples"
-        },
-        None,
-    )
-}
-
-/// The examples chevron's chip: a `surface` fill with a
-/// `border_strong` outline at rest, so it separates from both the
-/// canvas and a selected row's `accent_soft`; hover deepens it.
-fn examples_chevron_style(
-    t: &Tokens,
-    status: iced::widget::button::Status,
-) -> iced::widget::button::Style {
-    use iced::widget::button::Status;
-    let hovered = matches!(status, Status::Hovered | Status::Pressed);
-    iced::widget::button::Style {
-        background: Some(Background::Color(if hovered {
-            t.surface_hover
-        } else {
-            t.surface
-        })),
-        text_color: t.text,
-        border: iced::Border {
-            color: t.border_strong,
-            width: 1.0,
-            radius: 4.0.into(),
-        },
-        ..Default::default()
-    }
-}
-
 /// The "…" menu button, after a Refresh button on collections imported
 /// from a URL.
 fn actions_button(t: &'static Tokens, item: &Row, open: bool) -> Element<'static, Message> {
@@ -880,25 +801,6 @@ mod tests {
             );
         }
         assert_eq!(*METHOD_COLUMN % SPACE_XS, 0.0, "on the spacing grid");
-    }
-
-    use crate::ui::theme::Tokens;
-    use iced::Background;
-
-    #[test]
-    fn the_examples_chevron_chip_separates_from_the_row_at_rest() {
-        for idx in 0..8 {
-            let t = Tokens::for_theme(idx);
-            let style = examples_chevron_style(t, iced::widget::button::Status::Active);
-            assert_eq!(
-                style.background,
-                Some(Background::Color(t.surface)),
-                "theme {idx}: chip fill is the surface color, not a faint hover tint"
-            );
-            assert_eq!(style.border.width, 1.0, "theme {idx}: chip is outlined");
-            assert_eq!(style.border.color, t.border_strong, "theme {idx}");
-            assert_eq!(style.text_color, t.text, "theme {idx}");
-        }
     }
 
     /// Clicking the `.bru` badge opens the migration detail (the

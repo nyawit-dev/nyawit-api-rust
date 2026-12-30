@@ -174,6 +174,7 @@ pub enum SidebarMsg {
     RequestOpenedInNewTab(String),
     /// Show or hide the saved examples nested under the request with
     /// this id (its chevron in the tree).
+    #[allow(dead_code)] // kept for tests / internal flows
     ExamplesToggled(String),
     #[allow(dead_code)] // kept for tests / internal flows
     NewCollection,
@@ -805,6 +806,8 @@ pub enum ConflictChoice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SidebarPanel {
     Collections,
+    Flows,
+    LoadTest,
     History,
     Environments,
     Git,
@@ -2534,24 +2537,62 @@ pub enum ToolsMsg {
 
 // ── Scenario tester ─────────────────────────────────────────────────────
 
-/// Messages for the scenario tester tab: the collection's scenarios,
-/// the step-card editor, the two run modes, live charts and reports.
-/// There is no Save message (edits autosave), no bare Delete (only
-/// `DeleteRequested` → `DeleteConfirmed`), and no guessed starter
-/// (the example is previewed, then approved).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtractField {
+    Var,
+    From,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssertField {
+    Expression,
+    Operator,
+    Value,
+}
+
+/// Active tab inside the right-hand Step Inspector drawer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InspectorTab {
+    #[default]
+    Main,
+    Response,
+}
+
+/// Messages for the scenario tester workspace: the left rail panel,
+/// the beginner-friendly Flow canvas, the right-hand Step Inspector
+/// with Response JSON click-to-extract, and Performance/Load runs.
 #[derive(Debug, Clone)]
 pub enum ScenarioMsg {
-    /// Open the tab on the collection with this id.
+    /// Switch the left rail to Scenarios and select this collection.
     Opened(String),
+    #[allow(dead_code)]
     Closed,
+    /// Change which collection the Scenarios sidebar lists.
+    CollectionSelected(String),
     Selected(String),
     /// Create an empty scenario and open the step picker on it.
     EmptyCreated,
+    /// Create a clean empty Flow or Load Test directly.
+    NewInMode(nyawit_core::scenario::ScenarioMode),
+    /// Toggle whether a collection request is checked for the Load Test.
+    #[allow(dead_code)]
+    LoadRequestToggled(String),
+    /// Filter text for the Load Test request checklist.
+    LoadSearchChanged(String),
+    /// Focus a single metric on the Load Test chart (`None` = all scaled).
+    #[allow(dead_code)]
+    ChartFocusChanged(Option<usize>),
+    /// Create a new scenario with a guided 1-request start.
+    #[allow(dead_code)]
+    QuickStartRequested,
     /// Match a Register → Booking example from this collection's
     /// requests and show it for approval; creates nothing yet.
+    #[allow(dead_code)]
     ExampleRequested,
     /// Create the scenario from the approved example preview.
     ExampleApproved,
+    /// Toggle whether a matched example request is included.
+    ExamplePreviewToggled(usize),
     /// Drop the example preview without creating anything.
     ExampleDismissed,
     RenameChanged(String),
@@ -2559,30 +2600,175 @@ pub enum ScenarioMsg {
     Duplicated,
     /// Ask to delete the selected scenario: shows the confirmation.
     DeleteRequested,
+    /// Delete a specific scenario stem (from the sidebar list).
+    #[allow(dead_code)]
+    DeleteStemRequested(String),
     /// The confirmation's confirm button: the only delete path.
     DeleteConfirmed,
     DeleteCancelled,
+    #[allow(dead_code)]
     ModeSelected(nyawit_core::scenario::ScenarioMode),
     UsersChanged(String),
+    IterationsChanged(String),
     DurationChanged(String),
     RampChanged(String),
+    ThinkChanged(String),
     PresetChanged(String),
+    FlowQuickPreset {
+        users: u32,
+        iterations: u32,
+    },
+    FlowAdvancedToggled,
+    FlowStopOnFailureToggled(bool),
+    #[allow(dead_code)]
+    ThresholdEditorToggled,
+    #[allow(dead_code)]
+    ThresholdErrorChanged(String),
+    #[allow(dead_code)]
+    ThresholdP95Changed(String),
+    #[allow(dead_code)]
+    ThresholdP99Changed(String),
+    #[allow(dead_code)]
+    ThresholdRpsChanged(String),
+    ThresholdQuickPreset,
+    #[allow(dead_code)]
+    LoadAdvancedToggled,
+    #[allow(dead_code)]
+    ExecutorChanged(nyawit_core::scenario::ExecutorKind),
+    #[allow(dead_code)]
+    TotalIterationsChanged(String),
+    #[allow(dead_code)]
+    AbortErrorChanged(String),
+    #[allow(dead_code)]
+    RequestTimeoutChanged(String),
+    #[allow(dead_code)]
+    MaxUsersChanged(String),
+    #[allow(dead_code)]
+    MaxDurationChanged(String),
+    #[allow(dead_code)]
+    MaxRequestsChanged(String),
     /// Open or close the "+ Add step" request picker.
     PickerToggled(bool),
+    /// Open the picker to insert right at `index`.
+    PickerInsertAt(usize),
+    /// Open the picker to replace step `index`'s request target.
+    PickerReplaceStep(usize),
+    /// Drag-resize the right-hand panel width.
+    PanelWidthChanged(f32),
     PickerSearchChanged(String),
-    /// A request was clicked in the picker: append it as a step.
+    /// Toggle technical non-request steps inside the picker.
+    PickerMoreToggled,
+    /// Expand or collapse a folder in the Flows request tree picker.
+    PickerFolderToggled(String),
+    /// Expand or collapse a folder in the Load Test request tree checklist.
+    LoadFolderToggled(String),
+    /// Drag-resize the Load Test left configuration pane width.
+    LoadPanelWidthChanged(f32),
+    /// Collapse or expand the Load Test left configuration pane for full-width telemetry.
+    LoadPanelCollapsedToggled,
+    /// Sliding time window for Load Test chart (`0` = All, `30` = 30s, `60` = 60s).
+    LoadWindowChanged(u64),
+    /// Scope Load Test KPIs, chart, and preview to `None` (All requests) or a single request label.
+    LoadScopeChanged(Option<String>),
+    /// Primary metric plotted on the Load Test chart (`0` = Users, `1` = Req/s, `2` = p95, `3` = Error %).
+    LoadChartMetricChanged(usize),
+    /// Pan the Load Test chart viewport (`None` = auto-follow latest edge, `Some(end_ms)` = pinned).
+    LoadChartPanChanged(Option<u64>),
+    /// Open or close the Load Test step detail modal dialog.
+    LoadStepDialogChanged(Option<String>),
+    /// Add a single request from the tree into the Load Test (no checkboxes; each row gets its own settings).
+    LoadRequestAdded(String),
+    /// Open or close the Load Test "Add request" modal dialog.
+    LoadAddDialogToggled(bool),
+    /// Filter samples in the Load Test step detail dialog (`0` = All, `1` = Success, `2` = Failed).
+    LoadResponseFilterChanged(u8),
+    /// Optional HTTP status code filter inside the step detail dialog (e.g. `"200"`, `"401"`, `"ERR"`).
+    LoadStatusFilterChanged(Option<String>),
+    /// Per-request custom variable overrides (`{{key}}` -> value) scoped to this step.
+    #[allow(dead_code)]
+    StepOverrideVarAdded(usize),
+    #[allow(dead_code)]
+    StepOverrideVarChanged(usize, usize, bool, String),
+    #[allow(dead_code)]
+    StepOverrideVarRemoved(usize, usize),
+    /// Per-request direct URL / body / header overrides.
+    #[allow(dead_code)]
+    StepOverrideUrlChanged(usize, String),
+    #[allow(dead_code)]
+    StepOverrideBodyChanged(usize, String),
+    #[allow(dead_code)]
+    StepOverrideHeaderAdded(usize),
+    #[allow(dead_code)]
+    StepOverrideHeaderChanged(usize, usize, bool, String),
+    #[allow(dead_code)]
+    StepOverrideHeaderRemoved(usize, usize),
+    /// A request was clicked in the picker: insert it as a step.
     RequestPicked(String),
-    /// Add a non-request step (set/delay/assert/loop/sub-flow/script)
-    /// from the picker's secondary row.
+    /// Add a non-request step (identity/set/delay/assert/loop/sub-flow/script).
     StepAdded(&'static str),
+    StepDuplicated(usize),
     StepRemoved(usize),
     StepMoved(usize, bool),
     StepNameChanged(usize, String),
     StepEnabledToggled(usize, bool),
-    /// A step card was selected.
+    #[allow(dead_code)]
+    StepRequestChanged(usize, String),
+    StepWhenChanged(usize, String),
+    StepOnFailureChanged(usize, Option<nyawit_core::scenario::OnFailure>),
+    StepThinkChanged(usize, String),
+    StepExtractAdded(usize),
+    StepExtractRemoved(usize, usize),
+    StepExtractChanged(usize, usize, ExtractField, String),
+    StepExtractOptionalToggled(usize, usize, bool),
+    /// One-click extract from a JSON leaf inside a Flow step's Response!
+    ExtractFromResponse {
+        step_index: usize,
+        var_name: String,
+        json_path: String,
+    },
+    /// Jump to and open the original saved request in Collections.
+    OpenSourceRequest(String),
+    /// Copy `{{var}}` to clipboard from a variable chip.
+    CopyVarTemplate(String),
+    StepAssertAdded(usize),
+    /// Add a beginner-friendly 1-click check preset (`ok`, `has_data`, `fast`).
+    StepAssertPresetAdded(usize, &'static str),
+    StepAssertRemoved(usize, usize),
+    StepAssertChanged(usize, usize, AssertField, String),
+    StepSetAdded(usize),
+    StepSetRemoved(usize, usize),
+    StepSetKeyChanged(usize, usize, String),
+    StepSetValueChanged(usize, usize, String),
+    StepDelayMinChanged(usize, String),
+    StepDelayMaxChanged(usize, String),
+    StepDelayPreset(usize, u64),
+    StepLoopMaxChanged(usize, String),
+    StepLoopIntervalChanged(usize, String),
+    StepLoopUntilChanged(usize, String),
+    StepLoopRequestChanged(usize, String),
+    StepSubflowChanged(usize, String),
+    StepScriptChanged(usize, String),
+    /// Select a step card and open it in the right Step Inspector.
     StepSelected(usize),
-    /// Open (`Some(index)`) or close (`None`) a step's detail sheet.
+    /// Switch tab inside the right Step Inspector.
+    InspectorTabSelected(InspectorTab),
+    /// Toggle the folded Advanced section inside the Step Inspector.
+    InspectorAdvancedToggled,
+    /// Run a 1-user, 1-round smoke check before committing to a load run.
+    SmokeCheckRequested,
+    /// Close the Step Inspector and return to the Run panel.
+    InspectorClosed,
+    /// Open (`Some(index)`) or close (`None`) a step's inspector.
+    #[allow(dead_code)]
     StepDetailToggled(Option<usize>),
+    /// Highlight a variable's producer and consumer cards on the canvas.
+    HighlightVarToggled(String),
+    /// Toggle visibility of one series on the combined chart.
+    #[allow(dead_code)]
+    ChartSeriesToggled(usize),
+    /// Expand or collapse a step's full breakdown in the result table.
+    #[allow(dead_code)]
+    ResultStepToggled(String),
     RunRequested,
     /// The load confirmation's confirm button: run the load now.
     LoadConfirmed,
@@ -2592,9 +2778,11 @@ pub enum ScenarioMsg {
         generation: u64,
         result: Result<Box<nyawit_core::scenario::ScenarioReport>, String>,
     },
-    /// Dismiss the shown report.
+    /// Dismiss the shown load report.
     ResultDismissed,
     HistoryToggled,
+    HistoryFilterToggled,
+    HistoryCompareToggled(usize),
     ExportMenuToggled,
     ExportReport(crate::state::scenario::ScenarioReportKind),
     ReportSaved(Result<String, String>),

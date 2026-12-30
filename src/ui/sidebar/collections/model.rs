@@ -148,12 +148,12 @@ pub fn rows(state: &AppState) -> Vec<Row> {
         });
         if expanded {
             index.push_children(state, &mut out, &collection.id, &collection.id, true, 1);
-            push_scenarios(state, &mut out, &collection.id, &collection.name);
         }
     }
     out
 }
 
+#[allow(dead_code)]
 /// The Scenarios group of one open collection, below its requests:
 /// the heading (with its "+" action in the row view), then one row
 /// per `scenarios/*.yml`, or the guiding empty row. The group shows
@@ -199,6 +199,7 @@ fn push_scenarios(state: &AppState, out: &mut Vec<Row>, collection_id: &str, nam
 /// `app::update::scenario`, which opens the scenario tab on the same
 /// folder; the two must agree or the tree would list another
 /// collection's scenarios.
+#[allow(dead_code)]
 fn collection_root(state: &AppState, collection_id: &str, name: &str) -> PathBuf {
     state
         .folder_collections
@@ -220,6 +221,7 @@ fn collection_root(state: &AppState, collection_id: &str, name: &str) -> PathBuf
 /// Creating, renaming, deleting or saving a scenario changes the
 /// signature, and those messages also bump the tree generation, so
 /// the tree follows the tab without a watcher.
+#[allow(dead_code)]
 fn scenario_files(root: &Path) -> Vec<nyawit_store::scenario_files::ScenarioFile> {
     use std::hash::{Hash as _, Hasher as _};
 

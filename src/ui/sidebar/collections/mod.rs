@@ -338,9 +338,9 @@ mod tests {
     fn only_rows_near_the_viewport_are_built() {
         let dir = TempDir::new("tree-window");
         let mut state = big_tree(&dir);
-        // The collection, its requests, then the Scenarios group
-        // heading and its guiding empty row.
-        let rows = REQUESTS + 3;
+        // The collection and its requests (scenarios live in the
+        // dedicated Scenarios rail menu, not inside the request tree).
+        let rows = REQUESTS + 1;
         let extent = rows as f32 * ROW_HEIGHT + 2.0 * SPACE_XS;
 
         let top = frame(&state);
@@ -414,11 +414,11 @@ mod tests {
         }
     }
 
-    /// The Scenarios group sits in the tree under the collection's
-    /// requests: heading always, one row per scenario file, and the
-    /// guiding create row while there are none.
+    /// Scenarios now live in the dedicated left rail menu
+    /// (`SidebarPanel::Scenarios`) rather than cluttering the
+    /// collections request tree.
     #[test]
-    fn the_scenarios_group_lists_scenario_files_and_guides_when_empty() {
+    fn the_collections_tree_keeps_requests_separate_from_scenarios() {
         let dir = TempDir::new("tree-scenarios");
         let root = dir.path().join("booking-api");
         std::fs::create_dir_all(&root).unwrap();
@@ -438,33 +438,11 @@ mod tests {
         state.folder_collections.insert("c".into(), root.clone());
         state.sidebar.expanded.insert("c".into());
 
-        let empty = frame(&state);
+        let shown = frame(&state);
         assert!(
-            empty.texts.iter().any(|t| t == "Scenarios"),
-            "{:?}",
-            empty.texts
-        );
-        assert!(
-            empty.texts.iter().any(|t| t == "Create scenario"),
-            "empty group guides to the first scenario: {:?}",
-            empty.texts
-        );
-
-        nyawit_store::scenario_files::create_scenario(&root, "Register Booking").unwrap();
-        // A fresh tree generation, as the create message would bump.
-        state
-            .tree_generation
-            .set(state.tree_generation.get().wrapping_add(1));
-        let listed = frame(&state);
-        assert!(
-            listed.texts.iter().any(|t| t == "Register Booking"),
-            "{:?}",
-            listed.texts
-        );
-        assert!(
-            !listed.texts.iter().any(|t| t == "Create scenario"),
-            "the guiding row leaves once a scenario exists: {:?}",
-            listed.texts
+            !shown.texts.iter().any(|t| t == "Scenarios"),
+            "scenarios live in the rail menu, not inside requests: {:?}",
+            shown.texts
         );
     }
 

@@ -31,19 +31,9 @@ nyawit-script = { path = "crates/nyawit-script" }
 nyawit-store = { path = "crates/nyawit-store" }
 nyawit-testkit = { path = "crates/nyawit-testkit" }
 nyawit-update = { path = "crates/nyawit-update" }
-# The pre-request/test scripting language: Nyawit Dev's own engine, a
-# workspace crate (GPL-3.0-or-later, like the rest of Nyawit API's own
-# code). Scripts are written in it over the standard Nyawit surface;
-# Bruno/Postman JavaScript is not run.
 nyawit-engine = { path = "crates/nyawit-engine" }
-# The blocking HTTP client behind `send_request` in scripts.
-# rustls-no-provider: its provider is the same aws-lc as reqwest/tonic,
-# installed explicitly in nyawit-script; the "rustls" feature pulls ring.
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "platform-verifier", "json"] }
 
-# nyawit-http decodes response bodies itself, so the wire headers and size
-# survive and the size cap applies to the decoded body.
-# Environment secrets at rest (AES-256-GCM; already in the tree transitively).
 aes-gcm = "0.11"
 async-compression = { version = "0.4", features = ["tokio", "gzip", "zlib", "brotli", "zstd"] }
 base64 = "0.23" # reqwest/tonic still on 0.22
@@ -51,20 +41,12 @@ bytes = "1"
 dirs = "7"
 flate2 = "1"
 futures-util = "0.3"
-# Remote Git via the git CLI (clone/fetch/push), libgit2 for local
-# operations only: no https/ssh/vendored-openssl, so the OpenSSL
-# stack is not built in.
 git2 = { version = "0.22", default-features = false, features = ["vendored-libgit2"] }
 hmac = "0.13"
 md-5 = "0.11"
 sha1 = "0.11"
 log = "0.4"
-# Global allocator for both binaries (see src/main.rs): measured faster
-# than the system allocator on the app's allocation-heavy work and
-# supported on every release platform, unlike jemalloc (no Windows).
 mimalloc = { version = "3", default-features = false }
-# gRPC client (reflection + dynamic unary calls; see nyawit-http::grpc).
-# tonic 0.14 splits the prost codec into tonic-prost.
 prost = "0.14"
 prost-reflect = { version = "0.16", features = ["serde"] }
 prost-types = "0.14"
@@ -80,7 +62,6 @@ reqwest = { version = "0.13", default-features = false, features = [
     "rustls-native-certs",
     "socks",
 ] }
-# aws-lc is the one crypto provider linked in; reqwest and tungstenite share it.
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs"] }
 self-replace = "1"
 serde = { version = "1", features = ["derive"] }
@@ -90,7 +71,6 @@ serde_yaml_bw = "2"
 sha2 = "0.11"
 tar = "0.4"
 thiserror = "2"
-# Members pick the runtime features they use.
 tokio = { version = "1", default-features = false }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
@@ -108,11 +88,11 @@ uuid = { version = "1", features = ["v4"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]
-unsafe_code = "deny" # deny (not forbid): one scoped allow for env set_var at process start in main.rs
+unsafe_code = "deny"
 unreachable_pub = "warn"
 
 [workspace.lints.clippy]
-missing_const_for_thread_local = "allow" # false positive in clippy 1.100 on `const { ... }` blocks
+missing_const_for_thread_local = "allow"
 assigning_clones = "warn"
 cast_lossless = "warn"
 cast_possible_truncation = "warn"
@@ -142,49 +122,20 @@ unnested_or_patterns = "warn"
 unused_self = "warn"
 
 [features]
-# The default build ships the in-app updater: Settings → Updates checks GitHub
-# releases, and a newer release can replace the running binary. The launch
-# check itself is opt-in.
-#
-# Distro packages build with `--no-default-features`. The package manager owns
-# /usr/bin/nyawit and delivers updates, so for those builds the updater, its
-# boot-time check and its archive/swapping dependencies are compiled out
-# entirely — nothing in the binary can overwrite a package-owned file.
 default = ["self-update"]
 self-update = ["dep:nyawit-update"]
 
 [dependencies]
-# GUI
-# image-without-codecs, not "image": the latter enables image/default (every
-# format, avif included) while the only picture shown is the PNG logo, whose
-# decoder comes from the png-only image dependency below. The svg widget
-# renders icon-extension packs (SVG paths, recoloured to the theme); the
-# built-in icons stay the lucide font.
 iced = { version = "0.14", features = ["tokio", "advanced", "image-without-codecs", "svg"] }
 iced_core = "0.14"
-# Glyph advances for label overflow prediction (see ui/tree_label.rs)
 ttf-parser = "0.25"
-# Nyawit Dev's own editor (component library + highlight registry +
-# Forest theme), used by the iced adapter for scripts and the response viewer.
 nyawit-editor = { version = "0.4.0", features = ["tree-sitter-all"] }
-# Nyawit Dev's component catalog (framework-agnostic models); the Git
-# Log lane graph is drawn by the iced adapter from the GitLogGraph
-# model here.
 nyawit-components = "0.4.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
-
-# HTTP client
 reqwest.workspace = true
-
-# Async runtime (trimmed: task/select/sync/fs only — net, io, signal and
-# process come transitively only if someone actually needs them)
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time", "fs"] }
-# Cooperative cancellation for background jobs (CancellationToken)
 tokio-util.workspace = true
 futures-util.workspace = true
-
-# Domain model and templating, import/export formats, git-backed
-# collections, the HTTP/WebSocket transport and SQLite storage
 nyawit-commands.workspace = true
 nyawit-core.workspace = true
 nyawit-extensions.workspace = true
@@ -192,20 +143,11 @@ nyawit-formats.workspace = true
 nyawit-git.workspace = true
 nyawit-http.workspace = true
 nyawit-store.workspace = true
-
-# Serialisation
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml_bw.workspace = true
-
-# Inline file data in form fields
 base64.workspace = true
-
-# In-app self-update (feature `self-update`, on by default). Optional so
-# package-manager builds (`--no-default-features`) drop it entirely.
 nyawit-update = { workspace = true, optional = true }
-
-# Misc
 mimalloc.workspace = true
 uuid.workspace = true
 chrono = { version = "0.4", features = ["serde"] }
@@ -213,22 +155,13 @@ log.workspace = true
 dirs.workspace = true
 open = "5"
 rfd = "0.18"
-# Bruno Share ▸ Export ZIP.
 zip.workspace = true
-
-# Response preview: spreadsheet (pure Rust). HTML responses are converted to
-# readable text instead of embedding a native web engine.
 calamine = "0.41"
-
-# Pre-request and test scripts, through nyawit-engine.
 nyawit-script.workspace = true
 
 [dev-dependencies]
 nyawit-testkit.workspace = true
-# Tests drive the app's tasks to completion.
 iced_runtime = "0.14"
-
-# The spreadsheet tests hand-build a minimal .xlsx at runtime.
 zip.workspace = true
 
 [lints]

@@ -204,6 +204,10 @@ pub struct AppState {
     /// Either extension dock folded to its slim reopen bar.
     pub ext_dock_sidebar_collapsed: bool,
     pub ext_dock_panel_collapsed: bool,
+    /// Remembered Flows right inspector width and Load Test left config width/collapse.
+    pub flows_panel_width: f32,
+    pub load_panel_width: f32,
+    pub load_panel_collapsed: bool,
     /// Settings → General: icon micro-motion off (also honoured from
     /// `NYAWIT_REDUCED_MOTION=1` at boot).
     pub reduced_motion: bool,

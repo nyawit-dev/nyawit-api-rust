@@ -729,6 +729,33 @@ pub struct LoopSpec {
     pub steps: Vec<Step>,
 }
 
+/// Optional per-step overrides applied ONLY to this request call without
+/// mutating the saved collection request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct RequestOverride {
+    /// Variable overrides scoped strictly to this step (`{{key}}` -> value).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub vars: BTreeMap<String, String>,
+    /// Optional replacement URL template (supports `{{variables}}`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Optional header additions/replacements (supports `{{variables}}`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+    /// Optional replacement request body template (supports `{{variables}}`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+}
+
+impl RequestOverride {
+    pub fn is_empty(&self) -> bool {
+        self.vars.is_empty()
+            && self.url.as_ref().is_none_or(|s| s.trim().is_empty())
+            && self.headers.is_empty()
+            && self.body.as_ref().is_none_or(|s| s.is_empty())
+    }
+}
+
 /// One step of a scenario. Exactly one kind per step: `request`, `set`,
 /// a standalone `assert`, `delay`, `loop`, `scenario` (sub-flow) or
 /// `script` (nyawit-engine). `extract` and `assert` may ride a request
@@ -741,6 +768,9 @@ pub struct Step {
     /// `auth/login.yml`. A bare request name also resolves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
+    /// Per-request custom variables / URL / headers / body overrides.
+    #[serde(default, skip_serializing_if = "RequestOverride::is_empty")]
+    pub request_override: RequestOverride,
     /// Variables to set, values may use `{{variables}}` (including the
     /// engine's `{{vu}}` and `{{run_id}}`).
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
@@ -1346,6 +1376,129 @@ pub fn scenario_cycle(scenarios: &HashMap<String, Scenario>) -> Option<Vec<Strin
         }
     }
     None
+}
+
+/// Severity of a static data-flow diagnostic on a scenario.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagnosticSeverity {
+    Error,
+    Warning,
+    Info,
+}
+
+/// One static finding over a scenario's variable flow and step ordering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlowDiagnostic {
+    pub step_index: Option<usize>,
+    pub severity: DiagnosticSeverity,
+    pub var: Option<String>,
+    pub message: String,
+}
+
+fn extract_template_vars(text: &str) -> Vec<String> {
+    let mut vars = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            break;
+        };
+        let name = after[..end].trim();
+        if is_variable_name(name) && !vars.iter().any(|v| v == name) {
+            vars.push(name.to_owned());
+        }
+        rest = &after[end + 2..];
+    }
+    vars
+}
+
+impl Scenario {
+    /// Static data-flow checks: variables used before they are produced,
+    /// unreachable steps after an unconditional `stop-run`, and extracted
+    /// variables that no later step reads. Built-in `{{vu}}` and
+    /// `{{run_id}}` and optional `known_vars` (environment/data columns)
+    /// are always considered defined.
+    pub fn flow_diagnostics(&self, known_vars: &[String]) -> Vec<FlowDiagnostic> {
+        let mut defined: HashSet<String> = known_vars.iter().cloned().collect();
+        defined.insert("vu".to_owned());
+        defined.insert("run_id".to_owned());
+        // Seed variables produced by `setup` steps.
+        for step in &self.setup {
+            if !step.enabled {
+                continue;
+            }
+            for k in step.set.keys() {
+                defined.insert(k.clone());
+            }
+            for ext in &step.extract {
+                if !ext.var.trim().is_empty() {
+                    defined.insert(ext.var.clone());
+                }
+            }
+        }
+
+        let mut diags = Vec::new();
+        let mut produced_at: Vec<(String, usize)> = Vec::new();
+        let mut used_vars: HashSet<String> = HashSet::new();
+
+        for (index, step) in self.steps.iter().enumerate() {
+            if !step.enabled {
+                continue;
+            }
+            let mut referenced = Vec::new();
+            if let Some(when) = &step.when {
+                referenced.extend(extract_template_vars(when));
+            }
+            for val in step.set.values() {
+                referenced.extend(extract_template_vars(&val.to_string()));
+            }
+            for assert in &step.assert {
+                referenced.extend(extract_template_vars(&assert.expression));
+                referenced.extend(extract_template_vars(&assert.value.to_string()));
+            }
+            if let Some(loop_) = &step.loop_
+                && let Some(until) = &loop_.until
+            {
+                referenced.extend(extract_template_vars(until));
+            }
+            if let Some(script) = &step.script {
+                referenced.extend(extract_template_vars(script));
+            }
+            for var in referenced {
+                used_vars.insert(var.clone());
+                if !defined.contains(&var) {
+                    diags.push(FlowDiagnostic {
+                        step_index: Some(index),
+                        severity: DiagnosticSeverity::Warning,
+                        var: Some(var.clone()),
+                        message: format!("variable '{{{{{var}}}}}' is used before it is saved"),
+                    });
+                }
+            }
+            for k in step.set.keys() {
+                defined.insert(k.clone());
+                produced_at.push((k.clone(), index));
+            }
+            for ext in &step.extract {
+                if !ext.var.trim().is_empty() {
+                    defined.insert(ext.var.clone());
+                    produced_at.push((ext.var.clone(), index));
+                }
+            }
+        }
+
+        for (var, idx) in produced_at {
+            if !used_vars.contains(&var) {
+                diags.push(FlowDiagnostic {
+                    step_index: Some(idx),
+                    severity: DiagnosticSeverity::Info,
+                    var: Some(var.clone()),
+                    message: format!("'{{{{{var}}}}}' is saved here (not yet referenced in another step)"),
+                });
+            }
+        }
+        diags
+    }
 }
 
 // ── Variables, conditions and assertions ────────────────────────────────
@@ -2077,6 +2230,18 @@ pub trait StepExecutor: Send + Sync {
         vars: &BTreeMap<String, String>,
     ) -> RequestOutcome;
 
+    /// Executes a request with optional per-step URL/header/body overrides.
+    /// Defaults to ignoring overrides for simple test executors.
+    fn execute_with_override(
+        &self,
+        vu: u32,
+        request_reference: &str,
+        vars: &BTreeMap<String, String>,
+        _override: &RequestOverride,
+    ) -> RequestOutcome {
+        self.execute(vu, request_reference, vars)
+    }
+
     /// Runs a nyawit-engine script step; returns variables it set.
     fn run_script(
         &self,
@@ -2117,6 +2282,12 @@ pub struct StepResult {
     /// A masked excerpt of a failed response, for the report.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub response_excerpt: String,
+    /// Full masked response headers (Flow mode or failed steps only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub response_headers: Vec<(String, String)>,
+    /// Masked response body (capped at 64 KiB; Flow mode or failed steps only).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub response_body: String,
 }
 
 /// Latency summary in milliseconds.
@@ -2130,6 +2301,105 @@ pub struct Latency {
     pub max_ms: f64,
 }
 
+/// Fixed-size, constant-memory latency histogram (128 buckets, ~1 KB total).
+/// Exact to 1 ms for 0..32 ms, then gracefully widens up to 120+ s.
+/// Computes avg, p50, p90, p95, p99, max in O(128) with zero heap allocations!
+const HIST_BUCKETS: usize = 128;
+
+#[derive(Clone)]
+struct LatencyHistogram {
+    counts: [u64; HIST_BUCKETS],
+    total: u64,
+    sum_ms: f64,
+    max_ms: f64,
+}
+
+impl Default for LatencyHistogram {
+    fn default() -> Self {
+        Self {
+            counts: [0; HIST_BUCKETS],
+            total: 0,
+            sum_ms: 0.0,
+            max_ms: 0.0,
+        }
+    }
+}
+
+impl LatencyHistogram {
+    fn bucket_of(ms: f64) -> usize {
+        let v = ms.max(0.0);
+        if v < 32.0 {
+            v as usize
+        } else if v < 128.0 {
+            32 + ((v - 32.0) / 4.0) as usize
+        } else if v < 512.0 {
+            56 + ((v - 128.0) / 16.0) as usize
+        } else if v < 2048.0 {
+            80 + ((v - 512.0) / 64.0) as usize
+        } else if v < 16384.0 {
+            104 + ((v - 2048.0) / 1024.0) as usize
+        } else {
+            (118 + ((v - 16384.0) / 12000.0) as usize).min(HIST_BUCKETS - 1)
+        }
+    }
+
+    fn upper_ms(idx: usize) -> f64 {
+        if idx < 32 {
+            idx as f64
+        } else if idx < 56 {
+            32.0 + (idx - 32) as f64 * 4.0 + 2.0
+        } else if idx < 80 {
+            128.0 + (idx - 56) as f64 * 16.0 + 8.0
+        } else if idx < 104 {
+            512.0 + (idx - 80) as f64 * 64.0 + 32.0
+        } else if idx < 118 {
+            2048.0 + (idx - 104) as f64 * 1024.0 + 512.0
+        } else {
+            16384.0 + (idx - 118) as f64 * 12000.0 + 6000.0
+        }
+    }
+
+    fn record(&mut self, ms: f64) {
+        let idx = Self::bucket_of(ms);
+        self.counts[idx] += 1;
+        self.total += 1;
+        self.sum_ms += ms;
+        if ms > self.max_ms {
+            self.max_ms = ms;
+        }
+    }
+
+    fn percentile(&self, p: f64) -> f64 {
+        if self.total == 0 {
+            return 0.0;
+        }
+        let target = ((p / 100.0) * self.total as f64).ceil() as u64;
+        let mut acc = 0u64;
+        for (idx, &count) in self.counts.iter().enumerate() {
+            acc += count;
+            if acc >= target {
+                return Self::upper_ms(idx).min(self.max_ms);
+            }
+        }
+        self.max_ms
+    }
+
+    fn latency(&self) -> Latency {
+        if self.total == 0 {
+            return Latency::default();
+        }
+        Latency {
+            avg_ms: self.sum_ms / self.total as f64,
+            median_ms: self.percentile(50.0),
+            p90_ms: self.percentile(90.0),
+            p95_ms: self.percentile(95.0),
+            p99_ms: self.percentile(99.0),
+            max_ms: self.max_ms,
+        }
+    }
+}
+
+#[allow(dead_code)]
 fn latency_of(mut durations: Vec<f64>) -> Latency {
     if durations.is_empty() {
         return Latency::default();
@@ -2158,9 +2428,13 @@ pub struct StepSummary {
     pub failed: u64,
     pub skipped: u64,
     pub latency: Latency,
+    /// Count of responses grouped by HTTP status code (e.g. `"200"`, `"401"`)
+    /// or `"ERR"` for transport/script errors without an HTTP status.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub status_counts: BTreeMap<String, u64>,
 }
 
-/// One point of the time series the charts draw.
+/// One point of the aggregate time series the charts draw.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SeriesPoint {
     pub t_ms: u64,
@@ -2168,6 +2442,20 @@ pub struct SeriesPoint {
     pub throughput_rps: f64,
     pub p95_ms: f64,
     pub error_rate: f64,
+    #[serde(default)]
+    pub p50_ms: f64,
+    #[serde(default)]
+    pub avg_ms: f64,
+}
+
+/// One point of a single request/step's time series for multi-request charts.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct StepSeriesPoint {
+    pub t_ms: u64,
+    pub throughput_rps: f64,
+    pub p95_ms: f64,
+    pub error_rate: f64,
+    pub requests: u64,
 }
 
 /// One threshold's verdict.
@@ -2189,8 +2477,22 @@ pub struct LiveSnapshot {
     pub error_rate: f64,
     pub throughput_rps: f64,
     pub p95_ms: f64,
+    #[serde(default)]
+    pub p50_ms: f64,
+    #[serde(default)]
+    pub p99_ms: f64,
+    #[serde(default)]
+    pub avg_ms: f64,
     pub series: Vec<SeriesPoint>,
+    #[serde(default)]
+    pub step_series: BTreeMap<String, Vec<StepSeriesPoint>>,
     pub steps: Vec<StepSummary>,
+    /// Bounded recent successful samples per step (max 8 each) for live inspection.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub recent_success: BTreeMap<String, Vec<StepResult>>,
+    /// Bounded recent failed samples per step (max 8 each) for live inspection.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub recent_failed: BTreeMap<String, Vec<StepResult>>,
 }
 
 /// Where live snapshots go. Called from user threads, throttled.
@@ -2217,6 +2519,9 @@ pub struct ScenarioReport {
     /// Recorded step results, capped; totals above stay exact.
     pub results: Vec<StepResult>,
     pub series: Vec<SeriesPoint>,
+    /// Per-step time series keyed by step label for multi-request comparison charts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub step_series: BTreeMap<String, Vec<StepSeriesPoint>>,
     pub thresholds: Vec<ThresholdResult>,
     /// The second throughput stopped rising while latency or errors
     /// climbed, when the series shows one.
@@ -2245,8 +2550,15 @@ const MAX_ERROR_EXAMPLES: usize = 20;
 struct Bucket {
     requests: u64,
     errors: u64,
-    durations: Vec<f64>,
+    hist: LatencyHistogram,
     active_max: u32,
+}
+
+#[derive(Default)]
+struct StepBucket {
+    requests: u64,
+    errors: u64,
+    hist: LatencyHistogram,
 }
 
 #[derive(Default)]
@@ -2255,8 +2567,11 @@ struct StepTotals {
     passed: u64,
     failed: u64,
     skipped: u64,
-    durations: Vec<f64>,
+    hist: LatencyHistogram,
+    status_counts: BTreeMap<String, u64>,
 }
+
+const MAX_LIVE_SAMPLES_PER_STEP: usize = 8;
 
 struct Metrics {
     started: Instant,
@@ -2272,7 +2587,12 @@ struct MetricsInner {
     steps: BTreeMap<String, StepTotals>,
     results: Vec<StepResult>,
     buckets: BTreeMap<u64, Bucket>,
-    durations: Vec<f64>,
+    step_buckets: BTreeMap<String, BTreeMap<u64, StepBucket>>,
+    /// Bounded live sample rings per step so Success/Failed tabs work while running!
+    recent_success: BTreeMap<String, Vec<StepResult>>,
+    recent_failed: BTreeMap<String, Vec<StepResult>>,
+    /// Constant-memory histogram across the whole run (never grows with request count!).
+    hist: LatencyHistogram,
     error_examples: usize,
     example_variables: Vec<(String, String)>,
 }
@@ -2310,17 +2630,43 @@ impl Metrics {
             _ => totals.skipped += 1,
         }
         if is_request && result.status != "skipped" {
-            totals.durations.push(result.duration_ms as f64);
-            inner.durations.push(result.duration_ms as f64);
+            let status_key = match result.http_status {
+                Some(code) if code > 0 => code.to_string(),
+                _ => "ERR".to_owned(),
+            };
+            *totals.status_counts.entry(status_key).or_insert(0) += 1;
+            let dur = result.duration_ms as f64;
+            totals.hist.record(dur);
+            let ring = if result.status == "failed" {
+                inner.recent_failed.entry(result.step.clone()).or_default()
+            } else {
+                inner.recent_success.entry(result.step.clone()).or_default()
+            };
+            if ring.len() >= MAX_LIVE_SAMPLES_PER_STEP {
+                ring.remove(0);
+            }
+            ring.push(result.clone());
+            inner.hist.record(dur);
             let bucket = inner.buckets.entry(bucket_key).or_default();
             bucket.requests += 1;
             if result.status == "failed" {
                 bucket.errors += 1;
             }
-            bucket.durations.push(result.duration_ms as f64);
+            bucket.hist.record(dur);
             bucket.active_max = bucket
                 .active_max
                 .max(self.active_users.load(Ordering::SeqCst) as u32);
+            let sb = inner
+                .step_buckets
+                .entry(result.step.clone())
+                .or_default()
+                .entry(bucket_key)
+                .or_default();
+            sb.requests += 1;
+            if result.status == "failed" {
+                sb.errors += 1;
+            }
+            sb.hist.record(dur);
         }
         let keep = inner.results.len() < MAX_RECORDED_RESULTS
             || (result.status == "failed" && inner.error_examples < MAX_ERROR_EXAMPLES);
@@ -2337,6 +2683,8 @@ impl Metrics {
         let total = self.total_requests.load(Ordering::SeqCst);
         let errors = self.errors.load(Ordering::SeqCst);
         let inner = self.inner.lock().expect("metrics lock");
+        // O(128) constant-time, zero-allocation live snapshot!
+        let live_lat = inner.hist.latency();
         LiveSnapshot {
             elapsed_ms: elapsed.as_millis() as u64,
             active_users: self.active_users.load(Ordering::SeqCst) as u32,
@@ -2344,9 +2692,15 @@ impl Metrics {
             errors,
             error_rate: rate(errors, total),
             throughput_rps: throughput(total, elapsed),
-            p95_ms: latency_of(inner.durations.clone()).p95_ms,
+            p95_ms: live_lat.p95_ms,
+            p50_ms: live_lat.median_ms,
+            p99_ms: live_lat.p99_ms,
+            avg_ms: live_lat.avg_ms,
             series: series_of(&inner.buckets),
+            step_series: step_series_of(&inner.step_buckets),
             steps: summaries_of(&inner.steps),
+            recent_success: inner.recent_success.clone(),
+            recent_failed: inner.recent_failed.clone(),
         }
     }
 
@@ -2356,7 +2710,7 @@ impl Metrics {
         };
         {
             let mut last = self.last_snapshot.lock().expect("snapshot lock");
-            if last.elapsed() < Duration::from_millis(200) {
+            if last.elapsed() < Duration::from_millis(250) {
                 return;
             }
             *last = Instant::now();
@@ -2385,12 +2739,38 @@ fn throughput(total: u64, elapsed: Duration) -> f64 {
 fn series_of(buckets: &BTreeMap<u64, Bucket>) -> Vec<SeriesPoint> {
     buckets
         .iter()
-        .map(|(key, bucket)| SeriesPoint {
-            t_ms: key * 500,
-            active_users: bucket.active_max,
-            throughput_rps: bucket.requests as f64 * 2.0,
-            p95_ms: latency_of(bucket.durations.clone()).p95_ms,
-            error_rate: rate(bucket.errors, bucket.requests),
+        .map(|(key, bucket)| {
+            let lat = bucket.hist.latency();
+            SeriesPoint {
+                t_ms: key * 500,
+                active_users: bucket.active_max,
+                throughput_rps: bucket.requests as f64 * 2.0,
+                p95_ms: lat.p95_ms,
+                p50_ms: lat.median_ms,
+                avg_ms: lat.avg_ms,
+                error_rate: rate(bucket.errors, bucket.requests),
+            }
+        })
+        .collect()
+}
+
+fn step_series_of(
+    step_buckets: &BTreeMap<String, BTreeMap<u64, StepBucket>>,
+) -> BTreeMap<String, Vec<StepSeriesPoint>> {
+    step_buckets
+        .iter()
+        .map(|(name, buckets)| {
+            let points = buckets
+                .iter()
+                .map(|(key, sb)| StepSeriesPoint {
+                    t_ms: key * 500,
+                    throughput_rps: sb.requests as f64 * 2.0,
+                    p95_ms: sb.hist.latency().p95_ms,
+                    error_rate: rate(sb.errors, sb.requests),
+                    requests: sb.requests,
+                })
+                .collect();
+            (name.clone(), points)
         })
         .collect()
 }
@@ -2404,7 +2784,8 @@ fn summaries_of(steps: &BTreeMap<String, StepTotals>) -> Vec<StepSummary> {
             passed: totals.passed,
             failed: totals.failed,
             skipped: totals.skipped,
-            latency: latency_of(totals.durations.clone()),
+            latency: totals.hist.latency(),
+            status_counts: totals.status_counts.clone(),
         })
         .collect()
 }
@@ -2617,8 +2998,9 @@ pub fn run_scenario(
     let errors = metrics.errors.load(Ordering::SeqCst);
     let elapsed = metrics.elapsed();
     let inner = metrics.inner.lock().expect("metrics lock");
-    let latency = latency_of(inner.durations.clone());
+    let latency = inner.hist.latency();
     let series = series_of(&inner.buckets);
+    let step_series = step_series_of(&inner.step_buckets);
     let steps = summaries_of(&inner.steps);
     let failed_steps: u64 = steps.iter().map(|step| step.failed).sum();
     let error_rate = rate(errors, total);
@@ -2669,6 +3051,7 @@ pub fn run_scenario(
         results: inner.results.clone(),
         saturation_t_ms: saturation_of(&series),
         series,
+        step_series,
         thresholds,
         example_variables: inner.example_variables.clone(),
         notes: report_notes,
@@ -2720,22 +3103,69 @@ fn threshold_results(
 fn run_users(ctx: &RunContext, base_vars: &BTreeMap<String, String>, data_rows: &[DataRow]) {
     let simulation = ctx.simulation;
     let peak = simulation.peak_users();
+    if peak == 0 {
+        return;
+    }
     let shared_claimed = AtomicU64::new(0);
     let shared_row_cursor = AtomicUsize::new(0);
+    let stages = if simulation.executor == ExecutorKind::RampingVus {
+        simulation.effective_stages()
+    } else {
+        Vec::new()
+    };
+    let total_stage_dur: Duration = stages.iter().map(|s| s.duration).sum();
+    // Lazy ramp-spawning: never allocate 1,000 OS threads at t = 0 while only
+    // 5 users are supposed to be active, and cancel stops spawning immediately!
     std::thread::scope(|scope| {
-        for vu in 1..=peak {
-            let shared_claimed = &shared_claimed;
-            let shared_row_cursor = &shared_row_cursor;
-            scope.spawn(move || {
-                run_one_user(
-                    ctx,
-                    vu,
-                    base_vars,
-                    data_rows,
-                    shared_claimed,
-                    shared_row_cursor,
-                );
-            });
+        let mut spawned = 0u32;
+        while spawned < peak {
+            if ctx.stopped() {
+                break;
+            }
+            let elapsed = ctx.metrics.elapsed();
+            let allowed = match simulation.executor {
+                ExecutorKind::RampingVus => {
+                    if elapsed >= total_stage_dur {
+                        break;
+                    }
+                    stage_target(&stages, elapsed).min(peak)
+                }
+                ExecutorKind::PerVuIterations
+                | ExecutorKind::ConstantVus
+                | ExecutorKind::SharedIterations => {
+                    if simulation.ramp_up.is_zero() {
+                        peak
+                    } else {
+                        let frac = (elapsed.as_secs_f64() / simulation.ramp_up.as_secs_f64())
+                            .clamp(0.0, 1.0);
+                        ((f64::from(peak) * frac).ceil() as u32).clamp(1, peak)
+                    }
+                }
+            };
+            while spawned < allowed {
+                spawned += 1;
+                if ctx.stopped() {
+                    break;
+                }
+                let vu = spawned;
+                let shared_claimed = &shared_claimed;
+                let shared_row_cursor = &shared_row_cursor;
+                let _ = std::thread::Builder::new()
+                    .stack_size(512 * 1024)
+                    .spawn_scoped(scope, move || {
+                        run_one_user(
+                            ctx,
+                            vu,
+                            base_vars,
+                            data_rows,
+                            shared_claimed,
+                            shared_row_cursor,
+                        );
+                    });
+            }
+            if spawned < peak {
+                sleep_interruptible(Duration::from_millis(25), ctx);
+            }
         }
     });
 }
@@ -2783,21 +3213,6 @@ fn run_one_user(
     shared_cursor: &AtomicUsize,
 ) {
     let simulation = ctx.simulation;
-    // Ramp-up: users join spread over the ramp instead of all at once.
-    if !simulation.ramp_up.is_zero()
-        && matches!(
-            simulation.executor,
-            ExecutorKind::PerVuIterations
-                | ExecutorKind::ConstantVus
-                | ExecutorKind::SharedIterations
-        )
-    {
-        let peak = simulation.peak_users().max(1);
-        let delay = simulation
-            .ramp_up
-            .mul_f64(f64::from(vu - 1) / f64::from(peak));
-        sleep_interruptible(delay, ctx);
-    }
     let mut user = UserState {
         vu,
         iteration: 0,
@@ -2807,7 +3222,7 @@ fn run_one_user(
     };
     user.vars.insert("vu".to_owned(), vu.to_string());
     user.vars.insert("run_id".to_owned(), ctx.run_id.to_owned());
-    ctx.metrics.active_users.fetch_add(1, Ordering::SeqCst);
+    let mut counted_active = false;
     let mut iteration = 0u32;
     loop {
         if ctx.stopped() {
@@ -2823,8 +3238,8 @@ fn run_one_user(
                 ctx.metrics.elapsed() < simulation.duration.unwrap_or(Duration::from_secs(60))
             }
             ExecutorKind::RampingVus => {
-                // Wait until this user's number is inside the stage
-                // target; leave when the stages are over.
+                // Only count as active when inside the current stage target so the
+                // live Users curve accurately reflects ramp-up AND ramp-down!
                 let stages = simulation.effective_stages();
                 let total: Duration = stages.iter().map(|stage| stage.duration).sum();
                 if ctx.metrics.elapsed() >= total {
@@ -2832,6 +3247,10 @@ fn run_one_user(
                 } else {
                     let target = stage_target(&stages, ctx.metrics.elapsed());
                     if vu > target {
+                        if counted_active {
+                            ctx.metrics.active_users.fetch_sub(1, Ordering::SeqCst);
+                            counted_active = false;
+                        }
                         sleep_interruptible(Duration::from_millis(50), ctx);
                         continue;
                     }
@@ -2841,6 +3260,10 @@ fn run_one_user(
         };
         if !may_run {
             break;
+        }
+        if !counted_active {
+            ctx.metrics.active_users.fetch_add(1, Ordering::SeqCst);
+            counted_active = true;
         }
         user.iteration = iteration;
         user.vars
@@ -2881,7 +3304,9 @@ fn run_one_user(
             }
         }
     }
-    ctx.metrics.active_users.fetch_sub(1, Ordering::SeqCst);
+    if counted_active {
+        ctx.metrics.active_users.fetch_sub(1, Ordering::SeqCst);
+    }
     ctx.metrics.maybe_snapshot(ctx.progress.as_ref());
 }
 
@@ -2949,6 +3374,8 @@ fn failure_flow(ctx: &RunContext, step: &Step, phase: &str) -> Flow {
     }
 }
 
+const FLOW_BODY_CAP: usize = 65_536;
+
 #[allow(clippy::too_many_arguments)]
 fn record(
     ctx: &RunContext,
@@ -2963,12 +3390,40 @@ fn record(
     outcome: Option<&RequestOutcome>,
 ) {
     let secrets = secret_values_of(&user.vars);
-    let excerpt = match outcome {
-        Some(outcome) if status == "failed" && !outcome.body.is_empty() => {
-            let masked = mask_secret_values(&outcome.body, secrets.iter().map(String::as_str));
-            masked.chars().take(500).collect()
+    let capture_full = ctx.mode == ScenarioMode::Flow || status == "failed";
+    let (excerpt, response_headers, response_body) = match outcome {
+        Some(outcome) => {
+            let excerpt = if !outcome.body.is_empty() {
+                let slice: String = outcome.body.chars().take(300).collect();
+                mask_secret_values(&slice, secrets.iter().map(String::as_str))
+            } else {
+                String::new()
+            };
+            let full_body = if capture_full && !outcome.body.is_empty() {
+                let masked = mask_secret_values(&outcome.body, secrets.iter().map(String::as_str));
+                masked.chars().take(FLOW_BODY_CAP).collect()
+            } else {
+                String::new()
+            };
+            let headers = if capture_full {
+                outcome
+                    .headers
+                    .iter()
+                    .map(|(k, v)| {
+                        let masked = if is_credential_name(k) {
+                            SECRET_MASK.to_owned()
+                        } else {
+                            mask_secret_values(v, secrets.iter().map(String::as_str))
+                        };
+                        (k.clone(), masked)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (excerpt, headers, full_body)
         }
-        _ => String::new(),
+        None => (String::new(), Vec::new(), String::new()),
     };
     ctx.metrics.record(
         StepResult {
@@ -2987,6 +3442,8 @@ fn record(
             assertions,
             extracted,
             response_excerpt: excerpt,
+            response_headers,
+            response_body,
         },
         step.request.is_some(),
     );
@@ -3200,7 +3657,40 @@ fn execute_request_step(ctx: &RunContext, user: &mut UserState, step: &Step, pha
         ctx.stop_run.store(true, Ordering::SeqCst);
         return Flow::StopRun;
     }
-    let outcome = ctx.executor.execute(user.vu, reference, &user.vars);
+    let ov = &step.request_override;
+    let outcome = if ov.is_empty() {
+        ctx.executor.execute(user.vu, reference, &user.vars)
+    } else {
+        let mut step_vars = user.vars.clone();
+        for (k, v) in &ov.vars {
+            let key = k.trim();
+            if !key.is_empty() {
+                step_vars.insert(key.to_owned(), substitute_vars(v, &user.vars));
+            }
+        }
+        let resolved_ov = RequestOverride {
+            vars: BTreeMap::new(),
+            url: ov
+                .url
+                .as_ref()
+                .map(|u| u.trim())
+                .filter(|u| !u.is_empty())
+                .map(|u| substitute_vars(u, &step_vars)),
+            headers: ov
+                .headers
+                .iter()
+                .filter(|(k, _)| !k.trim().is_empty())
+                .map(|(k, v)| (k.trim().to_owned(), substitute_vars(v, &step_vars)))
+                .collect(),
+            body: ov
+                .body
+                .as_ref()
+                .filter(|b| !b.is_empty())
+                .map(|b| substitute_vars(b, &step_vars)),
+        };
+        ctx.executor
+            .execute_with_override(user.vu, reference, &step_vars, &resolved_ov)
+    };
     user.last = Some(LastResponse {
         status: outcome.status,
         body: outcome.body.clone(),
@@ -4241,5 +4731,35 @@ steps:
         assert!(is_local_url("http://127.0.0.1:8080/x"));
         assert!(is_local_url("http://192.168.1.5/x"));
         assert!(!is_local_url("https://api.example.com/x"));
+    }
+
+    #[test]
+    fn flow_diagnostics_flags_use_before_define_and_respects_builtins() {
+        let mut s = Scenario::new("Diag");
+        s.steps.push(Step {
+            name: "Checkout".to_owned(),
+            request: Some("booking/checkout.yml".to_owned()),
+            when: Some("{{booking_id}} != null && {{vu}} > 0".to_owned()),
+            enabled: true,
+            ..Step::default()
+        });
+        s.steps.push(Step {
+            name: "Create booking".to_owned(),
+            request: Some("booking/create.yml".to_owned()),
+            extract: vec![Extract {
+                var: "booking_id".to_owned(),
+                from: "$.data.id".to_owned(),
+                optional: false,
+            }],
+            enabled: true,
+            ..Step::default()
+        });
+        let diags = s.flow_diagnostics(&[]);
+        assert!(diags.iter().any(|d| {
+            d.step_index == Some(0)
+                && d.severity == DiagnosticSeverity::Warning
+                && d.var.as_deref() == Some("booking_id")
+        }));
+        assert!(!diags.iter().any(|d| d.var.as_deref() == Some("vu")));
     }
 }

@@ -4,5 +4,6 @@ pub mod ext_ui_renderer;
 pub mod extensions;
 pub mod git;
 pub mod history;
+pub mod scenarios;
 pub mod undo;
 pub mod workspaces;

@@ -230,6 +230,8 @@ fn select_panel(state: &mut AppState, panel: SidebarPanel) -> Task<Message> {
             .last_refresh
             .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(15));
     let environments = panel == SidebarPanel::Environments;
+    let flows = panel == SidebarPanel::Flows;
+    let load_test = panel == SidebarPanel::LoadTest;
     let extensions_panel = panel == SidebarPanel::Extensions;
     state.sidebar.panel = panel;
     state.sidebar.collapsed = false;
@@ -300,6 +302,63 @@ fn select_panel(state: &mut AppState, panel: SidebarPanel) -> Task<Message> {
         // opens an environment's variables in the main area at once.
         environments::ensure_editor_open(state);
     }
+    let scenario_task = if flows || load_test {
+        let target_mode = if load_test {
+            nyawit_core::scenario::ScenarioMode::Load
+        } else {
+            nyawit_core::scenario::ScenarioMode::Flow
+        };
+        let open_task = if state.scenario_dialog.is_none()
+            && let Some(first_id) = state.collections.first().map(|c| c.id.clone())
+        {
+            crate::app::update::scenario::handle(
+                state,
+                crate::message::ScenarioMsg::Opened(first_id),
+            )
+        } else {
+            Task::none()
+        };
+        if let Some(dialog) = &mut state.scenario_dialog {
+            if dialog.mode != target_mode {
+                dialog.stash_panel_texts();
+                dialog.mode = target_mode;
+                dialog.restore_panel_texts();
+                dialog.inspector_open = false;
+                dialog.picker_open = false;
+                dialog.history_open = false;
+                dialog.report = None;
+                dialog.result_stale = false;
+                // Keep the two menus completely separate: never show a Flow file inside Load Test or vice versa.
+                if let Some(sel) = dialog.selected.as_deref()
+                    && dialog
+                        .scenarios
+                        .iter()
+                        .find(|f| f.stem == sel)
+                        .is_some_and(|f| f.mode != target_mode)
+                {
+                    let name = match target_mode {
+                        nyawit_core::scenario::ScenarioMode::Flow => "New flow",
+                        nyawit_core::scenario::ScenarioMode::Load => "New load test",
+                    };
+                    dialog.selected = None;
+                    dialog.draft = nyawit_core::scenario::Scenario::new(name);
+                    dialog.draft.mode = target_mode;
+                    dialog.step_drafts.clear();
+                    dialog.rename_text.clear();
+                    dialog.dirty = false;
+                }
+                dialog.revalidate();
+            }
+        }
+        state.sidebar.panel = if load_test {
+            SidebarPanel::LoadTest
+        } else {
+            SidebarPanel::Flows
+        };
+        open_task
+    } else {
+        Task::none()
+    };
     let refresh_task = if refresh_git {
         Task::done(Message::Git(GitMsg::Refresh))
     } else if extensions_panel {
@@ -309,7 +368,7 @@ fn select_panel(state: &mut AppState, panel: SidebarPanel) -> Task<Message> {
     } else {
         Task::none()
     };
-    Task::batch([restore_scroll, refresh_task])
+    Task::batch([restore_scroll, refresh_task, scenario_task])
 }
 
 #[cfg(test)]
