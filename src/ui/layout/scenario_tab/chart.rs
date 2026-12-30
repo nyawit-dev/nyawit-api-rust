@@ -27,7 +27,6 @@ use crate::ui::theme::{
 use super::{SPACE_SM, body, caption, clock, quick_chip, send, soft};
 
 const CHART_HEIGHT: f32 = 248.0;
-const DIALOG_CHART_HEIGHT: f32 = 176.0;
 const PREVIEW_HEIGHT: f32 = 160.0;
 const MAX_PLOTTED_POINTS: usize = 96;
 
@@ -466,64 +465,6 @@ pub(super) fn load_view<'a>(
     }
 
     col.into()
-}
-
-/// Compact smooth single-request chart shown inside the Step Detail Dialog.
-pub(super) fn single_step_chart<'a>(
-    t: &'static Tokens,
-    name: &str,
-    color: Color,
-    pts: &[StepSeriesPoint],
-    metric: usize,
-) -> Element<'a, Message> {
-    let start_ms = pts.first().map_or(0, |p| p.t_ms);
-    let end_ms = pts.last().map_or(start_ms + 500, |p| p.t_ms);
-    let values: Vec<(u64, f64)> = pts
-        .iter()
-        .map(|p| {
-            let v = match metric {
-                1 => p.throughput_rps,
-                3 => p.error_rate,
-                _ => p.p95_ms,
-            };
-            (p.t_ms, v)
-        })
-        .collect();
-    let plotted = vec![PlottedSeries {
-        label: name.to_owned(),
-        color,
-        points: decimate(&values, MAX_PLOTTED_POINTS),
-    }];
-    let canvas_widget = canvas::Canvas::new(ModernSeriesChart {
-        series: plotted,
-        metric,
-        start_ms,
-        end_ms: end_ms.max(start_ms + 500),
-        total_end_ms: end_ms,
-        window_ms: 0,
-        window_secs: 0,
-        can_pan: false,
-        live: false,
-        grid: t.border,
-        text_color: t.text_muted,
-        bg_tooltip: t.raised,
-        dot_border: t.surface,
-    })
-    .width(Length::Fill)
-    .height(Length::Fixed(DIALOG_CHART_HEIGHT));
-
-    column![
-        canvas_widget,
-        row![
-            caption(t, clock(Duration::from_millis(start_ms))),
-            Space::new().width(Length::Fill),
-            caption(t, metric_unit(metric)),
-            Space::new().width(Length::Fill),
-            caption(t, clock(Duration::from_millis(end_ms))),
-        ],
-    ]
-    .spacing(SPACE_XS)
-    .into()
 }
 
 #[allow(dead_code)]

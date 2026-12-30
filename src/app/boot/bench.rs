@@ -2970,17 +2970,17 @@ fn scenario_dialog_screenshot() {
     }
     shoot(&mut frames, &state, "06-load-dashboard-all.png");
 
-    // 7. Step Detail Modal Dialog: clean saved-request view + separated HTTP status & Success/Failed tabs!
+    // 7. Inline response breakdown filtered to `arrival-list` (no modal settings dialog!).
     let _ = send(
         &mut state,
-        Message::Scenario(crate::message::ScenarioMsg::LoadStepDialogChanged(Some(
+        Message::Scenario(crate::message::ScenarioMsg::LoadScopeChanged(Some(
             "arrival-list".into(),
         ))),
     );
-    shoot(&mut frames, &state, "07-load-step-detail-dialog.png");
+    shoot(&mut frames, &state, "07-load-responses-inline.png");
     let _ = send(
         &mut state,
-        Message::Scenario(crate::message::ScenarioMsg::LoadStepDialogChanged(None)),
+        Message::Scenario(crate::message::ScenarioMsg::LoadScopeChanged(None)),
     );
 
     // 8. History comparison view.

@@ -6,7 +6,7 @@
 //!   3. Compact 1-line pass criteria chip (`error < 1% · p95 < 800ms` or `+ Apply defaults`)
 //!   4. Sticky footer (`Target` + `Smoke (1×)` + `Run the load`)
 //! - Draggable splitter + collapsible left config pane (`«`/`»`) for 100% width telemetry
-//! - Clicking any step row in `Per langkah` opens a full **Step Detail Dialog** modal!
+//! - Clicking any step row in `Per langkah` filters chart, KPIs, and inline HTTP responses!
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -168,12 +168,6 @@ fn config_pane<'a>(
                         )
                         .width(Length::Fill)
                         .clip(true),
-                        quick_chip(
-                            t,
-                            t!("scenario.settings_btn").into_owned(),
-                            false,
-                            send(ScenarioMsg::LoadStepDialogChanged(Some(label))),
-                        ),
                         icon_button(t, icons::close(), IconSize::Small)
                             .on_press(send(ScenarioMsg::StepRemoved(idx))),
                     ]
@@ -456,10 +450,18 @@ fn dashboard_pane<'a>(
                 false,
             ));
             page = page.push(endpoint_table(
+                dialog,
                 t,
                 &snapshot.steps,
                 snapshot.elapsed_ms,
                 &snapshot.step_series,
+            ));
+            page = page.push(response_breakdown_card(
+                dialog,
+                t,
+                &snapshot.steps,
+                Some(&snapshot),
+                None,
             ));
         } else {
             page = page.push(card(
@@ -491,11 +493,13 @@ fn dashboard_pane<'a>(
             ));
         }
         page = page.push(endpoint_table(
+            dialog,
             t,
             &report.steps,
             report.duration_ms,
             &report.step_series,
         ));
+        page = page.push(response_breakdown_card(dialog, t, &report.steps, None, Some(report)));
         return page.into();
     }
 
@@ -1007,8 +1011,9 @@ fn verdict_strip<'a>(t: &'static Tokens, report: &ScenarioReport) -> Element<'a,
     .into()
 }
 
-/// Clicking ANY row opens the full **Step Detail Dialog** modal!
+/// Clicking any row toggles the inline scope filter (chart, KPIs, and responses).
 fn endpoint_table<'a>(
+    dialog: &'a ScenarioDialogState,
     t: &'static Tokens,
     steps: &[StepSummary],
     elapsed_ms: u64,
@@ -1098,6 +1103,12 @@ fn endpoint_table<'a>(
         .width(Length::Fill);
 
         let step_label = s.step.clone();
+        let active_scope = dialog.load_scope_step.as_deref() == Some(step_label.as_str());
+        let toggle_scope = if active_scope {
+            None
+        } else {
+            Some(step_label.clone())
+        };
         table = table.push(
             button(
                 row![
@@ -1168,16 +1179,18 @@ fn endpoint_table<'a>(
             .width(Length::Fill)
             .padding([SPACE_SM + 1.0, SPACE_MD])
             .style(move |_, status| button::Style {
-                background: Some(Background::Color(
-                    if matches!(status, button::Status::Hovered) {
-                        t.hover
-                    } else {
-                        t.surface
-                    },
-                )),
+                background: Some(Background::Color(if active_scope {
+                    soft(color, 0.14)
+                } else if matches!(status, button::Status::Hovered) {
+                    t.hover
+                } else {
+                    t.surface
+                })),
                 text_color: t.text,
                 border: Border {
-                    color: if matches!(status, button::Status::Hovered) {
+                    color: if active_scope {
+                        soft(color, 0.7)
+                    } else if matches!(status, button::Status::Hovered) {
                         soft(color, 0.5)
                     } else {
                         t.border
@@ -1187,7 +1200,7 @@ fn endpoint_table<'a>(
                 },
                 ..Default::default()
             })
-            .on_press(send(ScenarioMsg::LoadStepDialogChanged(Some(step_label)))),
+            .on_press(send(ScenarioMsg::LoadScopeChanged(toggle_scope))),
         );
     }
     table.into()
@@ -1331,403 +1344,75 @@ pub(super) fn add_request_dialog<'a>(
     )
 }
 
-/// Full-detail modal dialog shown when a user clicks any step row in Load Test.
-pub(super) fn step_detail_dialog<'a>(
+/// Inline HTTP status code breakdown & separated All | Success | Failed samples.
+fn response_breakdown_card<'a>(
     dialog: &'a ScenarioDialogState,
     t: &'static Tokens,
-    step_name: &str,
+    steps: &[StepSummary],
+    live_snap: Option<&nyawit_core::scenario::LiveSnapshot>,
+    report: Option<&ScenarioReport>,
 ) -> Element<'a, Message> {
-    let live_snap = if dialog.running {
-        dialog.live.lock().expect("live lock").clone()
-    } else {
-        None
-    };
-
-    let (step_summary, elapsed_ms, step_pts, success_samples, failed_samples): (
-        Option<StepSummary>,
-        u64,
-        Vec<StepSeriesPoint>,
-        Vec<StepResult>,
-        Vec<StepResult>,
-    ) = if let Some(snap) = live_snap {
-        let s = snap.steps.iter().find(|s| s.step == step_name).cloned();
-        let pts = snap
-            .step_series
-            .get(step_name)
-            .cloned()
-            .unwrap_or_default();
-        let ok_res = snap
-            .recent_success
-            .get(step_name)
-            .cloned()
-            .unwrap_or_default();
-        let err_res = snap
-            .recent_failed
-            .get(step_name)
-            .cloned()
-            .unwrap_or_default();
-        (s, snap.elapsed_ms, pts, ok_res, err_res)
-    } else if let Some(report) = &dialog.report {
-        let s = report.steps.iter().find(|s| s.step == step_name).cloned();
-        let pts = report
-            .step_series
-            .get(step_name)
-            .cloned()
-            .unwrap_or_default();
-        let ok_res: Vec<StepResult> = report
-            .results
-            .iter()
-            .filter(|r| r.step == step_name && r.status == "passed")
-            .take(24)
-            .cloned()
-            .collect();
-        let err_res: Vec<StepResult> = report
-            .results
-            .iter()
-            .filter(|r| r.step == step_name && r.status == "failed")
-            .take(24)
-            .cloned()
-            .collect();
-        (s, report.duration_ms, pts, ok_res, err_res)
-    } else {
-        (None, 0, Vec::new(), Vec::new(), Vec::new())
-    };
-
-    let color_idx = dialog
-        .report
-        .as_ref()
-        .and_then(|r| r.step_series.keys().position(|k| k == step_name))
-        .unwrap_or(0);
-    let accent = chart::request_color(t, color_idx);
-
-    let step_idx = dialog
-        .draft
-        .steps
-        .iter()
-        .position(|s| s.label() == step_name);
-    let step_ref = step_idx.and_then(|i| dialog.draft.steps.get(i));
-    let req_path_opt = step_ref.and_then(|s| s.request.clone());
-
-    let mut header = row![
-        container(
-            Space::new()
-                .width(Length::Fixed(10.0))
-                .height(Length::Fixed(10.0))
-        )
-        .style(move |_| container::Style {
-            background: Some(Background::Color(accent)),
-            border: Border {
-                radius: 5.0.into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        }),
-        text(step_name.to_owned())
-            .size(TEXT_LG)
-            .font(UI_FONT_MEDIUM)
-            .color(t.text),
-        Space::new().width(Length::Fill),
-    ]
-    .spacing(SPACE_SM)
-    .align_y(Alignment::Center);
-    if let Some(req_p) = req_path_opt.clone() {
-        header = header.push(quick_chip(
-            t,
-            t!("scenario.open_source_request").into_owned(),
-            false,
-            send(ScenarioMsg::OpenSourceRequest(req_p)),
-        ));
+    let scope = dialog.load_scope_step.as_deref();
+    let mut merged_counts: BTreeMap<String, u64> = BTreeMap::new();
+    let mut ok_total: u64 = 0;
+    let mut err_total: u64 = 0;
+    for s in steps {
+        if scope.is_some_and(|name| name != s.step) {
+            continue;
+        }
+        ok_total += s.passed;
+        err_total += s.failed;
+        for (code, count) in &s.status_counts {
+            *merged_counts.entry(code.clone()).or_insert(0) += count;
+        }
     }
-    header = header.push(
-        icon_button(t, icons::close(), IconSize::Small)
-            .on_press(send(ScenarioMsg::LoadStepDialogChanged(None))),
-    );
 
-    let mut content = column![header, hairline(t)].spacing(SPACE_MD);
-
-    // Per-request independent settings (enabled, extract variables, assertions, condition).
-    if let (Some(idx), Some(step)) = (step_idx, step_ref) {
-        let mut settings_col = column![
-            row![
-                caption(t, t!("scenario.request_settings_isolated").into_owned()),
-                Space::new().width(Length::Fill),
-                iced::widget::toggler(step.enabled)
-                    .label(t!("scenario.step_enabled").into_owned())
-                    .on_toggle(move |on| send(ScenarioMsg::StepEnabledToggled(idx, on)))
-                    .size(18.0)
-                    .style(move |_, status| super::switch_style(t, step.enabled, status)),
-            ]
-            .align_y(Alignment::Center),
-        ]
-        .spacing(SPACE_SM);
-
-        if let Some(req_p) = &step.request {
-            let saved_choice = dialog.request_choices.iter().find(|c| c.path == *req_p);
-            let mut info_row = row![
-                text(req_p.clone())
-                    .size(TEXT_CAPTION)
-                    .font(MONO)
-                    .color(t.text_muted),
-            ]
-            .spacing(SPACE_SM)
-            .align_y(Alignment::Center);
-            if let Some(choice) = saved_choice
-                && !choice.url.trim().is_empty()
-            {
-                let method = choice.method.to_ascii_uppercase();
-                let m_color = t.method_color(&method);
-                info_row = info_row
-                    .push(pill(method, soft(m_color, 0.14), m_color, None))
-                    .push(
-                        container(
-                            text(choice.url.clone())
-                                .size(TEXT_CAPTION)
-                                .font(MONO)
-                                .color(t.text_subtle)
-                                .wrapping(text::Wrapping::None),
-                        )
-                        .width(Length::Fill)
-                        .clip(true),
-                    );
-            }
-            settings_col = settings_col.push(info_row);
-        }
-
-        // Per-request Extract variables
-        let mut ext_col = column![
-            row![
-                caption(t, t!("scenario.editor_extracts").into_owned()),
-                Space::new().width(Length::Fill),
-                text_button(
-                    t,
-                    t!("scenario.editor_add_extract").into_owned(),
-                    Variant::Ghost,
-                    ButtonSize::Compact,
-                )
-                .on_press(send(ScenarioMsg::StepExtractAdded(idx))),
-            ]
-            .align_y(Alignment::Center),
-        ]
-        .spacing(SPACE_XS);
-        for (ei, ext) in step.extract.iter().enumerate() {
-            ext_col = ext_col.push(
-                row![
-                    text_input("token", &ext.var)
-                        .on_input(move |v| {
-                            send(ScenarioMsg::StepExtractChanged(
-                                idx,
-                                ei,
-                                crate::message::ExtractField::Var,
-                                v,
-                            ))
-                        })
-                        .width(Length::FillPortion(2))
-                        .size(TEXT_SM)
-                        .padding([SPACE_XS, SPACE_SM])
-                        .style(move |_, status| field::field(t, status)),
-                    text_input("$.data.token", &ext.from)
-                        .on_input(move |v| {
-                            send(ScenarioMsg::StepExtractChanged(
-                                idx,
-                                ei,
-                                crate::message::ExtractField::From,
-                                v,
-                            ))
-                        })
-                        .width(Length::FillPortion(3))
-                        .size(TEXT_CAPTION)
-                        .font(MONO)
-                        .padding([SPACE_XS, SPACE_SM])
-                        .style(move |_, status| field::field(t, status)),
-                    icon_button(t, icons::trash(), IconSize::Small)
-                        .on_press(send(ScenarioMsg::StepExtractRemoved(idx, ei))),
-                ]
-                .spacing(SPACE_XS)
-                .align_y(Alignment::Center),
-            );
-        }
-        settings_col = settings_col.push(ext_col);
-
-        // Per-request Assertions (1-click presets + editable rows)
-        let buf_asserts = dialog.step_drafts.get(idx);
-        let mut assert_col = column![
-            row![
-                caption(t, t!("scenario.editor_asserts").into_owned()),
-                Space::new().width(Length::Fill),
-                quick_chip(
-                    t,
-                    t!("scenario.assert_preset_ok").into_owned(),
-                    false,
-                    send(ScenarioMsg::StepAssertPresetAdded(idx, "ok")),
-                ),
-                quick_chip(
-                    t,
-                    t!("scenario.assert_preset_data").into_owned(),
-                    false,
-                    send(ScenarioMsg::StepAssertPresetAdded(idx, "has_data")),
-                ),
-                quick_chip(
-                    t,
-                    t!("scenario.assert_preset_fast").into_owned(),
-                    false,
-                    send(ScenarioMsg::StepAssertPresetAdded(idx, "fast")),
-                ),
-            ]
-            .spacing(SPACE_XS)
-            .align_y(Alignment::Center),
-        ]
-        .spacing(SPACE_XS);
-        for (ai, assert) in step.assert.iter().enumerate() {
-            let val_text = buf_asserts
-                .and_then(|b| b.assert_values.get(ai))
+    let (success_samples, failed_samples): (Vec<StepResult>, Vec<StepResult>) =
+        if let Some(snap) = live_snap {
+            let ok = snap
+                .recent_success
+                .iter()
+                .filter(|(k, _)| scope.is_none_or(|name| name == *k))
+                .flat_map(|(_, v)| v.iter().cloned())
+                .collect();
+            let err = snap
+                .recent_failed
+                .iter()
+                .filter(|(k, _)| scope.is_none_or(|name| name == *k))
+                .flat_map(|(_, v)| v.iter().cloned())
+                .collect();
+            (ok, err)
+        } else if let Some(rep) = report {
+            let ok = rep
+                .results
+                .iter()
+                .filter(|r| {
+                    r.status == "passed" && scope.is_none_or(|name| name == r.step)
+                })
+                .take(24)
                 .cloned()
-                .unwrap_or_default();
-            assert_col = assert_col.push(
-                row![
-                    text_input("res.status", &assert.expression)
-                        .on_input(move |v| {
-                            send(ScenarioMsg::StepAssertChanged(
-                                idx,
-                                ai,
-                                crate::message::AssertField::Expression,
-                                v,
-                            ))
-                        })
-                        .width(Length::FillPortion(3))
-                        .size(TEXT_SM)
-                        .padding([SPACE_XS, SPACE_SM])
-                        .style(move |_, status| field::field(t, status)),
-                    text_input("in", &assert.operator)
-                        .on_input(move |v| {
-                            send(ScenarioMsg::StepAssertChanged(
-                                idx,
-                                ai,
-                                crate::message::AssertField::Operator,
-                                v,
-                            ))
-                        })
-                        .width(Length::FillPortion(1))
-                        .size(TEXT_SM)
-                        .padding([SPACE_XS, SPACE_SM])
-                        .style(move |_, status| field::field(t, status)),
-                    text_input("[200, 201]", &val_text)
-                        .on_input(move |v| {
-                            send(ScenarioMsg::StepAssertChanged(
-                                idx,
-                                ai,
-                                crate::message::AssertField::Value,
-                                v,
-                            ))
-                        })
-                        .width(Length::FillPortion(2))
-                        .size(TEXT_SM)
-                        .padding([SPACE_XS, SPACE_SM])
-                        .style(move |_, status| field::field(t, status)),
-                    icon_button(t, icons::trash(), IconSize::Small)
-                        .on_press(send(ScenarioMsg::StepAssertRemoved(idx, ai))),
-                ]
-                .spacing(SPACE_XS)
-                .align_y(Alignment::Center),
-            );
-        }
-        settings_col = settings_col.push(assert_col);
-        content = content.push(
-            container(settings_col)
-                .width(Length::Fill)
-                .padding(SPACE_MD)
-                .style(move |_| container::Style {
-                    background: Some(Background::Color(t.canvas)),
-                    border: Border {
-                        color: t.border,
-                        width: HAIRLINE,
-                        radius: RADIUS_SM.into(),
-                    },
-                    ..Default::default()
-                }),
-        );
-    }
-
-    if let Some(s) = &step_summary {
-        let total = s.passed + s.failed;
-        let secs = (elapsed_ms as f64 / 1000.0).max(0.001);
-        let rps = total as f64 / secs;
-        let err = if total == 0 {
-            0.0
+                .collect();
+            let err = rep
+                .results
+                .iter()
+                .filter(|r| {
+                    r.status == "failed" && scope.is_none_or(|name| name == r.step)
+                })
+                .take(24)
+                .cloned()
+                .collect();
+            (ok, err)
         } else {
-            s.failed as f64 * 100.0 / total as f64
-        };
-        let stat = |label: &str, value: String, color: Color| {
-            container(
-                column![
-                    caption(t, label.to_owned()),
-                    text(value)
-                        .size(TEXT_LG)
-                        .font(UI_FONT_MEDIUM)
-                        .color(color),
-                ]
-                .spacing(2.0),
-            )
-            .width(Length::FillPortion(1))
-            .padding([SPACE_SM, SPACE_MD])
-            .style(move |_| container::Style {
-                background: Some(Background::Color(t.canvas)),
-                border: Border {
-                    color: t.border,
-                    width: HAIRLINE,
-                    radius: RADIUS_SM.into(),
-                },
-                ..Default::default()
-            })
+            (Vec::new(), Vec::new())
         };
 
-        content = content.push(
-            row![
-                stat(&t!("scenario.kpi_total"), grouped(total), t.text),
-                stat(&t!("scenario.kpi_passed"), grouped(s.passed), t.status.success),
-                stat(
-                    &t!("scenario.kpi_failed"),
-                    grouped(s.failed),
-                    if s.failed > 0 { t.status.error } else { t.text_muted },
-                ),
-                stat(&t!("scenario.kpi_skipped"), grouped(s.skipped), t.text_muted),
-                stat(&t!("scenario.kpi_rps"), format!("{rps:.1}"), t.text),
-                stat(
-                    &format!("{} %", t!("scenario.chart_error")),
-                    percent(err),
-                    if err > 0.0 { t.status.error } else { t.text_muted },
-                ),
-            ]
-            .spacing(SPACE_SM),
-        );
-
-        content = content.push(caption(t, t!("scenario.latency_breakdown").into_owned()));
-        content = content.push(
-            row![
-                stat(&t!("scenario.kpi_avg"), format!("{:.1} ms", s.latency.avg_ms), t.text),
-                stat("p50", format!("{:.1} ms", s.latency.median_ms), t.text),
-                stat("p90", format!("{:.1} ms", s.latency.p90_ms), t.text),
-                stat("p95", format!("{:.1} ms", s.latency.p95_ms), t.status.warning),
-                stat("p99", format!("{:.1} ms", s.latency.p99_ms), t.text),
-                stat(&t!("scenario.kpi_max"), format!("{:.1} ms", s.latency.max_ms), t.text),
-            ]
-            .spacing(SPACE_SM),
-        );
+    if merged_counts.is_empty() && success_samples.is_empty() && failed_samples.is_empty() {
+        return Space::new().height(0.0).into();
     }
 
-    if step_pts.len() >= 2 {
-        content = content.push(card(
-            t,
-            chart::single_step_chart(t, step_name, accent, &step_pts, 2),
-            false,
-        ));
-    }
+    let mut content = column![].spacing(SPACE_SM);
 
-    // HTTP status code breakdown pills + separated All | Success | Failed response tabs!
-    let status_counts = step_summary
-        .as_ref()
-        .map(|s| &s.status_counts)
-        .filter(|m| !m.is_empty());
-    if let Some(counts) = status_counts {
+    if !merged_counts.is_empty() {
         let mut status_bar = row![
             caption(t, t!("scenario.status_breakdown").into_owned()),
             quick_chip(
@@ -1739,7 +1424,7 @@ pub(super) fn step_detail_dialog<'a>(
         ]
         .spacing(SPACE_XS)
         .align_y(Alignment::Center);
-        for (code, count) in counts {
+        for (code, count) in &merged_counts {
             let is_err = code == "ERR" || code.starts_with('4') || code.starts_with('5');
             let active = dialog.load_status_filter.as_deref() == Some(code.as_str());
             let code_color = if is_err {
@@ -1780,161 +1465,128 @@ pub(super) fn step_detail_dialog<'a>(
         content = content.push(status_bar.wrap());
     }
 
-    let ok_total = step_summary
-        .as_ref()
-        .map_or(success_samples.len() as u64, |s| s.passed);
-    let err_total = step_summary
-        .as_ref()
-        .map_or(failed_samples.len() as u64, |s| s.failed);
-    if !success_samples.is_empty() || !failed_samples.is_empty() {
-        let filter = dialog.load_response_filter.min(2);
-        let status_filter = dialog.load_status_filter.as_deref();
-        let combined: Vec<&StepResult> = match filter {
-            1 => success_samples.iter().collect(),
-            2 => failed_samples.iter().collect(),
-            _ => failed_samples
-                .iter()
-                .chain(success_samples.iter())
-                .collect(),
-        };
-        let filtered: Vec<&StepResult> = combined
-            .into_iter()
-            .filter(|r| match status_filter {
-                None => true,
-                Some("ERR") => r.http_status.is_none_or(|c| c == 0),
-                Some(code) => r.http_status.is_some_and(|c| c.to_string() == code),
-            })
-            .collect();
+    let filter = dialog.load_response_filter.min(2);
+    let status_filter = dialog.load_status_filter.as_deref();
+    let combined: Vec<&StepResult> = match filter {
+        1 => success_samples.iter().collect(),
+        2 => failed_samples.iter().collect(),
+        _ => failed_samples
+            .iter()
+            .chain(success_samples.iter())
+            .collect(),
+    };
+    let filtered: Vec<&StepResult> = combined
+        .into_iter()
+        .filter(|r| match status_filter {
+            None => true,
+            Some("ERR") => r.http_status.is_none_or(|c| c == 0),
+            Some(code) => r.http_status.is_some_and(|c| c.to_string() == code),
+        })
+        .collect();
 
-        let tab_bar = row![
-            quick_chip(
-                t,
-                format!("{} ({})", t!("scenario.chart_all"), ok_total + err_total),
-                filter == 0,
-                send(ScenarioMsg::LoadResponseFilterChanged(0)),
-            ),
-            quick_chip(
-                t,
-                format!("{} ({ok_total})", t!("scenario.kpi_passed")),
-                filter == 1,
-                send(ScenarioMsg::LoadResponseFilterChanged(1)),
-            ),
-            quick_chip(
-                t,
-                format!("{} ({err_total})", t!("scenario.kpi_failed")),
-                filter == 2,
-                send(ScenarioMsg::LoadResponseFilterChanged(2)),
-            ),
-        ]
-        .spacing(SPACE_XS)
-        .align_y(Alignment::Center);
-        content = content.push(tab_bar);
+    let tab_bar = row![
+        quick_chip(
+            t,
+            format!("{} ({})", t!("scenario.chart_all"), ok_total + err_total),
+            filter == 0,
+            send(ScenarioMsg::LoadResponseFilterChanged(0)),
+        ),
+        quick_chip(
+            t,
+            format!("{} ({ok_total})", t!("scenario.kpi_passed")),
+            filter == 1,
+            send(ScenarioMsg::LoadResponseFilterChanged(1)),
+        ),
+        quick_chip(
+            t,
+            format!("{} ({err_total})", t!("scenario.kpi_failed")),
+            filter == 2,
+            send(ScenarioMsg::LoadResponseFilterChanged(2)),
+        ),
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center);
+    content = content.push(tab_bar);
 
-        if filtered.is_empty() {
-            content = content.push(caption(t, t!("scenario.no_matching_responses").into_owned()));
-        } else {
-            let mut rows = column![].spacing(SPACE_XS);
-            for r in filtered.iter().take(12) {
-                let status_color = if r.status == "failed" {
-                    t.status.error
-                } else {
-                    t.status.success
-                };
-                let code = r
-                    .http_status
-                    .filter(|&c| c > 0)
-                    .map_or_else(|| "ERR".to_owned(), |c| format!("HTTP {c}"));
-                let outcome_label = if r.status == "failed" {
-                    t!("scenario.kpi_failed").into_owned()
-                } else {
-                    t!("scenario.kpi_passed").into_owned()
-                };
-                let detail = r
-                    .error
-                    .clone()
-                    .filter(|e| !e.is_empty())
-                    .unwrap_or_else(|| r.response_excerpt.clone());
-                rows = rows.push(
-                    container(
-                        column![
-                            row![
-                                pill(code, soft(status_color, 0.14), status_color, None),
-                                pill(outcome_label, soft(status_color, 0.08), status_color, None),
-                                container(
-                                    text(r.url.clone())
-                                        .size(TEXT_CAPTION)
-                                        .font(MONO)
-                                        .color(t.text_muted)
-                                        .wrapping(text::Wrapping::None),
-                                )
-                                .width(Length::Fill)
-                                .clip(true),
-                                mono(t, format!("{} ms", r.duration_ms)),
-                            ]
-                            .spacing(SPACE_SM)
-                            .align_y(Alignment::Center),
-                            if !detail.trim().is_empty() {
-                                Element::from(
-                                    text(detail.chars().take(220).collect::<String>())
-                                        .size(TEXT_CAPTION)
-                                        .font(MONO)
-                                        .color(t.text_subtle),
-                                )
-                            } else {
-                                Element::from(Space::new().height(0.0))
-                            },
+    if filtered.is_empty() {
+        content = content.push(caption(t, t!("scenario.no_matching_responses").into_owned()));
+    } else {
+        let mut rows = column![].spacing(SPACE_XS);
+        for r in filtered.iter().take(12) {
+            let status_color = if r.status == "failed" {
+                t.status.error
+            } else {
+                t.status.success
+            };
+            let code = r
+                .http_status
+                .filter(|&c| c > 0)
+                .map_or_else(|| "ERR".to_owned(), |c| format!("HTTP {c}"));
+            let outcome_label = if r.status == "failed" {
+                t!("scenario.kpi_failed").into_owned()
+            } else {
+                t!("scenario.kpi_passed").into_owned()
+            };
+            let detail = r
+                .error
+                .clone()
+                .filter(|e| !e.is_empty())
+                .unwrap_or_else(|| r.response_excerpt.clone());
+            rows = rows.push(
+                container(
+                    column![
+                        row![
+                            pill(code, soft(status_color, 0.14), status_color, None),
+                            pill(outcome_label, soft(status_color, 0.08), status_color, None),
+                            container(
+                                text(r.step.clone())
+                                    .size(TEXT_CAPTION)
+                                    .font(UI_FONT_MEDIUM)
+                                    .color(t.text)
+                                    .wrapping(text::Wrapping::None),
+                            )
+                            .clip(true),
+                            container(
+                                text(r.url.clone())
+                                    .size(TEXT_CAPTION)
+                                    .font(MONO)
+                                    .color(t.text_muted)
+                                    .wrapping(text::Wrapping::None),
+                            )
+                            .width(Length::Fill)
+                            .clip(true),
+                            mono(t, format!("{} ms", r.duration_ms)),
                         ]
-                        .spacing(3.0),
-                    )
-                    .width(Length::Fill)
-                    .padding([SPACE_XS + 2.0, SPACE_MD])
-                    .style(move |_| container::Style {
-                        background: Some(Background::Color(t.canvas)),
-                        border: Border {
-                            color: soft(status_color, 0.3),
-                            width: HAIRLINE,
-                            radius: RADIUS_SM.into(),
+                        .spacing(SPACE_SM)
+                        .align_y(Alignment::Center),
+                        if !detail.trim().is_empty() {
+                            Element::from(
+                                text(detail.chars().take(220).collect::<String>())
+                                    .size(TEXT_CAPTION)
+                                    .font(MONO)
+                                    .color(t.text_subtle),
+                            )
+                        } else {
+                            Element::from(Space::new().height(0.0))
                         },
-                        ..Default::default()
-                    }),
-                );
-            }
-            content = content.push(rows);
+                    ]
+                    .spacing(3.0),
+                )
+                .width(Length::Fill)
+                .padding([SPACE_XS + 2.0, SPACE_MD])
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(t.canvas)),
+                    border: Border {
+                        color: soft(status_color, 0.3),
+                        width: HAIRLINE,
+                        radius: RADIUS_SM.into(),
+                    },
+                    ..Default::default()
+                }),
+            );
         }
+        content = content.push(rows);
     }
 
-    let modal = container(
-        scroll::vertical(t, content)
-            .height(Length::Shrink),
-    )
-    .width(Length::Fixed(780.0))
-    .max_height(640.0)
-    .padding(SPACE_XL)
-    .style(move |_| container::Style {
-        background: Some(Background::Color(t.raised)),
-        border: Border {
-            color: t.border_strong,
-            width: HAIRLINE,
-            radius: RADIUS_LG.into(),
-        },
-        ..Default::default()
-    });
-
-    crate::ui::widgets::overlay::modal_layer(
-        modal,
-        send(ScenarioMsg::LoadStepDialogChanged(None)),
-        |card| {
-            container(card)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .center_x(Length::Fill)
-                .center_y(Length::Fill)
-                .padding(SPACE_XL)
-                .style(|_| container::Style {
-                    background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.58))),
-                    ..Default::default()
-                })
-                .into()
-        },
-    )
+    card(t, content, false)
 }

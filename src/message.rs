@@ -2675,6 +2675,7 @@ pub enum ScenarioMsg {
     /// Pan the Load Test chart viewport (`None` = auto-follow latest edge, `Some(end_ms)` = pinned).
     LoadChartPanChanged(Option<u64>),
     /// Open or close the Load Test step detail modal dialog.
+    #[allow(dead_code)]
     LoadStepDialogChanged(Option<String>),
     /// Add a single request from the tree into the Load Test (no checkboxes; each row gets its own settings).
     LoadRequestAdded(String),

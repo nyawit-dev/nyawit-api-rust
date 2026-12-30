@@ -430,8 +430,6 @@ pub(crate) fn view<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, M
         Some(example_preview(dialog, t))
     } else if dialog.load_add_dialog_open {
         Some(load_dashboard::add_request_dialog(dialog, t))
-    } else if let Some(step_name) = &dialog.load_step_dialog {
-        Some(load_dashboard::step_detail_dialog(dialog, t, step_name))
     } else {
         None
     };
