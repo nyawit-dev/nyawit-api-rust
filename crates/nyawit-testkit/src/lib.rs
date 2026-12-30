@@ -25,8 +25,14 @@ pub struct TempDir(PathBuf);
 
 impl TempDir {
     pub fn new(label: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("nyawit-test-{label}-{}", uuid::Uuid::new_v4()));
+        // Keep the name short: on Windows the runner's temp path plus a
+        // full label and UUID pushed nested workspace/collection paths
+        // past libgit2's path limit, so `git init` inside a test failed
+        // with "path too long" even though the same test passed on
+        // Linux and macOS.
+        let label: String = label.chars().take(16).collect();
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let path = std::env::temp_dir().join(format!("nt-{label}-{}", &suffix[..12]));
         std::fs::create_dir_all(&path).expect("create temp dir");
         Self(path)
     }

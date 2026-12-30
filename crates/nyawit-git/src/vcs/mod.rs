@@ -104,6 +104,10 @@ pub fn init(path: &Path) -> Result<(), GitError> {
             // platform; Windows autocrlf would rewrite them on
             // checkout and turn stash/restore into conflicts.
             repo.config()?.set_bool("core.autocrlf", false)?;
+            // Workspaces can sit deep under a Windows user profile;
+            // without long paths libgit2 refuses repository paths that
+            // other platforms accept.
+            repo.config()?.set_bool("core.longpaths", true)?;
             Ok(())
         }
         Err(e) => Err(e),
