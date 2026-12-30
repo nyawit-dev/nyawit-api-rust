@@ -19,6 +19,7 @@ use crate::{
 
 mod dialogs;
 mod example_tab;
+mod scenario_tab;
 mod status_bar;
 mod style;
 mod tab_bar;
@@ -744,6 +745,14 @@ fn main_area<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message
                 sidebar::environments::main_view(state,)
             )
         ]
+    } else if state.scenario_dialog.is_some() {
+        // The scenario tester is a full tab in the main area, not a
+        // modal: the collection tree stays visible beside the step
+        // cards and the run panel.
+        column![
+            tab_bar::multi_tab_bar(state, !custom_frame(state), t),
+            crate::ui::widgets::typing_scope::typing_scope(scenario_tab::view(state, t))
+        ]
     } else if state.tabs.shows_start() {
         column![
             tab_bar::multi_tab_bar(state, !custom_frame(state), t),
@@ -797,7 +806,11 @@ fn main_area<'a>(state: &'a AppState, t: &'static Tokens) -> Element<'a, Message
     }));
     // No send chord over the variables editor or an example tab:
     // Ctrl+Enter there must not fire a request.
-    let guard = if env_editor || file_editor || active_tab.is_example() || active_tab.is_git_diff()
+    let guard = if env_editor
+        || file_editor
+        || active_tab.is_example()
+        || active_tab.is_git_diff()
+        || state.scenario_dialog.is_some()
     {
         guard.without_send()
     } else {

@@ -4,6 +4,8 @@
 //! collection, group and request on every view build.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use crate::app::AppState;
 use crate::app::tree::NodeKind;
@@ -51,6 +53,22 @@ pub enum RowKind {
     },
     /// Stands in for the children of an open collection or folder that has none.
     Empty { parent_is_collection: bool },
+    /// The Scenarios group heading under an open collection's requests:
+    /// always visible while the collection is open, so scenarios are
+    /// discoverable in the tree instead of buried in the "…" menu.
+    /// Not a tree node: it never drags, drops or renames.
+    ScenarioGroup { collection_id: String, count: usize },
+    /// One scenario file (`scenarios/<stem>.yml`) of the collection.
+    /// `error` is why the file does not parse, when it does not; the
+    /// row still opens the scenario tab, which shows the problem.
+    Scenario {
+        collection_id: String,
+        stem: String,
+        error: Option<String>,
+    },
+    /// The guiding row of a collection with no scenarios yet: it
+    /// points at creating the first one instead of a dead label.
+    ScenarioEmpty { collection_id: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,14 +86,21 @@ impl Row {
             RowKind::Collection { .. } => Some(NodeKind::Collection),
             RowKind::Folder { .. } => Some(NodeKind::Group),
             RowKind::Request { .. } => Some(NodeKind::Request),
-            RowKind::Example { .. } | RowKind::Empty { .. } | RowKind::File { .. } => None,
+            RowKind::Example { .. }
+            | RowKind::Empty { .. }
+            | RowKind::File { .. }
+            | RowKind::ScenarioGroup { .. }
+            | RowKind::Scenario { .. }
+            | RowKind::ScenarioEmpty { .. } => None,
         }
     }
 
     pub fn is_open(&self) -> bool {
         matches!(
             self.kind,
-            RowKind::Collection { expanded: true, .. } | RowKind::Folder { expanded: true, .. }
+            RowKind::Collection { expanded: true, .. }
+                | RowKind::Folder { expanded: true, .. }
+                | RowKind::ScenarioGroup { .. }
         )
     }
 }
@@ -123,9 +148,115 @@ pub fn rows(state: &AppState) -> Vec<Row> {
         });
         if expanded {
             index.push_children(state, &mut out, &collection.id, &collection.id, true, 1);
+            push_scenarios(state, &mut out, &collection.id, &collection.name);
         }
     }
     out
+}
+
+/// The Scenarios group of one open collection, below its requests:
+/// the heading (with its "+" action in the row view), then one row
+/// per `scenarios/*.yml`, or the guiding empty row. The group shows
+/// even when the collection has no requests yet, so the way in is
+/// never hidden.
+fn push_scenarios(state: &AppState, out: &mut Vec<Row>, collection_id: &str, name: &str) {
+    let files = scenario_files(&collection_root(state, collection_id, name));
+    out.push(Row {
+        id: format!("scenarios:{collection_id}"),
+        name: crate::i18n::t!("scenario.title").to_string(),
+        depth: 1,
+        kind: RowKind::ScenarioGroup {
+            collection_id: collection_id.to_owned(),
+            count: files.len(),
+        },
+    });
+    if files.is_empty() {
+        out.push(Row {
+            id: format!("scenarios-empty:{collection_id}"),
+            name: String::new(),
+            depth: 2,
+            kind: RowKind::ScenarioEmpty {
+                collection_id: collection_id.to_owned(),
+            },
+        });
+        return;
+    }
+    for file in files {
+        out.push(Row {
+            id: format!("scenario:{collection_id}:{}", file.stem),
+            name: file.name,
+            depth: 2,
+            kind: RowKind::Scenario {
+                collection_id: collection_id.to_owned(),
+                stem: file.stem,
+                error: file.error,
+            },
+        });
+    }
+}
+
+/// Where a collection's scenarios live. Mirrors `collection_root` in
+/// `app::update::scenario`, which opens the scenario tab on the same
+/// folder; the two must agree or the tree would list another
+/// collection's scenarios.
+fn collection_root(state: &AppState, collection_id: &str, name: &str) -> PathBuf {
+    state
+        .folder_collections
+        .get(collection_id)
+        .cloned()
+        .unwrap_or_else(|| {
+            state
+                .workspace_dir
+                .join("collections")
+                .join(nyawit_formats::import::bruno::slug(name))
+        })
+}
+
+/// The collection's scenario files, re-read only when the
+/// `scenarios/` folder's shape changes. Rows rebuild on most
+/// messages (see `affects_tree`), and listing parses every scenario
+/// file; the signature is names, sizes and mtimes, so an unchanged
+/// folder costs a directory read, not a parse per keystroke.
+/// Creating, renaming, deleting or saving a scenario changes the
+/// signature, and those messages also bump the tree generation, so
+/// the tree follows the tab without a watcher.
+fn scenario_files(root: &Path) -> Vec<nyawit_store::scenario_files::ScenarioFile> {
+    use std::hash::{Hash as _, Hasher as _};
+
+    type ScenarioCache =
+        Mutex<Option<HashMap<PathBuf, (u64, Vec<nyawit_store::scenario_files::ScenarioFile>)>>>;
+    static CACHE: ScenarioCache = Mutex::new(None);
+
+    let dir = root.join(nyawit_core::scenario::SCENARIOS_DIR);
+    let mut signature = std::collections::hash_map::DefaultHasher::new();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            entry.file_name().hash(&mut signature);
+            if let Ok(meta) = entry.metadata() {
+                meta.len().hash(&mut signature);
+                if let Ok(modified) = meta.modified()
+                    && let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH)
+                {
+                    since.as_nanos().hash(&mut signature);
+                }
+            }
+        }
+    }
+    let signature = signature.finish();
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let cache = cache.get_or_insert_with(HashMap::new);
+    if let Some((known, files)) = cache.get(root)
+        && *known == signature
+    {
+        return files.clone();
+    }
+    let files = nyawit_store::scenario_files::list_scenarios(root);
+    cache.insert(root.to_owned(), (signature, files.clone()));
+    files
 }
 
 struct Index<'a> {

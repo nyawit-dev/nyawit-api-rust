@@ -1,7 +1,14 @@
-//! The scenario tester dialog: a collection's scenarios, the step
-//! editor, and runs in Flow Simulation or Performance/Load mode
-//! through the shared engine (`nyawit-commands::scenario_runtime`),
-//! so GUI, CLI and MCP behave identically.
+//! The scenario tester tab: a collection's scenarios, the step-card
+//! editor, and runs in Flow Simulation or Performance mode through
+//! the shared engine (`nyawit-commands::scenario_runtime`), so GUI,
+//! CLI and MCP behave identically.
+//!
+//! Surface rules from the redesign: edits autosave (no Save button),
+//! deleting and big/non-local load runs only happen from their
+//! confirmation, the Register → Booking example is matched from the
+//! collection's own requests and approved before it is created, each
+//! mode keeps its own numbers, and a report left over from an older
+//! configuration is marked stale instead of posing as current.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,16 +17,18 @@ use iced::Task;
 use nyawit_commands::scenario_runtime::{
     ScenarioRuntimeConfig, collection_scenario_paths, run_collection_scenario,
 };
+use nyawit_core::domain::group::{ImportedCollection, ImportedGroup};
 use nyawit_core::domain::model::Scripts;
 use nyawit_core::scenario::{
-    Extract, LoadPreset, LoopSpec, RunControl, RunOverrides, ScenarioAssert, ScenarioMode, Step,
-    ThinkTime, is_local_url, parse_duration, report_html, report_json, report_junit,
-    scenario_from_chain,
+    Extract, LoadPreset, LoopSpec, RunControl, RunOverrides, Scenario, ScenarioAssert,
+    ScenarioMode, Step, ThinkTime, is_local_url, parse_duration, report_html, report_json,
+    report_junit, scenario_from_chain,
 };
 
 use crate::app::AppState;
+use crate::i18n::t;
 use crate::message::{Message, ScenarioMsg};
-use crate::state::scenario::{ScenarioDialogState, ScenarioReportKind};
+use crate::state::scenario::{ScenarioDialogState, ScenarioReportKind, ScenarioRequestChoice};
 
 fn collection_root(state: &AppState, collection_id: &str, name: &str) -> PathBuf {
     state
@@ -34,6 +43,99 @@ fn collection_root(state: &AppState, collection_id: &str, name: &str) -> PathBuf
         })
 }
 
+/// Picker rows for a collection, in tree order: the same display
+/// paths scenarios reference, with each request's name, method and
+/// raw URL. File-path aliases validation also accepts are appended
+/// with an unknown method so they stay pickable.
+fn request_choices(imported: &ImportedCollection, paths: &[String]) -> Vec<ScenarioRequestChoice> {
+    fn walk(groups: &[ImportedGroup], prefix: &str, out: &mut Vec<ScenarioRequestChoice>) {
+        for group in groups {
+            let path = if prefix.is_empty() {
+                group.name.clone()
+            } else {
+                format!("{prefix}/{}", group.name)
+            };
+            for request in &group.requests {
+                out.push(ScenarioRequestChoice {
+                    path: format!("{path}/{}", request.name),
+                    name: request.name.clone(),
+                    method: request.method.as_str().to_owned(),
+                    url: request.url.clone(),
+                });
+            }
+            walk(&group.groups, &path, out);
+        }
+    }
+    let mut choices: Vec<ScenarioRequestChoice> = imported
+        .requests
+        .iter()
+        .map(|request| ScenarioRequestChoice {
+            path: request.name.clone(),
+            name: request.name.clone(),
+            method: request.method.as_str().to_owned(),
+            url: request.url.clone(),
+        })
+        .collect();
+    walk(&imported.groups, "", &mut choices);
+    for path in paths {
+        if !choices.iter().any(|choice| &choice.path == path) {
+            choices.push(ScenarioRequestChoice {
+                name: path.rsplit('/').next().unwrap_or(path).to_owned(),
+                path: path.clone(),
+                method: String::new(),
+                url: String::new(),
+            });
+        }
+    }
+    choices
+}
+
+/// Recomputes "environment · host" from the active environment and
+/// the URLs of the requests the draft steps reference (or every
+/// request before any step exists), so the panel always shows what a
+/// run would hit.
+fn refresh_target(state: &mut AppState) {
+    let env = state.active_env_for_resolve();
+    let env_name = state.active_env().map_or_else(
+        || t!("scenario.no_environment").into_owned(),
+        |env| env.name.clone(),
+    );
+    let Some(dialog) = &mut state.scenario_dialog else {
+        return;
+    };
+    let referenced = dialog.draft.request_references();
+    let urls: Vec<String> = dialog
+        .request_choices
+        .iter()
+        .filter(|choice| referenced.is_empty() || referenced.contains(&choice.path))
+        .filter(|choice| !choice.url.trim().is_empty())
+        .map(|choice| nyawit_core::template::substitute(&choice.url, env.as_ref()))
+        .collect();
+    let mut hosts: Vec<String> = Vec::new();
+    for url in &urls {
+        let host = url
+            .split("://")
+            .nth(1)
+            .unwrap_or(url)
+            .split(['/', ':', '?', '#'])
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if !host.is_empty() && !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    dialog.target_is_local = !urls.is_empty() && urls.iter().all(|url| is_local_url(url));
+    dialog.target_label = match hosts.first() {
+        Some(host) if hosts.len() > 1 => {
+            format!("{env_name} · {host} (+{})", hosts.len() - 1)
+        }
+        Some(host) => format!("{env_name} · {host}"),
+        None => format!("{env_name} · {}", t!("scenario.target_unknown")),
+    };
+}
+
 pub(super) fn handle(state: &mut AppState, msg: ScenarioMsg) -> Task<Message> {
     match msg {
         ScenarioMsg::Opened(collection_id) => {
@@ -44,22 +146,46 @@ pub(super) fn handle(state: &mut AppState, msg: ScenarioMsg) -> Task<Message> {
                 .find(|c| c.id == collection_id)
                 .cloned()
             else {
-                state.status_message =
-                    Some("Scenarios: that collection is no longer in the tree.".to_owned());
+                state.status_message = Some(t!("scenario.collection_gone").into_owned());
                 state.sidebar.context_menu = None;
                 return Task::none();
             };
             let imported = crate::app::tree::collection_from_state(state, &collection);
             let root = collection_root(state, &collection_id, &collection.name);
             let paths = collection_scenario_paths(&root, &imported);
-            state.scenario_dialog = Some(ScenarioDialogState::new(
-                collection_id.clone(),
-                collection.name.clone(),
-                root,
-                paths,
-            ));
-            state.export_dialog_collection = Some(collection_id);
+            let choices = request_choices(&imported, &paths);
+            // Re-opening the tab on the collection it already shows
+            // (sidebar group, scenario row, menu) only refreshes the
+            // request choices and the scenario list: the draft, the
+            // mode numbers and any run in flight stay untouched.
+            if let Some(dialog) = &mut state.scenario_dialog
+                && dialog.collection_id == collection_id
+            {
+                dialog.collection_name.clone_from(&collection.name);
+                dialog.request_paths = paths;
+                dialog.request_choices = choices;
+                dialog.refresh_list();
+                dialog.revalidate();
+            } else {
+                // Switching collections mid-run stops the old run;
+                // its result belongs to the collection left behind.
+                if let Some(dialog) = &state.scenario_dialog
+                    && dialog.running
+                {
+                    dialog.control.cancel();
+                }
+                let mut dialog = ScenarioDialogState::new(
+                    collection_id.clone(),
+                    collection.name.clone(),
+                    root,
+                    paths,
+                );
+                dialog.request_choices = choices;
+                dialog.revalidate();
+                state.scenario_dialog = Some(dialog);
+            }
             state.sidebar.context_menu = None;
+            refresh_target(state);
             Task::none()
         }
         ScenarioMsg::Closed => {
@@ -68,30 +194,25 @@ pub(super) fn handle(state: &mut AppState, msg: ScenarioMsg) -> Task<Message> {
             {
                 dialog.control.cancel();
             }
-            let closed = state.scenario_dialog.take();
-            if let Some(closed) = &closed
-                && state.export_dialog_collection.as_deref() == Some(closed.collection_id.as_str())
-            {
-                state.export_dialog_collection = None;
-            }
+            state.scenario_dialog = None;
             Task::none()
         }
         ScenarioMsg::Selected(stem) => {
             if let Some(dialog) = &mut state.scenario_dialog {
+                // Autosave already ran after each edit; this covers a
+                // draft whose last edit could not be written.
+                if dialog.dirty && dialog.selected.is_some() {
+                    dialog.autosave();
+                }
                 dialog.select(&stem);
             }
+            refresh_target(state);
             Task::none()
         }
-        ScenarioMsg::NewNameChanged(value) => {
-            if let Some(dialog) = &mut state.scenario_dialog {
-                dialog.new_name_text = value;
-            }
-            Task::none()
-        }
-        ScenarioMsg::Created => {
+        ScenarioMsg::EmptyCreated => {
             if let Some(dialog) = &mut state.scenario_dialog {
                 let name = if dialog.new_name_text.trim().is_empty() {
-                    "Register Login Booking Checkout".to_owned()
+                    t!("scenario.default_name").into_owned()
                 } else {
                     dialog.new_name_text.trim().to_owned()
                 };
@@ -100,26 +221,58 @@ pub(super) fn handle(state: &mut AppState, msg: ScenarioMsg) -> Task<Message> {
                         dialog.refresh_list();
                         dialog.select(&stem);
                         dialog.new_name_text.clear();
-                        // A starter flow the user edits: set identity,
-                        // then the collection's first requests.
-                        if dialog.draft.steps.is_empty() {
-                            dialog.draft = starter_scenario(&name, &dialog.request_paths);
-                            dialog.sync_details();
-                            dialog.dirty = true;
-                            let _ = dialog.save();
-                        }
+                        // Straight into adding the first step: two
+                        // clicks from empty to a step, nothing guessed.
+                        dialog.picker_open = true;
+                        dialog.autosave_note = Some(t!("scenario.autosaved").into_owned());
                     }
                     Err(why) => dialog.note = Some(why),
                 }
             }
+            refresh_target(state);
             Task::none()
         }
-        ScenarioMsg::RenameChanged(value) => {
+        ScenarioMsg::ExampleRequested => {
             if let Some(dialog) = &mut state.scenario_dialog {
-                dialog.rename_text = value;
+                let preview = match_example(dialog);
+                if preview.is_empty() {
+                    dialog.example_preview = None;
+                    dialog.note = Some(t!("scenario.example_none").into_owned());
+                } else {
+                    dialog.note = None;
+                    dialog.example_preview = Some(preview);
+                }
             }
             Task::none()
         }
+        ScenarioMsg::ExampleApproved => {
+            if let Some(dialog) = &mut state.scenario_dialog
+                && let Some(preview) = dialog.example_preview.take()
+            {
+                let name = if dialog.new_name_text.trim().is_empty() {
+                    "Register → Booking".to_owned()
+                } else {
+                    dialog.new_name_text.trim().to_owned()
+                };
+                match nyawit_store::scenario_files::create_scenario(&dialog.root, &name) {
+                    Ok(stem) => {
+                        dialog.refresh_list();
+                        dialog.select(&stem);
+                        dialog.new_name_text.clear();
+                        dialog.draft = example_scenario(&name, &preview);
+                        dialog.sync_details();
+                        dialog.mark_edited();
+                        dialog.revalidate();
+                        dialog.autosave();
+                    }
+                    Err(why) => dialog.note = Some(why),
+                }
+            }
+            refresh_target(state);
+            Task::none()
+        }
+        ScenarioMsg::ExampleDismissed => edit(state, |d| d.example_preview = None),
+        ScenarioMsg::RenameChanged(value) => edit(state, |d| d.rename_text = value),
         ScenarioMsg::Renamed => {
             if let Some(dialog) = &mut state.scenario_dialog
                 && let Some(stem) = dialog.selected.clone()
@@ -132,15 +285,16 @@ pub(super) fn handle(state: &mut AppState, msg: ScenarioMsg) -> Task<Message> {
                             dialog.refresh_list();
                             dialog.select(&new_stem);
                             if repaired > 0 {
-                                dialog.note = Some(format!(
-                                    "Renamed; {repaired} sub-flow reference(s) repaired."
-                                ));
+                                dialog.note = Some(
+                                    t!("scenario.renamed_repaired", count = repaired).into_owned(),
+                                );
                             }
                         }
                         Err(why) => dialog.note = Some(why),
                     }
                 }
             }
+            refresh_target(state);
             Task::none()
         }
         ScenarioMsg::Duplicated => {
@@ -155,79 +309,106 @@ pub(super) fn handle(state: &mut AppState, msg: ScenarioMsg) -> Task<Message> {
                     Err(why) => dialog.note = Some(why),
                 }
             }
+            refresh_target(state);
             Task::none()
         }
-        ScenarioMsg::Deleted => {
+        ScenarioMsg::DeleteRequested => {
             if let Some(dialog) = &mut state.scenario_dialog
+                && dialog.selected.is_some()
+                && !dialog.running
+            {
+                dialog.delete_confirm_open = true;
+            }
+            Task::none()
+        }
+        ScenarioMsg::DeleteConfirmed => {
+            if let Some(dialog) = &mut state.scenario_dialog
+                && dialog.delete_confirm_open
                 && let Some(stem) = dialog.selected.clone()
             {
+                dialog.delete_confirm_open = false;
                 match nyawit_store::scenario_files::delete_scenario(&dialog.root, &stem) {
                     Ok(()) => {
                         dialog.selected = None;
+                        dialog.report = None;
+                        dialog.result_stale = false;
+                        dialog.selected_step = None;
+                        dialog.detail_step = None;
                         dialog.refresh_list();
                         if let Some(first) = dialog.scenarios.first().map(|file| file.stem.clone())
                         {
                             dialog.select(&first);
+                        } else {
+                            dialog.draft = Scenario::new("Scenario");
+                            dialog.sync_details();
+                            dialog.rename_text.clear();
+                            dialog.dirty = false;
+                            dialog.autosave_note = None;
+                            dialog.revalidate();
                         }
+                        dialog.note = Some(t!("scenario.deleted").into_owned());
                     }
                     Err(why) => dialog.note = Some(why),
                 }
             }
+            refresh_target(state);
             Task::none()
         }
-        ScenarioMsg::Saved => {
-            if let Some(dialog) = &mut state.scenario_dialog {
-                match dialog.save() {
-                    Ok(stem) => {
-                        dialog.note = Some(format!("Saved scenarios/{stem}.yml"));
-                    }
-                    Err(why) => dialog.note = Some(why),
-                }
-            }
-            Task::none()
-        }
+        ScenarioMsg::DeleteCancelled => edit(state, |d| d.delete_confirm_open = false),
         ScenarioMsg::ModeSelected(mode) => {
-            if let Some(dialog) = &mut state.scenario_dialog {
+            if let Some(dialog) = &mut state.scenario_dialog
+                && dialog.mode != mode
+            {
+                // Each mode keeps its own numbers: stash the outgoing
+                // panel, restore the incoming one exactly as left.
+                dialog.stash_panel_texts();
                 dialog.mode = mode;
-                dialog.draft.mode = mode;
-                dialog.dirty = true;
-                // Mode defaults the panel shows, never hidden: flow is
-                // a few users with human think time; load is many
-                // users, a ramp and a preset shape.
-                match mode {
-                    ScenarioMode::Flow => {
-                        if dialog.users_text.is_empty()
-                            || dialog.users_text.parse::<u32>().unwrap_or(0) > 20
-                        {
-                            "5".clone_into(&mut dialog.users_text);
-                        }
-                        if dialog.think_text.is_empty() {
-                            "500ms".clone_into(&mut dialog.think_text);
-                        }
-                    }
-                    ScenarioMode::Load => {
-                        if dialog.users_text.parse::<u32>().unwrap_or(0) < 20 {
-                            "100".clone_into(&mut dialog.users_text);
-                        }
-                        if dialog.ramp_text.is_empty() || dialog.ramp_text == "0s" {
-                            "30s".clone_into(&mut dialog.ramp_text);
-                        }
-                        if dialog.duration_text.is_empty() {
-                            "60s".clone_into(&mut dialog.duration_text);
-                        }
-                    }
+                dialog.restore_panel_texts();
+                dialog.apply_panel_to_draft();
+                dialog.mark_edited();
+                dialog.revalidate();
+                dialog.autosave();
+            }
+            Task::none()
+        }
+        ScenarioMsg::UsersChanged(value) => panel_edit(state, |d| d.users_text = value),
+        ScenarioMsg::DurationChanged(value) => panel_edit(state, |d| d.duration_text = value),
+        ScenarioMsg::RampChanged(value) => panel_edit(state, |d| d.ramp_text = value),
+        ScenarioMsg::PresetChanged(value) => panel_edit(state, |d| d.preset_text = value),
+        ScenarioMsg::PickerToggled(open) => {
+            if let Some(dialog) = &mut state.scenario_dialog {
+                dialog.picker_open = open;
+                if open {
+                    dialog.picker_search.clear();
                 }
             }
             Task::none()
         }
-        ScenarioMsg::UsersChanged(value) => edit(state, |d| d.users_text = value),
-        ScenarioMsg::IterationsChanged(value) => edit(state, |d| d.iterations_text = value),
-        ScenarioMsg::DurationChanged(value) => edit(state, |d| d.duration_text = value),
-        ScenarioMsg::RampChanged(value) => edit(state, |d| d.ramp_text = value),
-        ScenarioMsg::ThinkChanged(value) => edit(state, |d| d.think_text = value),
-        ScenarioMsg::PresetChanged(value) => edit(state, |d| d.preset_text = value),
-        ScenarioMsg::ConfirmNonLocalToggled(value) => edit(state, |d| d.confirm_non_local = value),
-        ScenarioMsg::AddRequestChanged(value) => edit(state, |d| d.add_request_text = value),
+        ScenarioMsg::PickerSearchChanged(value) => edit(state, |d| d.picker_search = value),
+        ScenarioMsg::RequestPicked(path) => {
+            if let Some(dialog) = &mut state.scenario_dialog
+                && dialog.request_paths.contains(&path)
+            {
+                let name = dialog
+                    .request_choices
+                    .iter()
+                    .find(|choice| choice.path == path)
+                    .map_or_else(
+                        || path.rsplit('/').next().unwrap_or(&path).to_owned(),
+                        |choice| choice.name.clone(),
+                    );
+                dialog.draft.steps.push(Step::request(&name, &path));
+                dialog.selected_step = Some(dialog.draft.steps.len() - 1);
+                dialog.picker_search.clear();
+                // The picker stays open so the next step is one more
+                // click; closing it is the user's explicit action.
+                dialog.mark_edited();
+                dialog.revalidate();
+                dialog.autosave();
+            }
+            refresh_target(state);
+            Task::none()
+        }
         ScenarioMsg::StepAdded(kind) => {
             if let Some(dialog) = &mut state.scenario_dialog {
                 let step = match kind {
@@ -298,8 +479,10 @@ pub(super) fn handle(state: &mut AppState, msg: ScenarioMsg) -> Task<Message> {
                     _ => Step::default(),
                 };
                 dialog.draft.steps.push(step);
-                dialog.dirty = true;
+                dialog.selected_step = Some(dialog.draft.steps.len() - 1);
+                dialog.mark_edited();
                 dialog.revalidate();
+                dialog.autosave();
             }
             Task::none()
         }
@@ -308,55 +491,116 @@ pub(super) fn handle(state: &mut AppState, msg: ScenarioMsg) -> Task<Message> {
                 && index < dialog.draft.steps.len()
             {
                 dialog.draft.steps.remove(index);
-                dialog.dirty = true;
+                for slot in [&mut dialog.selected_step, &mut dialog.detail_step] {
+                    match slot {
+                        Some(at) if *at == index => *slot = None,
+                        Some(at) if *at > index => *at -= 1,
+                        _ => {}
+                    }
+                }
+                dialog.mark_edited();
                 dialog.revalidate();
+                dialog.autosave();
             }
+            refresh_target(state);
             Task::none()
         }
         ScenarioMsg::StepMoved(index, up) => {
             if let Some(dialog) = &mut state.scenario_dialog {
                 let len = dialog.draft.steps.len();
-                if up && index > 0 && index < len {
-                    dialog.draft.steps.swap(index, index - 1);
-                    dialog.dirty = true;
-                } else if !up && index + 1 < len {
-                    dialog.draft.steps.swap(index, index + 1);
-                    dialog.dirty = true;
+                let target = if up {
+                    index.checked_sub(1).filter(|_| index < len)
+                } else if index + 1 < len {
+                    Some(index + 1)
+                } else {
+                    None
+                };
+                if let Some(target) = target {
+                    dialog.draft.steps.swap(index, target);
+                    for slot in [&mut dialog.selected_step, &mut dialog.detail_step] {
+                        match slot {
+                            Some(at) if *at == index => *at = target,
+                            Some(at) if *at == target => *at = index,
+                            _ => {}
+                        }
+                    }
+                    dialog.sync_details();
+                    dialog.mark_edited();
+                    dialog.revalidate();
+                    dialog.autosave();
                 }
-                dialog.sync_details();
             }
             Task::none()
         }
         ScenarioMsg::StepNameChanged(index, value) => {
             step_edit(state, index, |step| step.name = value)
         }
-        ScenarioMsg::StepWhenChanged(index, value) => step_edit(state, index, |step| {
-            step.when = if value.trim().is_empty() {
-                None
-            } else {
-                Some(value)
-            };
-        }),
-        ScenarioMsg::StepDetailChanged(index, value) => {
-            // One detail line per kind: set pairs `k=v, k2=v2`,
-            // extract `var=$.path`, assert `expr op value`, delay a
-            // duration, sub-flow a stem, script the source.
-            if let Some(dialog) = &mut state.scenario_dialog
-                && let Some(step) = dialog.draft.steps.get_mut(index)
-            {
-                apply_detail(step, &value);
-                if let Some(detail) = dialog.details.get_mut(index) {
-                    *detail = value;
-                }
-                dialog.dirty = true;
-                dialog.revalidate();
-            }
-            Task::none()
-        }
         ScenarioMsg::StepEnabledToggled(index, enabled) => {
             step_edit(state, index, |step| step.enabled = enabled)
         }
-        ScenarioMsg::RunRequested => run(state),
+        ScenarioMsg::StepSelected(index) => {
+            if let Some(dialog) = &mut state.scenario_dialog
+                && index < dialog.draft.steps.len()
+            {
+                dialog.selected_step = Some(index);
+            }
+            Task::none()
+        }
+        ScenarioMsg::StepDetailToggled(index) => {
+            if let Some(dialog) = &mut state.scenario_dialog {
+                dialog.detail_step = index.filter(|at| *at < dialog.draft.steps.len());
+                if let Some(at) = dialog.detail_step {
+                    dialog.selected_step = Some(at);
+                }
+            }
+            Task::none()
+        }
+        ScenarioMsg::RunRequested => {
+            refresh_target(state);
+            let Some(dialog) = &mut state.scenario_dialog else {
+                return Task::none();
+            };
+            if dialog.running {
+                return Task::none();
+            }
+            dialog.revalidate();
+            if !dialog.validation.is_empty() {
+                dialog.note = Some(
+                    t!(
+                        "scenario.validation_blocked",
+                        errors = dialog.validation.join("; ")
+                    )
+                    .into_owned(),
+                );
+                return Task::none();
+            }
+            // Only a big or non-local load run asks first, and the
+            // dialog carries the summary being confirmed.
+            if dialog.mode == ScenarioMode::Load && load_needs_confirmation(dialog) {
+                dialog.load_summary = Some(load_summary(dialog));
+                dialog.load_confirm_open = true;
+                return Task::none();
+            }
+            run(state)
+        }
+        ScenarioMsg::LoadConfirmed => {
+            let Some(dialog) = &mut state.scenario_dialog else {
+                return Task::none();
+            };
+            if !dialog.load_confirm_open {
+                return Task::none();
+            }
+            dialog.load_confirm_open = false;
+            dialog.load_summary = None;
+            run(state)
+        }
+        ScenarioMsg::LoadCancelled => {
+            if let Some(dialog) = &mut state.scenario_dialog {
+                dialog.load_confirm_open = false;
+                dialog.load_summary = None;
+            }
+            Task::none()
+        }
         ScenarioMsg::StopRequested => {
             if let Some(dialog) = &state.scenario_dialog {
                 dialog.control.cancel();
@@ -370,14 +614,18 @@ pub(super) fn handle(state: &mut AppState, msg: ScenarioMsg) -> Task<Message> {
                 dialog.running = false;
                 match result {
                     Ok(report) => {
-                        dialog.note = Some(if report.passed {
-                            "Run passed.".to_owned()
-                        } else if report.cancelled {
-                            "Run stopped.".to_owned()
-                        } else {
-                            "Run failed; see the step table.".to_owned()
-                        });
+                        dialog.note = Some(
+                            if report.passed {
+                                t!("scenario.run_passed")
+                            } else if report.cancelled {
+                                t!("scenario.run_stopped")
+                            } else {
+                                t!("scenario.run_failed")
+                            }
+                            .into_owned(),
+                        );
                         dialog.report = Some(*report);
+                        dialog.result_stale = false;
                         dialog.refresh_list();
                     }
                     Err(why) => dialog.note = Some(why),
@@ -385,22 +633,69 @@ pub(super) fn handle(state: &mut AppState, msg: ScenarioMsg) -> Task<Message> {
             }
             Task::none()
         }
-        ScenarioMsg::ExportReport(kind) => export_report(state, kind),
+        ScenarioMsg::ResultDismissed => {
+            if let Some(dialog) = &mut state.scenario_dialog {
+                dialog.report = None;
+                dialog.result_stale = false;
+            }
+            Task::none()
+        }
+        ScenarioMsg::HistoryToggled => {
+            if let Some(dialog) = &mut state.scenario_dialog {
+                dialog.history_open = !dialog.history_open;
+                if dialog.history_open {
+                    dialog.refresh_list();
+                }
+            }
+            Task::none()
+        }
+        ScenarioMsg::ExportMenuToggled => {
+            if let Some(dialog) = &mut state.scenario_dialog {
+                dialog.export_menu_open = !dialog.export_menu_open;
+            }
+            Task::none()
+        }
+        ScenarioMsg::ExportReport(kind) => {
+            if let Some(dialog) = &mut state.scenario_dialog {
+                dialog.export_menu_open = false;
+            }
+            export_report(state, kind)
+        }
         ScenarioMsg::ReportSaved(Ok(path)) => {
-            state.status_message = Some(format!("Report saved to {path}"));
+            state.status_message = Some(t!("scenario.report_saved", path = path).into_owned());
             Task::none()
         }
         ScenarioMsg::ReportSaved(Err(error)) => {
-            state.status_message = Some(format!("Couldn't save the report: {error}"));
+            state.status_message =
+                Some(t!("scenario.report_save_failed", error = error).into_owned());
             Task::none()
         }
         ScenarioMsg::MigrateChain => migrate_chain(state),
     }
 }
 
+/// A plain text/UI-state edit: no draft change, no autosave.
 fn edit(state: &mut AppState, change: impl FnOnce(&mut ScenarioDialogState)) -> Task<Message> {
     if let Some(dialog) = &mut state.scenario_dialog {
         change(dialog);
+    }
+    Task::none()
+}
+
+/// A run-panel edit: stash into the mode's settings, apply what
+/// parses to the draft, mark any report stale, revalidate visibly
+/// and autosave.
+fn panel_edit(
+    state: &mut AppState,
+    change: impl FnOnce(&mut ScenarioDialogState),
+) -> Task<Message> {
+    if let Some(dialog) = &mut state.scenario_dialog {
+        change(dialog);
+        dialog.stash_panel_texts();
+        dialog.apply_panel_to_draft();
+        dialog.mark_edited();
+        dialog.revalidate();
+        dialog.autosave();
     }
     Task::none()
 }
@@ -410,146 +705,151 @@ fn step_edit(state: &mut AppState, index: usize, change: impl FnOnce(&mut Step))
         && let Some(step) = dialog.draft.steps.get_mut(index)
     {
         change(step);
-        dialog.dirty = true;
+        dialog.mark_edited();
         dialog.revalidate();
+        dialog.autosave();
     }
     Task::none()
 }
 
-fn apply_detail(step: &mut Step, value: &str) {
-    let value = value.trim();
-    if step.request.is_some() {
-        // `path` or `path · extract var=$.path, var2=$.path2`
-        if let Some((path, extracts)) = value.split_once('·') {
-            step.request = Some(path.trim().to_owned());
-            let extracts = extracts.trim().trim_start_matches("extract").trim();
-            step.extract = extracts
-                .split(',')
-                .filter_map(|pair| {
-                    let (var, from) = pair.split_once('=')?;
-                    Some(Extract {
-                        var: var.trim().to_owned(),
-                        from: from.trim().to_owned(),
-                        optional: false,
-                    })
-                })
-                .collect();
-        } else if !value.is_empty() {
-            step.request = Some(value.to_owned());
-        }
-    } else if !step.set.is_empty() || step.kind() == "set" {
-        step.set = value
-            .split(',')
-            .filter_map(|pair| {
-                let (name, val) = pair.split_once('=')?;
-                Some((
-                    name.trim().to_owned(),
-                    serde_json::Value::String(val.trim().to_owned()),
-                ))
-            })
-            .collect();
-    } else if step.delay.is_some() {
-        if let Ok(duration) = parse_duration(value) {
-            step.delay = Some(ThinkTime::fixed(duration));
-        }
-    } else if step.scenario.is_some() {
-        step.scenario = Some(value.to_owned());
-    } else if step.script.is_some() {
-        step.script = Some(value.to_owned());
-    } else if !step.assert.is_empty() {
-        let parts: Vec<&str> = value.splitn(3, ' ').collect();
-        if parts.len() == 3 {
-            step.assert = vec![ScenarioAssert {
-                expression: parts[0].to_owned(),
-                operator: parts[1].to_owned(),
-                value: parts[2].parse::<i64>().map_or_else(
-                    |_| serde_json::Value::String(parts[2].to_owned()),
-                    |number| serde_json::json!(number),
-                ),
-            }];
-        }
-    }
+/// A load run asks for confirmation when it leaves the local
+/// machine, or is big: 50+ concurrent users, or five minutes plus.
+fn load_needs_confirmation(dialog: &ScenarioDialogState) -> bool {
+    let users = dialog.users_text.trim().parse::<u32>().unwrap_or(0);
+    let long = parse_duration(dialog.duration_text.trim())
+        .is_ok_and(|duration| duration >= std::time::Duration::from_secs(300));
+    !dialog.target_is_local || users >= 50 || long
 }
 
-/// A starter register → login → booking → checkout shape over the
-/// collection's own requests, matched by name where possible.
-fn starter_scenario(name: &str, request_paths: &[String]) -> nyawit_core::scenario::Scenario {
-    let find = |needle: &str| {
-        request_paths
-            .iter()
-            .find(|path| path.to_ascii_lowercase().contains(needle))
-            .cloned()
+/// The sentence the load confirmation shows: where, how many users,
+/// how long, and what one round sends.
+fn load_summary(dialog: &ScenarioDialogState) -> String {
+    let duration = if dialog.duration_text.trim().is_empty() {
+        "—".to_owned()
+    } else {
+        dialog.duration_text.trim().to_owned()
     };
-    let mut scenario = nyawit_core::scenario::Scenario::new(name);
+    t!(
+        "scenario.load_summary",
+        target = dialog.target_label,
+        users = dialog.users_text.trim(),
+        duration = duration,
+        per_round = dialog.requests_per_round()
+    )
+    .into_owned()
+}
+
+/// The example flow's stages, in order, with the name fragments that
+/// match each. A request is only ever matched, never invented, and a
+/// DELETE (or anything named like one) never enters the example.
+const EXAMPLE_STAGES: [(&str, &[&str]); 4] = [
+    ("register", &["register", "signup", "sign-up", "daftar"]),
+    ("login", &["login", "signin", "sign-in", "masuk"]),
+    (
+        "booking",
+        &["booking", "jadwal", "schedule", "reserv", "buat-pesanan"],
+    ),
+    ("checkout", &["checkout", "check-out", "bayar", "payment"]),
+];
+
+fn example_stage(path: &str) -> Option<&'static str> {
+    let lower = path.to_ascii_lowercase();
+    EXAMPLE_STAGES
+        .iter()
+        .find(|(_, needles)| needles.iter().any(|needle| lower.contains(needle)))
+        .map(|(stage, _)| *stage)
+}
+
+/// Matches the Register → Booking example from the collection's own
+/// requests for the approval preview. POSTs win over other methods,
+/// shorter paths over longer ones; each request is used once.
+fn match_example(dialog: &ScenarioDialogState) -> Vec<String> {
+    let mut picked: Vec<String> = Vec::new();
+    for (stage, needles) in EXAMPLE_STAGES {
+        let mut candidates: Vec<&ScenarioRequestChoice> = dialog
+            .request_choices
+            .iter()
+            .filter(|choice| {
+                let lower = choice.path.to_ascii_lowercase();
+                choice.method != "DELETE"
+                    && !lower.contains("delete")
+                    && !lower.contains("hapus")
+                    && !lower.contains("cancel")
+                    && !lower.contains("batal")
+                    && needles.iter().any(|needle| lower.contains(needle))
+                    && example_stage(&choice.path) == Some(stage)
+                    && !picked.contains(&choice.path)
+            })
+            .collect();
+        candidates.sort_by_key(|choice| (choice.method != "POST", choice.path.len()));
+        if let Some(choice) = candidates.first() {
+            picked.push(choice.path.clone());
+        }
+    }
+    picked
+}
+
+/// Builds the approved example: a unique-identity step plus the
+/// previewed requests, with the usual optional extracts. Run numbers
+/// stay at the Flow defaults — nothing is guessed silently.
+fn example_scenario(name: &str, preview: &[String]) -> Scenario {
+    let mut scenario = Scenario::new(name);
     "Each virtual user registers a unique account, logs in with it, then books and checks out."
         .clone_into(&mut scenario.info.description);
-    scenario.simulation.users = 100;
-    scenario.simulation.ramp_up = std::time::Duration::from_secs(30);
-    scenario.simulation.think_time = ThinkTime {
-        min: std::time::Duration::from_millis(500),
-        max: std::time::Duration::from_millis(1500),
-    };
-    scenario.simulation.thresholds = nyawit_core::scenario::Thresholds {
-        error_rate_max: Some(nyawit_core::scenario::Percent(1.0)),
-        p95_max: Some(std::time::Duration::from_millis(800)),
-        p99_max: Some(std::time::Duration::from_millis(1500)),
-        throughput_min: None,
-    };
-    let mut set = Step {
-        name: "Prepare unique identity".to_owned(),
-        enabled: true,
-        ..Step::default()
-    };
-    set.set.insert(
-        "email".to_owned(),
-        serde_json::Value::String("tester-{{run_id}}-{{vu}}@example.test".to_owned()),
-    );
-    set.set.insert(
-        "password".to_owned(),
-        serde_json::Value::String("Secret-{{run_id}}-{{vu}}".to_owned()),
-    );
-    scenario.steps.push(set);
-    if let Some(register) = find("register") {
-        let mut step = Step::request("Register", &register);
-        step.extract.push(Extract {
-            var: "user_id".to_owned(),
-            from: "$.data.id".to_owned(),
-            optional: true,
-        });
-        step.assert.push(ScenarioAssert {
-            expression: "res.status".to_owned(),
-            operator: "in".to_owned(),
-            value: serde_json::json!([200, 201]),
-        });
-        scenario.steps.push(step);
+    let stages: Vec<Option<&'static str>> =
+        preview.iter().map(|path| example_stage(path)).collect();
+    if stages
+        .iter()
+        .any(|stage| matches!(stage, Some("register" | "login")))
+    {
+        let mut set = Step {
+            name: "Prepare unique identity".to_owned(),
+            enabled: true,
+            ..Step::default()
+        };
+        set.set.insert(
+            "email".to_owned(),
+            serde_json::Value::String("tester-{{run_id}}-{{vu}}@example.test".to_owned()),
+        );
+        set.set.insert(
+            "password".to_owned(),
+            serde_json::Value::String("Secret-{{run_id}}-{{vu}}".to_owned()),
+        );
+        scenario.steps.push(set);
     }
-    if let Some(login) = find("login") {
-        let mut step = Step::request("Login with the registered account", &login);
-        step.extract.push(Extract {
-            var: "token".to_owned(),
-            from: "$.data.token".to_owned(),
-            optional: true,
-        });
-        scenario.steps.push(step);
-    }
-    if let Some(booking) = find("booking") {
-        let mut step = Step::request("Booking", &booking);
-        step.extract.push(Extract {
-            var: "booking_id".to_owned(),
-            from: "$.data.id".to_owned(),
-            optional: true,
-        });
-        scenario.steps.push(step);
-    }
-    if let Some(checkout) = find("checkout") {
-        let mut step = Step::request("Checkout", &checkout);
-        step.when = Some("{{booking_id}} != null".to_owned());
-        scenario.steps.push(step);
-    }
-    if scenario.steps.len() == 1 {
-        for path in request_paths.iter().take(4) {
-            scenario.steps.push(Step::request(path, path));
+    let has_booking = stages.contains(&Some("booking"));
+    for (path, stage) in preview.iter().zip(&stages) {
+        let step_name = path.rsplit('/').next().unwrap_or(path);
+        let mut step = Step::request(step_name, path);
+        match *stage {
+            Some("register") => {
+                step.extract.push(Extract {
+                    var: "user_id".to_owned(),
+                    from: "$.data.id".to_owned(),
+                    optional: true,
+                });
+                step.assert.push(ScenarioAssert {
+                    expression: "res.status".to_owned(),
+                    operator: "in".to_owned(),
+                    value: serde_json::json!([200, 201]),
+                });
+            }
+            Some("login") => step.extract.push(Extract {
+                var: "token".to_owned(),
+                from: "$.data.token".to_owned(),
+                optional: true,
+            }),
+            Some("booking") => step.extract.push(Extract {
+                var: "booking_id".to_owned(),
+                from: "$.data.id".to_owned(),
+                optional: true,
+            }),
+            Some("checkout") if has_booking => {
+                step.when = Some("{{booking_id}} != null".to_owned());
+            }
+            _ => {}
         }
+        scenario.steps.push(step);
     }
     scenario
 }
@@ -562,6 +862,7 @@ fn run(state: &mut AppState) -> Task<Message> {
         return Task::none();
     }
     // What runs is what is saved: the file is the scenario.
+    dialog.apply_panel_to_draft();
     let stem = match dialog.save() {
         Ok(stem) => stem,
         Err(why) => {
@@ -570,10 +871,13 @@ fn run(state: &mut AppState) -> Task<Message> {
         }
     };
     if !dialog.validation.is_empty() {
-        dialog.note = Some(format!(
-            "The scenario is not valid yet: {}",
-            dialog.validation.join("; ")
-        ));
+        dialog.note = Some(
+            t!(
+                "scenario.validation_blocked",
+                errors = dialog.validation.join("; ")
+            )
+            .into_owned(),
+        );
         return Task::none();
     }
     let collection_id = dialog.collection_id.clone();
@@ -587,21 +891,7 @@ fn run(state: &mut AppState) -> Task<Message> {
         return Task::none();
     };
     let imported = crate::app::tree::collection_from_state(state, &collection);
-    let env = state.active_env_for_resolve();
     let dialog = state.scenario_dialog.as_mut().expect("checked above");
-    // Load at a non-local target needs the explicit confirmation tick.
-    if dialog.mode == ScenarioMode::Load && !dialog.confirm_non_local {
-        let non_local = imported.all_requests().iter().any(|saved| {
-            let url = nyawit_core::template::substitute(&saved.url, env.as_ref());
-            url.contains("://") && !is_local_url(&url)
-        });
-        if non_local {
-            dialog.note = Some(
-                "Load mode against a non-local target: tick the confirmation first.".to_owned(),
-            );
-            return Task::none();
-        }
-    }
     let parse_opt = |text: &str| -> Option<std::time::Duration> {
         if text.trim().is_empty() {
             None
@@ -633,6 +923,7 @@ fn run(state: &mut AppState) -> Task<Message> {
     let generation = dialog.generation;
     dialog.running = true;
     dialog.report = None;
+    dialog.result_stale = false;
     dialog.note = None;
     *live.lock().expect("live lock") = None;
     let config = ScenarioRuntimeConfig {
@@ -650,6 +941,7 @@ fn run(state: &mut AppState) -> Task<Message> {
     let progress: nyawit_core::scenario::ProgressCallback = Arc::new(move |snapshot| {
         *live.lock().expect("live lock") = Some(snapshot);
     });
+    let task_failed = t!("scenario.run_task_failed").into_owned();
     Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
@@ -666,7 +958,7 @@ fn run(state: &mut AppState) -> Task<Message> {
                 .map_err(|errors| errors.join("; "))
             })
             .await
-            .unwrap_or_else(|_| Err("the scenario run task failed".to_owned()))
+            .unwrap_or(Err(task_failed))
         },
         move |result| {
             Message::Scenario(ScenarioMsg::Finished {
@@ -721,10 +1013,7 @@ fn migrate_chain(state: &mut AppState) -> Task<Message> {
     };
     let chain = state.productivity.chain.clone();
     if chain.is_empty() {
-        dialog.note = Some(
-            "The local request chain is empty; add steps in the Productivity panel first."
-                .to_owned(),
-        );
+        dialog.note = Some(t!("scenario.chain_empty").into_owned());
         return Task::none();
     }
     let paths = dialog.request_paths.clone();
@@ -741,10 +1030,13 @@ fn migrate_chain(state: &mut AppState) -> Task<Message> {
             .cloned()
     });
     if scenario.steps.is_empty() {
-        dialog.note = Some(format!(
-            "No chain step belongs to this collection (unresolved: {}).",
-            unresolved.join(", ")
-        ));
+        dialog.note = Some(
+            t!(
+                "scenario.chain_no_match",
+                unresolved = unresolved.join(", ")
+            )
+            .into_owned(),
+        );
         return Task::none();
     }
     match nyawit_store::scenario_files::write_scenario(&dialog.root, "migrated-chain", &scenario) {
@@ -752,12 +1044,13 @@ fn migrate_chain(state: &mut AppState) -> Task<Message> {
             dialog.refresh_list();
             dialog.select(&stem);
             dialog.note = Some(if unresolved.is_empty() {
-                "Chain migrated to scenarios/migrated-chain.yml.".to_owned()
+                t!("scenario.chain_migrated").into_owned()
             } else {
-                format!(
-                    "Chain migrated; unresolved steps left out: {}.",
-                    unresolved.join(", ")
+                t!(
+                    "scenario.chain_migrated_partial",
+                    unresolved = unresolved.join(", ")
                 )
+                .into_owned()
             });
         }
         Err(why) => dialog.note = Some(why),

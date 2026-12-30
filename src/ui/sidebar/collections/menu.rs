@@ -65,8 +65,10 @@ pub fn row_menu(
                 new_file_msg(id.clone(), true, NewFileKind::Js),
             ));
             entries.push(item("Run", Message::Runner(RunnerMsg::Opened(id.clone()))));
+            // The old door into scenarios stays, but the Scenarios
+            // group in the tree is the visible one now.
             entries.push(item(
-                "Scenarios…",
+                &format!("{}…", t!("scenario.title")),
                 Message::Scenario(ScenarioMsg::Opened(id.clone())),
             ));
             entries.push(shortcut_item(
@@ -331,6 +333,11 @@ pub fn row_menu(
             );
         }
         RowKind::Empty { .. } => {}
+        // Scenario rows open the scenario tab on click and carry
+        // their actions there; they have no tree context menu.
+        RowKind::ScenarioGroup { .. }
+        | RowKind::Scenario { .. }
+        | RowKind::ScenarioEmpty { .. } => {}
     }
     if !contributed.is_empty() {
         entries.push(Entry::Separator);

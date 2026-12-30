@@ -8,7 +8,7 @@ use crate::i18n::t;
 
 use crate::app::tree::{DropZones, NodeKind, drop_zones};
 use crate::domain::request::HttpMethod;
-use crate::message::{Message, SidebarMsg};
+use crate::message::{Message, ScenarioMsg, SidebarMsg};
 use crate::state::sidebar::{Rename, TreeDrag, rename_input_id};
 use crate::ui::components::icon_button::{IconSize, icon_button, icon_button_toggled};
 use crate::ui::components::menu::{self, Align};
@@ -92,6 +92,24 @@ pub fn view(cx: &Context<'_>, index: usize, line: &Line) -> Element<'static, Mes
     } = row.kind
     {
         return empty_row(cx.t, row.id.clone(), row.depth, parent_is_collection);
+    }
+    // Scenario rows are not tree nodes: no drag, no rename, no "…"
+    // menu. They open the scenario tab in the main area.
+    match &row.kind {
+        RowKind::ScenarioGroup {
+            collection_id,
+            count,
+        } => return scenario_group_row(cx, line, collection_id, *count),
+        RowKind::Scenario {
+            collection_id,
+            stem,
+            error,
+        } => return scenario_row(cx, line, collection_id, stem, error.as_deref()),
+        RowKind::ScenarioEmpty { collection_id } => {
+            let open = scenario_open(cx, collection_id);
+            return scenario_empty_row(cx.t, collection_id, row.depth, open);
+        }
+        _ => {}
     }
     if cx.renaming.is_some_and(|r| r.target.id() == row.id) {
         return rename_row(cx, row);
@@ -233,9 +251,13 @@ fn drop_slots(
     (zones != DropZones::default()).then_some((zones, !open))
 }
 
-/// The label face: collections stand out in medium weight.
+/// The label face: collections and the Scenarios heading stand out
+/// in medium weight.
 pub fn face(row: &Row) -> Face {
-    if matches!(row.kind, RowKind::Collection { .. }) {
+    if matches!(
+        row.kind,
+        RowKind::Collection { .. } | RowKind::ScenarioGroup { .. }
+    ) {
         Face::Medium
     } else {
         Face::Regular
@@ -275,6 +297,9 @@ fn actions_width(row: &Row) -> f32 {
         RowKind::Collection {
             refreshable: true, ..
         } => ACTIONS + CONTROL_SM,
+        // Scenario rows carry no "…" button; the group's room is its
+        // "+" button, a scenario's label runs to the edge.
+        RowKind::Scenario { .. } | RowKind::ScenarioEmpty { .. } => 0.0,
         _ => ACTIONS,
     };
     let base = if git { base + ICON_SM + SPACE_XS } else { base };
@@ -288,11 +313,17 @@ fn lead_width(row: &Row) -> f32 {
     match row.kind {
         RowKind::Request { .. } => *METHOD_COLUMN + chevron_gutter(row),
         // Collections and folders show a disclosure chevron plus a
-        // name-detected folder icon (VS Code style).
-        RowKind::Collection { .. } | RowKind::Folder { .. } => INDENT + FOLDER_ICON_BOX,
-        // Bruno's example name follows its icon closely.
-        RowKind::Example { .. } | RowKind::File { .. } => DISCLOSURE + SPACE_MD,
-        RowKind::Empty { .. } => INDENT,
+        // name-detected folder icon (VS Code style). The Scenarios
+        // heading mirrors them: chevron plus its play mark.
+        RowKind::Collection { .. } | RowKind::Folder { .. } | RowKind::ScenarioGroup { .. } => {
+            INDENT + FOLDER_ICON_BOX
+        }
+        // Bruno's example name follows its icon closely; a scenario's
+        // name follows its play mark the same way.
+        RowKind::Example { .. } | RowKind::File { .. } | RowKind::Scenario { .. } => {
+            DISCLOSURE + SPACE_MD
+        }
+        RowKind::Empty { .. } | RowKind::ScenarioEmpty { .. } => INDENT,
     }
 }
 
@@ -383,6 +414,11 @@ fn body(t: &'static Tokens, line: &Line) -> Element<'static, Message> {
             )
         }
         RowKind::Empty { .. } => Space::new().into(),
+        // Scenario rows render through their own row views, never
+        // through this body; the arms keep the match exhaustive.
+        RowKind::ScenarioGroup { .. }
+        | RowKind::Scenario { .. }
+        | RowKind::ScenarioEmpty { .. } => Space::new().into(),
     };
     let label_color = match &line.row.kind {
         RowKind::File {
@@ -604,6 +640,216 @@ fn empty_row(
             parent_id,
             parent_is_collection,
         }))
+        .padding([0.0, SPACE_XS])
+        .height(CONTROL_SM)
+        .style(move |_, status| button::style(t, button::Variant::Ghost, status));
+    container(add)
+        .padding(Padding {
+            left: SPACE_MD + depth as f32 * INDENT - SPACE_XS,
+            ..Padding::ZERO
+        })
+        .height(ROW_HEIGHT)
+        .align_y(Alignment::Center)
+        .width(Length::Fill)
+        .into()
+}
+
+/// Whether the scenario tab is open on this collection. The tree
+/// reads the same state the tab renders from, so the highlight and
+/// the click messages below never disagree with the main area.
+fn scenario_open(cx: &Context<'_>, collection_id: &str) -> bool {
+    cx.app_state
+        .and_then(|state| state.scenario_dialog.as_ref())
+        .is_some_and(|dialog| dialog.collection_id == collection_id)
+}
+
+/// The "+" action (and the empty row's): with the tab already open on
+/// this collection it creates an empty scenario; otherwise it opens
+/// the tab, whose empty state offers the example or a blank
+/// scenario — creating is never guessed from the tree.
+fn new_scenario_message(open: bool, collection_id: &str) -> Message {
+    if open {
+        Message::Scenario(ScenarioMsg::EmptyCreated)
+    } else {
+        Message::Scenario(ScenarioMsg::Opened(collection_id.to_owned()))
+    }
+}
+
+/// The Scenarios heading: chevron, play mark, name, count, and the
+/// always-visible "+" for a new scenario. Clicking the heading opens
+/// the scenario tab; while it is open on this collection the heading
+/// is inert (re-opening would reset the draft and any run).
+fn scenario_group_row(
+    cx: &Context<'_>,
+    line: &Line,
+    collection_id: &str,
+    count: usize,
+) -> Element<'static, Message> {
+    let t = cx.t;
+    let open = scenario_open(cx, collection_id);
+    let indent = SPACE_MD + line.row.depth as f32 * INDENT;
+    let lead = row![
+        container(icons::chevron_down().size(ICON_SM).color(t.text_muted))
+            .center_x(DISCLOSURE)
+            .center_y(DISCLOSURE),
+        container(icons::play().size(ICON_SM).color(t.text_muted))
+            .width(FOLDER_ICON_BOX)
+            .align_x(Alignment::Center),
+        Space::new().width(INDENT - DISCLOSURE),
+    ]
+    .align_y(Alignment::Center);
+    let mut content =
+        row![lead, line.label.view(line.fitted.as_deref(), t.text, t)].align_y(Alignment::Center);
+    if count > 0 {
+        content = content.push(Space::new().width(SPACE_MD)).push(
+            text(count.to_string())
+                .size(TEXT_CAPTION)
+                .color(t.text_muted),
+        );
+    }
+    let heading = iced::widget::button(
+        container(content)
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
+            .padding(Padding {
+                left: indent,
+                ..Padding::ZERO
+            }),
+    )
+    .on_press_maybe(
+        (!open).then(|| Message::Scenario(ScenarioMsg::Opened(collection_id.to_owned()))),
+    )
+    .width(Length::Fill)
+    .height(ROW_HEIGHT)
+    .padding(0)
+    .style(move |_, status| {
+        use iced::widget::button::Status;
+        // Disabled here means "already open", not unavailable: keep
+        // the resting look, with the open tab's soft fill.
+        let hovered = matches!(status, Status::Hovered | Status::Pressed);
+        iced::widget::button::Style {
+            background: if open {
+                Some(Background::Color(t.accent_soft))
+            } else if hovered {
+                Some(Background::Color(t.hover))
+            } else {
+                None
+            },
+            text_color: t.text,
+            ..Default::default()
+        }
+    });
+    let add = tooltip(
+        t,
+        icon_button(t, icons::plus(), IconSize::Small)
+            .on_press(new_scenario_message(open, collection_id)),
+        t!("scenario.create").to_string(),
+        None,
+    );
+    container(row![heading, add].align_y(Alignment::Center))
+        .height(ROW_HEIGHT)
+        .padding(Padding {
+            right: SPACE_XS,
+            ..Padding::ZERO
+        })
+        .into()
+}
+
+/// One scenario: click opens the scenario tab on it. A click is two
+/// messages in order — press opens the tab (`Opened`, which lands on
+/// the first scenario), release selects the clicked one — because a
+/// single message cannot carry both. With the tab already open on
+/// this collection both are `Selected`: re-opening would reset the
+/// draft and any run in flight.
+fn scenario_row(
+    cx: &Context<'_>,
+    line: &Line,
+    collection_id: &str,
+    stem: &str,
+    error: Option<&str>,
+) -> Element<'static, Message> {
+    let t = cx.t;
+    let open = scenario_open(cx, collection_id);
+    let selected = open
+        && cx
+            .app_state
+            .and_then(|state| state.scenario_dialog.as_ref())
+            .is_some_and(|dialog| dialog.selected.as_deref() == Some(stem));
+    let indent = SPACE_MD + line.row.depth as f32 * INDENT;
+    let (icon, color) = if error.is_some() {
+        (icons::alert_triangle(), t.status.warning)
+    } else {
+        (icons::play(), t.text_muted)
+    };
+    let lead = container(icon.size(ICON_SM).color(color)).width(DISCLOSURE + SPACE_MD);
+    let label_color = if error.is_some() {
+        t.status.warning
+    } else {
+        t.text
+    };
+    let body = container(
+        row![
+            lead,
+            line.label.view(line.fitted.as_deref(), label_color, t)
+        ]
+        .align_y(Alignment::Center),
+    )
+    .height(Length::Fill)
+    .align_y(Alignment::Center)
+    .padding(Padding {
+        left: indent - TAB_INDICATOR,
+        right: SPACE_MD,
+        ..Padding::ZERO
+    });
+    // The selection bar is always in the tree, as on request rows,
+    // so selecting a scenario never changes the widget shape.
+    let bar = container(Space::new().width(TAB_INDICATOR).height(Length::Fill)).style(move |_| {
+        container::Style {
+            background: selected.then_some(Background::Color(t.accent)),
+            ..Default::default()
+        }
+    });
+    let content = container(row![bar, body])
+        .width(Length::Fill)
+        .height(ROW_HEIGHT)
+        .style(move |_| container::Style {
+            background: selected.then_some(Background::Color(t.accent_soft)),
+            ..Default::default()
+        });
+    let press = if open {
+        Message::Scenario(ScenarioMsg::Selected(stem.to_owned()))
+    } else {
+        Message::Scenario(ScenarioMsg::Opened(collection_id.to_owned()))
+    };
+    let gesture = drag_row(content)
+        .on_press(
+            press,
+            Message::Scenario(ScenarioMsg::Selected(stem.to_owned())),
+        )
+        .hover_background((!selected).then_some(t.hover), 0.0)
+        .indicator_colors(t.accent, t.accent_soft);
+    match error {
+        Some(why) => tooltip(t, gesture, why.to_owned(), None),
+        None => gesture.into(),
+    }
+}
+
+/// The guiding row under an empty Scenarios group: one click into
+/// creating the first scenario, never a dead "none yet" label.
+fn scenario_empty_row(
+    t: &'static Tokens,
+    collection_id: &str,
+    depth: usize,
+    open: bool,
+) -> Element<'static, Message> {
+    let content = row![
+        icons::plus().size(ICON_SM),
+        text(t!("scenario.create").to_string()).size(TEXT_MD),
+    ]
+    .spacing(SPACE_XS + 2.0)
+    .align_y(Alignment::Center);
+    let add = iced::widget::button(content)
+        .on_press(new_scenario_message(open, collection_id))
         .padding([0.0, SPACE_XS])
         .height(CONTROL_SM)
         .style(move |_, status| button::style(t, button::Variant::Ghost, status));

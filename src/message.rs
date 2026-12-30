@@ -2534,43 +2534,68 @@ pub enum ToolsMsg {
 
 // ── Scenario tester ─────────────────────────────────────────────────────
 
-/// Messages for the scenario tester dialog: the collection's scenarios,
-/// the step editor, the two run modes, live charts and reports.
+/// Messages for the scenario tester tab: the collection's scenarios,
+/// the step-card editor, the two run modes, live charts and reports.
+/// There is no Save message (edits autosave), no bare Delete (only
+/// `DeleteRequested` → `DeleteConfirmed`), and no guessed starter
+/// (the example is previewed, then approved).
 #[derive(Debug, Clone)]
 pub enum ScenarioMsg {
-    /// Open the dialog on the collection with this id.
+    /// Open the tab on the collection with this id.
     Opened(String),
     Closed,
     Selected(String),
-    NewNameChanged(String),
-    Created,
+    /// Create an empty scenario and open the step picker on it.
+    EmptyCreated,
+    /// Match a Register → Booking example from this collection's
+    /// requests and show it for approval; creates nothing yet.
+    ExampleRequested,
+    /// Create the scenario from the approved example preview.
+    ExampleApproved,
+    /// Drop the example preview without creating anything.
+    ExampleDismissed,
     RenameChanged(String),
     Renamed,
     Duplicated,
-    Deleted,
-    Saved,
+    /// Ask to delete the selected scenario: shows the confirmation.
+    DeleteRequested,
+    /// The confirmation's confirm button: the only delete path.
+    DeleteConfirmed,
+    DeleteCancelled,
     ModeSelected(nyawit_core::scenario::ScenarioMode),
     UsersChanged(String),
-    IterationsChanged(String),
     DurationChanged(String),
     RampChanged(String),
-    ThinkChanged(String),
     PresetChanged(String),
-    ConfirmNonLocalToggled(bool),
-    AddRequestChanged(String),
+    /// Open or close the "+ Add step" request picker.
+    PickerToggled(bool),
+    PickerSearchChanged(String),
+    /// A request was clicked in the picker: append it as a step.
+    RequestPicked(String),
+    /// Add a non-request step (set/delay/assert/loop/sub-flow/script)
+    /// from the picker's secondary row.
     StepAdded(&'static str),
     StepRemoved(usize),
     StepMoved(usize, bool),
     StepNameChanged(usize, String),
-    StepWhenChanged(usize, String),
-    StepDetailChanged(usize, String),
     StepEnabledToggled(usize, bool),
+    /// A step card was selected.
+    StepSelected(usize),
+    /// Open (`Some(index)`) or close (`None`) a step's detail sheet.
+    StepDetailToggled(Option<usize>),
     RunRequested,
+    /// The load confirmation's confirm button: run the load now.
+    LoadConfirmed,
+    LoadCancelled,
     StopRequested,
     Finished {
         generation: u64,
         result: Result<Box<nyawit_core::scenario::ScenarioReport>, String>,
     },
+    /// Dismiss the shown report.
+    ResultDismissed,
+    HistoryToggled,
+    ExportMenuToggled,
     ExportReport(crate::state::scenario::ScenarioReportKind),
     ReportSaved(Result<String, String>),
     MigrateChain,

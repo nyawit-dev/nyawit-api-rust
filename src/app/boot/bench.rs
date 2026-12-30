@@ -2586,13 +2586,14 @@ fn settings_icons_and_styles_cards_are_visible_and_clickable() {
     crate::ui::icons::clear_extension_icons();
 }
 
-/// The scenario tester dialog, rendered headlessly: editor with the
-/// two modes, then a finished load report with charts. Writes PNGs to
-/// `NYAWIT_SCENARIO_SHOT_DIR` (default: the temp dir) so a human can
-/// judge the surface; the assertions only prove it renders and the
-/// editor messages work.
+/// The scenario tester tab, rendered headlessly in Indonesian (the
+/// redesign mockup's language): empty state, Flow editor, step
+/// picker, Performance panel, and a finished load report. Writes
+/// PNGs to `NYAWIT_SCENARIO_SHOT_DIR` (default: the temp dir) so a
+/// human can judge the surface against the mockup; the assertions
+/// only prove it renders and the editor messages work.
 #[test]
-#[ignore = "scenario dialog screenshot: opt-in headless render"]
+#[ignore = "scenario tab screenshots: opt-in headless render"]
 fn scenario_dialog_screenshot() {
     use nyawit_core::scenario::{
         RequestOutcome, RunControl, RunOverrides, Scenario, ScenarioMode, StepExecutor,
@@ -2633,12 +2634,14 @@ fn scenario_dialog_screenshot() {
     }
 
     load_fonts();
+    crate::i18n::set_locale("id");
     let Some(renderer) = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
         UI_FONT,
         Pixels(16.0),
         Some("tiny-skia"),
     )) else {
         eprintln!("VISUAL SKIP no software renderer");
+        crate::i18n::set_locale("en");
         return;
     };
     let mut frames = Frames {
@@ -2646,42 +2649,135 @@ fn scenario_dialog_screenshot() {
         cache: None,
         render: false,
     };
-    let scratch = Scratch::fresh("scenario-dialog");
+    let scratch = Scratch::fresh("scenario-tab");
     let root = scratch.path().join("collection");
     std::fs::create_dir_all(root.join("scenarios")).unwrap();
-    let scenario = Scenario::from_yaml(
-        "info:\n  name: Register Login Booking Checkout\n  type: nyawit-scenario\n  version: 1\nmode: load\nsimulation:\n  users: 100\n  ramp_up: 5s\n  duration: 60s\n  thresholds:\n    error_rate_max: 1%\n    p95_max: 800ms\nsteps:\n  - name: Prepare unique identity\n    set:\n      email: \"tester-{{run_id}}-{{vu}}@example.test\"\n      password: \"Secret-{{run_id}}-{{vu}}\"\n  - name: Register\n    request: auth/register.yml\n    extract:\n      - { var: user_id, from: \"$.data.id\" }\n  - name: Login with the registered account\n    request: auth/login.yml\n    extract:\n      - { var: token, from: \"$.data.token\" }\n  - name: Booking\n    request: booking/create.yml\n    extract:\n      - { var: booking_id, from: \"$.data.id\" }\n  - name: Checkout\n    request: booking/checkout.yml\n",
-    )
-    .unwrap();
-    nyawit_store::scenario_files::write_scenario(
-        &root,
-        "register-login-booking-checkout",
-        &scenario,
-    )
-    .unwrap();
 
     let mut state = super::load(scratch.path());
-    let paths = vec![
-        "auth/Register".to_owned(),
-        "auth/Login".to_owned(),
-        "booking/CreateBooking".to_owned(),
-        "booking/Checkout".to_owned(),
-        "booking/create".to_owned(),
-    ];
-    state.scenario_dialog = Some(crate::state::scenario::ScenarioDialogState::new(
-        "collection-1".to_owned(),
-        "ScenarioFixture".to_owned(),
-        root.clone(),
-        paths,
-    ));
-    state.export_dialog_collection = Some("collection-1".to_owned());
-    // Editor messages: switch modes, add and remove a step.
-    let _ = send(
-        &mut state,
-        Message::Scenario(crate::message::ScenarioMsg::ModeSelected(
-            ScenarioMode::Load,
-        )),
-    );
+    state.boot_loading = false;
+    state.collections.push(Collection {
+        id: "collection-1".into(),
+        name: "Booking API".into(),
+        created_at: 0,
+        source: None,
+        variables: Default::default(),
+        variable_descriptions: Default::default(),
+        docs: String::new(),
+        description: String::new(),
+        tags: Vec::new(),
+        defaults: Default::default(),
+    });
+    state
+        .folder_collections
+        .insert("collection-1".into(), root.clone());
+    state.sidebar.expanded.insert("collection-1".into());
+    for (name, method, url) in [
+        (
+            "register",
+            nyawit_core::domain::request::HttpMethod::Post,
+            "https://api.contoh.test/auth/register",
+        ),
+        (
+            "login",
+            nyawit_core::domain::request::HttpMethod::Post,
+            "https://api.contoh.test/auth/login",
+        ),
+        (
+            "cari-jadwal",
+            nyawit_core::domain::request::HttpMethod::Get,
+            "https://api.contoh.test/booking/jadwal",
+        ),
+        (
+            "buat-booking",
+            nyawit_core::domain::request::HttpMethod::Post,
+            "https://api.contoh.test/booking",
+        ),
+        (
+            "checkout",
+            nyawit_core::domain::request::HttpMethod::Post,
+            "https://api.contoh.test/checkout",
+        ),
+    ] {
+        let mut request = SavedRequest::new_in("collection-1".into(), name.into());
+        request.method = method;
+        request.url = url.into();
+        state
+            .requests
+            .entry("collection-1".into())
+            .or_default()
+            .push(request);
+    }
+    let choices: Vec<crate::state::scenario::ScenarioRequestChoice> = [
+        ("auth/register", "Register", "POST", "/auth/register"),
+        ("auth/login", "Login", "POST", "/auth/login"),
+        (
+            "booking/cari-jadwal",
+            "Cari jadwal",
+            "GET",
+            "/booking/jadwal",
+        ),
+        ("booking/buat-booking", "Buat booking", "POST", "/booking"),
+        ("booking/checkout", "Checkout", "POST", "/checkout"),
+    ]
+    .into_iter()
+    .map(
+        |(path, name, method, url)| crate::state::scenario::ScenarioRequestChoice {
+            path: path.into(),
+            name: name.into(),
+            method: method.into(),
+            url: url.into(),
+        },
+    )
+    .collect();
+    let paths: Vec<String> = choices.iter().map(|choice| choice.path.clone()).collect();
+    let open_tab = |state: &mut AppState| {
+        let mut dialog = crate::state::scenario::ScenarioDialogState::new(
+            "collection-1".into(),
+            "Booking API".into(),
+            root.clone(),
+            paths.clone(),
+        );
+        dialog.request_choices = choices.clone();
+        dialog.target_label = "staging \u{b7} api.contoh.test".into();
+        dialog.target_is_local = false;
+        dialog.revalidate();
+        state.scenario_dialog = Some(dialog);
+    };
+    let out_dir =
+        std::env::var_os("NYAWIT_SCENARIO_SHOT_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let shoot = |frames: &mut Frames, state: &AppState, name: &str| {
+        let _ = frames.screenshot_frame(state);
+        let pixels = frames.screenshot_frame(state);
+        assert_eq!(pixels.len(), (VIS_W * VIS_H * 4) as usize, "{name} frame");
+        image::save_buffer(
+            out_dir.join(name),
+            &pixels,
+            VIS_W,
+            VIS_H,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+        eprintln!("SHOT {name}");
+    };
+
+    // 1. Empty state: no scenario file yet, example offered.
+    open_tab(&mut state);
+    assert!(state.scenario_dialog.as_ref().unwrap().selected.is_none());
+    shoot(&mut frames, &state, "01-awal-kosong.png");
+
+    // The mockup scenario, on disk where the sidebar reads it.
+    let scenario = Scenario::from_yaml(
+        "info:\n  name: Register \u{2192} Booking\n  type: nyawit-scenario\n  version: 1\nmode: flow\nsimulation:\n  users: 100\n  ramp_up: 30s\n  duration: 2m\n  thresholds:\n    error_rate_max: 1%\n    p95_max: 800ms\nsteps:\n  - name: Register\n    set:\n      email: \"tester-{{run_id}}-{{vu}}@example.test\"\n    request: auth/register\n    extract:\n      - { var: user_id, from: \"$.data.id\" }\n  - name: Login\n    request: auth/login\n    extract:\n      - { var: token, from: \"$.data.token\" }\n  - name: Cari jadwal\n    request: booking/cari-jadwal\n    extract:\n      - { var: jadwal_id, from: \"$.data.id\" }\n  - name: Buat booking\n    request: booking/buat-booking\n",
+    )
+    .unwrap();
+    nyawit_store::scenario_files::write_scenario(&root, "register-booking", &scenario).unwrap();
+
+    // 2. Flow editor: step cards, run panel, one user one round.
+    open_tab(&mut state);
+    shoot(&mut frames, &state, "02-editor-simulasi-flow.png");
+
+    // Editor messages: add and remove a step, switch modes.
     let steps_before = state.scenario_dialog.as_ref().unwrap().draft.steps.len();
     let _ = send(
         &mut state,
@@ -2696,22 +2792,34 @@ fn scenario_dialog_screenshot() {
         Message::Scenario(crate::message::ScenarioMsg::StepRemoved(steps_before)),
     );
 
-    let out_dir =
-        std::env::var_os("NYAWIT_SCENARIO_SHOT_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
-    std::fs::create_dir_all(&out_dir).unwrap();
-    let _ = frames.screenshot_frame(&state);
-    let pixels = frames.screenshot_frame(&state);
-    assert_eq!(pixels.len(), (VIS_W * VIS_H * 4) as usize);
-    image::save_buffer(
-        out_dir.join("scenario-editor.png"),
-        &pixels,
-        VIS_W,
-        VIS_H,
-        image::ColorType::Rgba8,
-    )
-    .unwrap();
+    // 3. Picker open under the first two steps, as in the mockup.
+    open_tab(&mut state);
+    {
+        let dialog = state.scenario_dialog.as_mut().unwrap();
+        dialog.draft.steps.truncate(2);
+        dialog.picker_open = true;
+    }
+    shoot(&mut frames, &state, "03-tambah-langkah.png");
 
-    // A finished load report with charts, plus a live snapshot shape.
+    // 4. Performance panel: shapes, sliders, summary sentence.
+    open_tab(&mut state);
+    let _ = send(
+        &mut state,
+        Message::Scenario(crate::message::ScenarioMsg::ModeSelected(
+            ScenarioMode::Load,
+        )),
+    );
+    {
+        let dialog = state.scenario_dialog.as_mut().unwrap();
+        dialog.users_text = "100".into();
+        dialog.ramp_text = "30s".into();
+        dialog.duration_text = "2m".into();
+        dialog.preset_text = "ramp-up".into();
+        dialog.revalidate();
+    }
+    shoot(&mut frames, &state, "04-panel-performa.png");
+
+    // 5. A finished load report: verdict, numbers, chart, step table.
     let report = run_scenario(
         &scenario,
         &std::collections::HashMap::new(),
@@ -2734,15 +2842,7 @@ fn scenario_dialog_screenshot() {
     dialog.history = vec![nyawit_core::scenario::HistoryEntry::from(
         dialog.report.as_ref().unwrap(),
     )];
-    let _ = frames.screenshot_frame(&state);
-    let pixels = frames.screenshot_frame(&state);
-    image::save_buffer(
-        out_dir.join("scenario-results.png"),
-        &pixels,
-        VIS_W,
-        VIS_H,
-        image::ColorType::Rgba8,
-    )
-    .unwrap();
+    shoot(&mut frames, &state, "05-hasil.png");
+    crate::i18n::set_locale("en");
     eprintln!("scenario screenshots in {}", out_dir.display());
 }

@@ -93,11 +93,12 @@ impl AppState {
             ModalKind::EnvComparePicker,
             self.sidebar.env_compare_picker.is_some(),
         );
+        // Scenarios are not a modal: the scenario surface is a full
+        // tab in the main area, with the collection tree visible
+        // beside it, so it never owns the keyboard or dims the app.
         push(
             ModalKind::ExportOrRunner,
-            self.export_dialog_collection.is_some()
-                || self.runner_dialog.is_some()
-                || self.scenario_dialog.is_some(),
+            self.runner_dialog.is_some() || self.export_dialog_collection.is_some(),
         );
         push(ModalKind::ImportClash, self.sidebar.import_clash.is_some());
         push(ModalKind::Refresh, self.refresh.is_some());
@@ -175,6 +176,27 @@ mod tests {
         state.settings_page = None;
         state.sidebar.extension_panels.clear();
         assert!(!state.modal_open());
+    }
+
+    /// The scenario surface is a full tab in the main area, not a
+    /// modal: it leaves the keyboard and the tree live. The export
+    /// dialog on its own stays modal.
+    #[test]
+    fn the_scenario_tab_is_not_modal() {
+        let dir = TempDir::new("modal-stack-scenario");
+        let mut state = crate::app::boot::load(dir.path().to_path_buf());
+        state.scenario_dialog = Some(crate::state::scenario::ScenarioDialogState::new(
+            "c".to_owned(),
+            "Booking API".to_owned(),
+            dir.path().to_path_buf(),
+            Vec::new(),
+        ));
+        assert!(
+            !state.modal_open(),
+            "scenario tab leaves the keyboard and the tree live"
+        );
+        state.export_dialog_collection = Some("c".to_owned());
+        assert!(state.modal_open(), "export dialog owns the keyboard");
     }
 
     #[test]
